@@ -14,13 +14,11 @@ import { deepLinkOpened, resumeDeepLink, startDeepLinks } from './composables/us
 import { startAppLocale } from './composables/startAppLocale';
 import { syncMainWindow } from './composables/syncMainWindow';
 import { startupRedirect } from './composables/startupRoute';
-import { queueHermesNotificationOpen } from './hermes/notificationOpen';
 import {
   startFirewallAlertState,
   startGuideState,
   startLocalState,
   startMonitorPopoverState,
-  startProfileWindowState,
   startTrayState,
   useSettingsStore
 } from './stores';
@@ -82,60 +80,31 @@ if (location.hash.startsWith('#/tray-monitor')) {
   // Permission guidance overlay: read only permissions and language allowed by the guide capability (06 §12.7, §14).
   await startGuideState();
 } else {
-  const profileWindow = new URLSearchParams(location.search).has('profile');
-  if (profileWindow) {
-    document.documentElement.dataset.opennavoWindow = 'hermes-profile';
-    // The profile window owns no package, security or update state; loading it would invoke
-    // commands its capability deliberately does not grant.
-    await startProfileWindowState();
-    navigationCleanups.push(router.beforeEach(to => (to.name === 'assistant' ? true : '/assistant')));
-  } else {
-    // Subscribe to Rust events and load local state before mounting; subscribe to deep links alongside local state to receive buffered cold-start links.
-    const localState = startLocalState();
-    await subscriptions.start('deepLinks', async register => {
-      await register(startDeepLinks(router, localState));
-    });
-    await localState;
-    // Keep navigation on Welcome until onboarding completes, then replay deferred deep links.
-    navigationCleanups.push(
-      router.beforeEach(to => {
-        if (useSettingsStore().value?.onboardingCompleted === false && to.name !== 'welcome') return '/welcome';
-      })
-    );
-    const redirect = startupRedirect({
-      deepLinkOpened: deepLinkOpened(),
-      onboardingCompleted: useSettingsStore().value?.onboardingCompleted
-    });
-    if (redirect) await router.replace(redirect);
-    else if (!deepLinkOpened()) await resumeDeepLink(router);
-  }
+  // Subscribe to Rust events and load local state before mounting; subscribe to deep links alongside local state to receive buffered cold-start links.
+  const localState = startLocalState();
+  await subscriptions.start('deepLinks', async register => {
+    await register(startDeepLinks(router, localState));
+  });
+  await localState;
+  // Keep navigation on Welcome until onboarding completes, then replay deferred deep links.
+  navigationCleanups.push(
+    router.beforeEach(to => {
+      if (useSettingsStore().value?.onboardingCompleted === false && to.name !== 'welcome') return '/welcome';
+    })
+  );
+  const redirect = startupRedirect({
+    deepLinkOpened: deepLinkOpened(),
+    onboardingCompleted: useSettingsStore().value?.onboardingCompleted
+  });
+  if (redirect) await router.replace(redirect);
+  else if (!deepLinkOpened()) await resumeDeepLink(router);
   await router.isReady();
-  if (isTauri()) {
-    const { listen } = await import('@tauri-apps/api/event');
-    navigationCleanups.push(
-      await listen<{ conversationId: string; connectionId?: string; agentProfile?: string }>(
-        'hermes-notification-open',
-        event => {
-          const conversationId = String(event.payload?.conversationId ?? '').trim();
-          if (!conversationId) return;
-          queueHermesNotificationOpen({
-            conversationId,
-            connectionId: event.payload?.connectionId,
-            agentProfile: event.payload?.agentProfile
-          });
-          void router.push('/assistant').catch(() => undefined);
-        }
-      )
-    );
-  }
-  if (!profileWindow) {
-    await syncMainWindow(router.currentRoute.value.name === 'welcome');
-    navigationCleanups.push(
-      router.beforeResolve(async to => {
-        await syncMainWindow(to.name === 'welcome');
-      })
-    );
-  }
+  await syncMainWindow(router.currentRoute.value.name === 'welcome');
+  navigationCleanups.push(
+    router.beforeResolve(async to => {
+      await syncMainWindow(to.name === 'welcome');
+    })
+  );
 }
 // Bare windows stay hidden until their content reveals itself. Resolve lazy route components first
 // so a page-load signal cannot race ahead of the page that is meant to be on screen.

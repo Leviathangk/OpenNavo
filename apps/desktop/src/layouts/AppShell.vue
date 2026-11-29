@@ -73,14 +73,6 @@ function onKeydown(event: KeyboardEvent) {
     paletteOpen.value = !paletteOpen.value;
     return;
   }
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'j' && !event.isComposing) {
-    event.preventDefault();
-    if (route.name === 'assistant') document.getElementById('hermes-composer')?.focus();
-    else
-      void router
-        .push({ name: 'assistant' })
-        .then(() => requestAnimationFrame(() => document.getElementById('hermes-composer')?.focus()));
-  }
 }
 onMounted(() => window.addEventListener('keydown', onKeydown));
 onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));

@@ -584,29 +584,16 @@ fn compiled_capabilities_isolate_native_commands_between_windows() {
             "{command}"
         );
     }
-    for window in ["main", "hermes-profile-test"] {
-        assert!(
-            authority
-                .resolve_access("plugin:opener|open_path", window, window, &Origin::Local)
-                .is_some(),
-            "plugin:opener|open_path for {window}"
-        );
-    }
+    assert!(
+        authority
+            .resolve_access("plugin:opener|open_path", "main", "main", &Origin::Local)
+            .is_some(),
+        "plugin:opener|open_path for main"
+    );
     let reveal = "plugin:opener|reveal_item_in_dir";
     assert!(
         authority
             .resolve_access(reveal, "main", "main", &Origin::Local)
-            .is_none(),
-        "{reveal}"
-    );
-    assert!(
-        authority
-            .resolve_access(
-                reveal,
-                "hermes-profile-test",
-                "hermes-profile-test",
-                &Origin::Local
-            )
             .is_none(),
         "{reveal}"
     );
