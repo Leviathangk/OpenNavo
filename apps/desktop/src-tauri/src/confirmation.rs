@@ -956,7 +956,23 @@ mod confirm_window {
             .visible_on_all_workspaces(true)
             .skip_taskbar(true)
             .center()
-            .focused(true)
+            .visible(false)
+            .focused(false)
+            .accept_first_mouse(true)
+            .on_page_load(|window, payload| {
+                if !matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                    return;
+                }
+                // The page shows itself as soon as the prompt is painted. This is the fallback when that
+                // cannot happen (for example, the page script failed), so the confirmation still appears.
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+                    if window.is_visible().is_ok_and(|visible| !visible) {
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                    }
+                });
+            })
             .on_navigation(allowed_navigation)
             .build();
             match built {
@@ -970,7 +986,6 @@ mod confirm_window {
                             events.rearm(dialog_id);
                         }
                     });
-                    let _ = window.set_focus();
                 }
                 Err(error) => {
                     log::warn!("Local MCP confirmation window unavailable: {error}");

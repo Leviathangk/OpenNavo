@@ -48,13 +48,20 @@ fn update(app: &tauri::AppHandle) -> tauri::Result<()> {
         .visible(false)
         .on_page_load(move |_, payload| {
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
-                handle
-                    .state::<WindowState>()
-                    .ready
-                    .store(true, Ordering::Release);
-                let ui = handle.clone();
-                let _ = handle.run_on_main_thread(move || {
-                    let _ = update(&ui);
+                let loaded = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    // The page sizes itself from its measured content on mount. Let that first
+                    // layout land before presenting, so the question does not pop up at the
+                    // builder's temporary size and then jump.
+                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                    loaded
+                        .state::<WindowState>()
+                        .ready
+                        .store(true, Ordering::Release);
+                    let ui = loaded.clone();
+                    let _ = loaded.run_on_main_thread(move || {
+                        let _ = update(&ui);
+                    });
                 });
             }
         })

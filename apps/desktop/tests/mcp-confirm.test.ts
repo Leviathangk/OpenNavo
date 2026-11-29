@@ -9,6 +9,18 @@ import { i18n } from '@/i18n';
 import { commands } from '@/ipc/client';
 import { setup } from './helpers';
 
+const windowMocks = vi.hoisted(() => ({
+  show: vi.fn(async () => undefined),
+  setFocus: vi.fn(async () => undefined)
+}));
+vi.mock('@tauri-apps/api/core', async importOriginal => ({
+  ...(await importOriginal<typeof import('@tauri-apps/api/core')>()),
+  isTauri: () => true
+}));
+vi.mock('@tauri-apps/api/window', () => ({
+  getCurrentWindow: () => windowMocks
+}));
+
 const wrappers: VueWrapper[] = [];
 afterEach(() => {
   wrappers.splice(0).forEach(wrapper => wrapper.unmount());
@@ -27,6 +39,23 @@ async function page(mock: string) {
 }
 
 describe('Local MCP confirmation window', () => {
+  it('Shows itself only after the prompt has rendered, then focuses it', async () => {
+    let requestRendered = false;
+    windowMocks.show.mockClear();
+    windowMocks.setFocus.mockClear();
+    windowMocks.show.mockImplementationOnce(async () => {
+      requestRendered = document.querySelector('[data-test="mcp-confirm-request"]') !== null;
+    });
+    const wrapper = await page('mcp-confirm-install');
+
+    expect(requestRendered).toBe(true);
+    expect(windowMocks.show).toHaveBeenCalledTimes(1);
+    expect(windowMocks.show.mock.invocationCallOrder[0]).toBeLessThan(
+      windowMocks.setFocus.mock.invocationCallOrder[0]!
+    );
+    expect(document.activeElement).toBe(wrapper.get('[data-test="mcp-confirm-deny"]').element);
+  });
+
   it('Shows the request as plain text with the caller lines and the footer', async () => {
     const wrapper = await page('mcp-confirm-uninstall');
     const text = wrapper.text();

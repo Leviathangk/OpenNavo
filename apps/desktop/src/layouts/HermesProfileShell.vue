@@ -1,12 +1,27 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, nextTick, onMounted } from 'vue';
 import { RouterView } from 'vue-router';
+import { isTauri } from '@tauri-apps/api/core';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { OnToastRegion } from '@opennavo/ui';
 import HermesMark from '@/components/hermes/HermesMark.vue';
 import { useToasts } from '@/composables/useToasts';
 
 const toasts = useToasts();
 const profile = computed(() => new URLSearchParams(window.location.search).get('profile')?.trim() || 'default');
+
+onMounted(async () => {
+  if (!isTauri()) return;
+  await nextTick();
+  try {
+    const current = getCurrentWindow();
+    await current.show();
+    await current.setFocus();
+  } catch (error) {
+    // Rust shows the window after the page load as a fallback.
+    console.error('The Hermes profile window could not show itself', error);
+  }
+});
 </script>
 
 <template>

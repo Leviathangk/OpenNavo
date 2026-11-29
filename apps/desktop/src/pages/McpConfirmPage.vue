@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { isTauri } from '@tauri-apps/api/core';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { formatBytes } from '@opennavo/shared';
 import { OnButton, OnLogo } from '@opennavo/ui';
 import type { McpConfirmView } from '@/ipc/bindings';
@@ -22,6 +24,19 @@ const denyButton = ref<{ $el?: HTMLElement } | null>(null);
 const allowButton = ref<{ $el?: HTMLElement } | null>(null);
 let arming: ReturnType<typeof setTimeout> | undefined;
 
+/** Rust creates this window hidden; showing it after the prompt is painted avoids a blank first frame. */
+async function revealWindow() {
+  if (!isTauri()) return;
+  try {
+    const current = getCurrentWindow();
+    await current.show();
+    await current.setFocus();
+  } catch (error) {
+    // The Rust fallback still shows the window after the page loads.
+    console.error('The confirmation window could not show itself', error);
+  }
+}
+
 function arm(afterMs: number) {
   armed.value = false;
   clearTimeout(arming);
@@ -33,11 +48,10 @@ async function load() {
   view.value = result?.status === 'ok' ? result.data : null;
   if (!view.value) {
     failure.value = 'expired';
-    return;
-  }
-  arm(view.value.allowAfterMs);
+  } else arm(view.value.allowAfterMs);
   await nextTick();
-  denyButton.value?.$el?.focus();
+  await revealWindow();
+  if (view.value) denyButton.value?.$el?.focus();
 }
 
 async function answer(allow: boolean) {
@@ -187,16 +201,22 @@ const unlisted = computed(() =>
         >
           <template v-if="view.action === 'install'">
             <dt class="text-ink-tertiary">{{ t('mcpConfirm.target') }}</dt>
-            <dd class="m-0 min-w-0 break-all font-mono text-12px text-ink-secondary">{{ view.target }}</dd>
+            <dd class="m-0 min-w-0 break-all font-mono text-12px text-ink-secondary">
+              {{ view.target }}
+            </dd>
           </template>
           <template v-if="view.path">
             <dt class="text-ink-tertiary">{{ t('mcpConfirm.path') }}</dt>
-            <dd class="m-0 min-w-0 break-all font-mono text-12px text-ink-secondary">{{ view.path }}</dd>
+            <dd class="m-0 min-w-0 break-all font-mono text-12px text-ink-secondary">
+              {{ view.path }}
+            </dd>
           </template>
           <!-- OpenNavo's own requests have no caller line: the title already says what this window does. -->
           <template v-if="deepLink">
             <dt class="text-ink-tertiary">{{ t('mcpConfirm.requestedBy') }}</dt>
-            <dd class="m-0 min-w-0 text-ink-primary" data-test="mcp-confirm-caller">{{ t('mcpConfirm.webLink') }}</dd>
+            <dd class="m-0 min-w-0 text-ink-primary" data-test="mcp-confirm-caller">
+              {{ t('mcpConfirm.webLink') }}
+            </dd>
             <dt class="text-ink-tertiary">{{ t('mcpConfirm.source') }}</dt>
             <dd class="m-0 min-w-0 break-all font-mono text-12px text-ink-secondary" data-test="mcp-confirm-source">
               {{ view.source }}
@@ -204,7 +224,9 @@ const unlisted = computed(() =>
           </template>
           <template v-else-if="!fromApp">
             <dt class="text-ink-tertiary">{{ t('mcpConfirm.requestedBy') }}</dt>
-            <dd class="m-0 min-w-0 break-all text-ink-primary" data-test="mcp-confirm-caller">{{ caller }}</dd>
+            <dd class="m-0 min-w-0 break-all text-ink-primary" data-test="mcp-confirm-caller">
+              {{ caller }}
+            </dd>
           </template>
           <template v-if="view.signer && view.callerPath">
             <dt class="sr-only">{{ t('mcpConfirm.path') }}</dt>
