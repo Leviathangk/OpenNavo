@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { convertFileSrc, isTauri } from '@tauri-apps/api/core';
@@ -43,9 +43,12 @@ function fit() {
 const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(fit);
 
 onMounted(async () => {
+  // Rust keeps the overlay hidden until this reports a height. Load the owner-specific copy first,
+  // otherwise the first shown frame can be the shorter "select with +" variant.
+  info.value = await unwrap(commands.permissionGuideInfo()).catch(() => null);
+  await nextTick();
   if (frame.value) observer?.observe(frame.value);
   fit();
-  info.value = await unwrap(commands.permissionGuideInfo()).catch(() => null);
 });
 onBeforeUnmount(() => observer?.disconnect());
 

@@ -55,6 +55,37 @@ describe('Effective window locale', () => {
     expect(current.value).toBe('ru-RU');
   });
 
+  it('Keeps the last loaded locale when a locale chunk fails', async () => {
+    installMockIpc({ systemLocale: 'zh-CN' });
+    const current = ref<Locale>('en-US');
+    const root = document.createElement('html');
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const loadMessages = vi.fn(async (locale: Locale) => {
+      if (locale === 'ru-RU') throw new Error('chunk unavailable');
+    });
+    stops.push(await startAppLocale(current, root, loadMessages));
+    expect([current.value, root.lang]).toEqual(['zh-CN', 'zh-CN']);
+
+    await events.localeChanged.emit({ locale: 'ru-RU' });
+    await vi.waitFor(() => expect(error).toHaveBeenCalled());
+
+    expect([current.value, root.lang]).toEqual(['zh-CN', 'zh-CN']);
+  });
+
+  it('Falls back to en-US when the startup locale cannot load', async () => {
+    installMockIpc({ systemLocale: 'ru-RU' });
+    const current = ref<Locale>('en-US');
+    const root = document.createElement('html');
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const loadMessages = vi.fn(async (locale: Locale) => {
+      if (locale === 'ru-RU') throw new Error('chunk unavailable');
+    });
+
+    stops.push(await startAppLocale(current, root, loadMessages));
+
+    expect([current.value, root.lang]).toEqual(['en-US', 'en-US']);
+  });
+
   it('Mock broadcasts effective locale after system/manual selection saves', async () => {
     installMockIpc({ systemLocale: 'ja-JP' });
     const initial = await unwrap(commands.settingsGet());

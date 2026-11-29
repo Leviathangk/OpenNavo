@@ -1,4 +1,4 @@
-use crate::{AppError, model::*, scheduler::Notice};
+use crate::{AppError, hermes::window::ProfileWindowState, model::*, scheduler::Notice};
 use serde::{Deserialize, Serialize};
 use std::{
     sync::{
@@ -237,44 +237,64 @@ impl NativeNotifications {
             }
             let main_app = click_app.clone();
             if let Err(error) = click_app.run_on_main_thread(move || {
-                if let Some(window) = main_app.get_webview_window(&target.window) {
-                    focus_and_open_conversation(
-                        window,
-                        target.conversation_id,
-                        target.connection_id,
-                        target.agent_profile,
-                    );
-                    return;
-                }
+                let open = HermesNotificationOpen {
+                    conversation_id: target.conversation_id.clone(),
+                    connection_id: target.connection_id.clone(),
+                    agent_profile: target.agent_profile.clone(),
+                };
                 if target
                     .window
                     .starts_with(crate::hermes::window::PROFILE_WINDOW_PREFIX)
-                    && let Some(profile) = target
+                {
+                    let identity = crate::hermes::window::profile_window_identity(&target.window);
+                    let profile = target
                         .agent_profile
                         .as_deref()
                         .filter(|name| crate::hermes::window::valid_profile_name(name))
-                    && let Ok(window) = crate::hermes::window::open_profile_window(
-                        &main_app,
-                        target.connection_id.as_deref(),
-                        profile,
-                        Some(&target.conversation_id),
-                    )
-                {
-                    focus_and_open_conversation(
-                        window,
-                        target.conversation_id,
-                        target.connection_id,
-                        target.agent_profile,
-                    );
+                        .map(str::to_owned)
+                        .or_else(|| identity.as_ref().map(|(_, profile)| profile.clone()));
+                    let connection_id = target.connection_id.as_deref().or_else(|| {
+                        identity
+                            .as_ref()
+                            .and_then(|(connection, _)| connection.as_deref())
+                    });
+                    if let Some(profile) = profile
+                        && let Ok(opened) = crate::hermes::window::open_profile_window(
+                            &main_app,
+                            connection_id,
+                            &profile,
+                            Some(&target.conversation_id),
+                        )
+                    {
+                        match notification_profile_action(opened.state) {
+                            NotificationProfileAction::WaitForRender => {}
+                            NotificationProfileAction::NavigateForRender => {
+                                if let Err(error) = opened
+                                    .navigate_to_conversation(&target.conversation_id)
+                                {
+                                    log::warn!(
+                                        "Could not retarget the constructing Hermes profile window: {error}"
+                                    );
+                                }
+                            }
+                            NotificationProfileAction::RestoreAndOpen => {
+                                opened.restore_existing();
+                                open_conversation(&opened.window, &open);
+                            }
+                        }
+                        return;
+                    }
+                    if let Some(window) = main_app.get_webview_window("main") {
+                        focus_and_open_conversation(&window, &open);
+                    }
+                    return;
+                }
+                if let Some(window) = main_app.get_webview_window(&target.window) {
+                    focus_and_open_conversation(&window, &open);
                     return;
                 }
                 if let Some(window) = main_app.get_webview_window("main") {
-                    focus_and_open_conversation(
-                        window,
-                        target.conversation_id,
-                        target.connection_id,
-                        target.agent_profile,
-                    );
+                    focus_and_open_conversation(&window, &open);
                 }
             }) {
                 log::warn!("Could not open the Hermes notification target: {error}");
@@ -427,23 +447,33 @@ impl NativeNotifications {
     }
 }
 
-fn focus_and_open_conversation(
-    window: tauri::WebviewWindow,
-    conversation_id: String,
-    connection_id: Option<String>,
-    agent_profile: Option<String>,
-) {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum NotificationProfileAction {
+    /// The new window selects the conversation from its URL after it renders.
+    WaitForRender,
+    /// The existing window is constructing; reload it with the conversation in its query.
+    NavigateForRender,
+    /// The existing window is visible or minimized; restore it before opening the conversation.
+    RestoreAndOpen,
+}
+
+fn notification_profile_action(state: ProfileWindowState) -> NotificationProfileAction {
+    match state {
+        ProfileWindowState::Created => NotificationProfileAction::WaitForRender,
+        ProfileWindowState::AwaitingRender => NotificationProfileAction::NavigateForRender,
+        ProfileWindowState::ExistingReady => NotificationProfileAction::RestoreAndOpen,
+    }
+}
+
+fn focus_and_open_conversation(window: &tauri::WebviewWindow, open: &HermesNotificationOpen) {
     let _ = window.unminimize();
     let _ = window.show();
     let _ = window.set_focus();
-    let _ = window.emit(
-        "hermes-notification-open",
-        HermesNotificationOpen {
-            conversation_id,
-            connection_id,
-            agent_profile,
-        },
-    );
+    open_conversation(window, open);
+}
+
+fn open_conversation(window: &tauri::WebviewWindow, open: &HermesNotificationOpen) {
+    let _ = window.emit("hermes-notification-open", open.clone());
 }
 
 fn hermes_window_context(window: &tauri::WebviewWindow) -> (Option<String>, Option<String>) {
@@ -521,6 +551,22 @@ mod tests {
         assert_eq!(clip_notification_text("hello".into(), 3), "hel");
         assert_eq!(clip_notification_text("你好世界".into(), 2), "你好");
         assert_eq!(clip_notification_text("a😀b".into(), 2), "a😀");
+    }
+
+    #[test]
+    fn notification_clicks_never_reveal_a_window_before_its_first_render() {
+        assert_eq!(
+            notification_profile_action(ProfileWindowState::Created),
+            NotificationProfileAction::WaitForRender
+        );
+        assert_eq!(
+            notification_profile_action(ProfileWindowState::AwaitingRender),
+            NotificationProfileAction::NavigateForRender
+        );
+        assert_eq!(
+            notification_profile_action(ProfileWindowState::ExistingReady),
+            NotificationProfileAction::RestoreAndOpen
+        );
     }
 
     #[test]

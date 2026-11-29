@@ -32,7 +32,7 @@ const RELAUNCH_DONE_DELAY: Duration = Duration::from_secs(6);
 const SETTINGS_GONE: Duration = Duration::from_millis(1500);
 /// Show at screen bottom if System Settings cannot be found.
 const FALLBACK_AFTER: Duration = Duration::from_millis(1500);
-/// Show the window once the page has reported its height, or after this long without it.
+/// Show with the default height if the page never reports its fitted height.
 const FIT_WAIT: Duration = Duration::from_millis(1000);
 const MAX_LIFETIME: Duration = Duration::from_secs(600);
 
@@ -126,6 +126,10 @@ pub fn fallback(screen: Frame, height: f64) -> (f64, f64) {
 /// Height the page needs, kept within bounds.
 pub fn fitted_height(height: u32) -> f64 {
     f64::from(height).clamp(MIN_HEIGHT, MAX_HEIGHT)
+}
+
+fn should_present(position_ready: bool, fit_reported: bool, elapsed: Duration) -> bool {
+    position_ready && (fit_reported || elapsed >= FIT_WAIT)
 }
 
 /// Innermost .app bundle containing an executable.
@@ -314,11 +318,9 @@ fn watch(app: tauri::AppHandle, pane: PrivacyPane, generation: u64) {
                 let _ = window.set_position(LogicalPosition::new(next.0, next.1));
                 position = Some(next);
             }
-            // Wait for the page's height so long translations never show clipped first.
-            if position.is_some()
-                && !shown
-                && (fitted.is_some() || now.duration_since(started) > FIT_WAIT)
-            {
+            // The page reports its height only after the owner-specific copy has rendered. Wait for
+            // that normal path, but never leave the overlay invisible when the page script fails.
+            if !shown && should_present(position.is_some(), fitted.is_some(), now - started) {
                 present(&window);
                 shown = true;
             }
@@ -720,6 +722,18 @@ mod tests {
         assert_eq!(fitted_height(141), 141.);
         assert_eq!(fitted_height(24), MIN_HEIGHT);
         assert_eq!(fitted_height(4000), MAX_HEIGHT);
+    }
+
+    #[test]
+    fn presents_after_a_fit_report_or_the_bounded_fallback() {
+        assert!(!should_present(false, true, Duration::ZERO));
+        assert!(!should_present(
+            true,
+            false,
+            FIT_WAIT - Duration::from_millis(1)
+        ));
+        assert!(should_present(true, true, Duration::ZERO));
+        assert!(should_present(true, false, FIT_WAIT));
     }
 
     /// Exercise real window-list/process-path reads: None with Settings closed; valid bounds when open.

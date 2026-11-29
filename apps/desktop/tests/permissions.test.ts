@@ -141,6 +141,34 @@ describe('Permission guidance overlay', () => {
     expect(fit).toHaveBeenCalledTimes(1);
   });
 
+  it('Waits for the owner-specific copy before reporting the first height', async () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ height: 145.2 } as DOMRect);
+    let finish!: (value: Awaited<ReturnType<typeof commands.permissionGuideInfo>>) => void;
+    vi.spyOn(commands, 'permissionGuideInfo').mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finish = resolve;
+        })
+    );
+    const fit = vi.spyOn(commands, 'permissionGuideFit');
+    const { pinia, router } = await context('/permission-guide/full_disk_access');
+    await startGuideState();
+    mount(PermissionGuidePage, {
+      global: { plugins: [pinia, router, i18n] },
+      attachTo: document.body
+    });
+    await flushPromises();
+    expect(fit).not.toHaveBeenCalled();
+
+    finish({
+      status: 'ok',
+      data: { draggable: true, ownerName: 'Paseo', ownerIcon: null }
+    });
+    await flushPromises();
+    expect(fit).toHaveBeenCalledWith(146);
+    expect(text()).toContain('把 Paseo 拖到上方的列表');
+  });
+
   it('Without an app bundle to drag, instruct using + instead', async () => {
     vi.spyOn(commands, 'permissionGuideInfo').mockResolvedValue({
       status: 'ok',

@@ -615,7 +615,9 @@ pub async fn hermes_open_profile_window(
     connection_id: Option<String>,
     profile: String,
 ) -> Result<(), AppError> {
-    crate::hermes::window::open_profile_window(&app, connection_id.as_deref(), &profile, None)?;
+    let opened =
+        crate::hermes::window::open_profile_window(&app, connection_id.as_deref(), &profile, None)?;
+    opened.restore_existing();
     Ok(())
 }
 

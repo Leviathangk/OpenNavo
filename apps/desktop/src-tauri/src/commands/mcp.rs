@@ -158,7 +158,12 @@ mod confirm_window_tests {
         assert_eq!(capability["windows"], serde_json::json!(["mcp-confirm"]));
         assert_eq!(
             capability["permissions"],
-            serde_json::json!(["native-mcp-confirm", "core:event:default"])
+            serde_json::json!([
+                "native-mcp-confirm",
+                "core:event:default",
+                "core:window:allow-show",
+                "core:window:allow-set-focus"
+            ])
         );
         for other in [
             include_str!("../../capabilities/main.json"),

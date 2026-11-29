@@ -5,5 +5,5 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   plugins: [vue()],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
-  test: { environment: 'jsdom', include: ['tests/**/*.test.{ts,js}'] }
+  test: { environment: 'jsdom', include: ['tests/**/*.test.{ts,js}'], setupFiles: ['tests/setup-i18n.ts'] }
 });

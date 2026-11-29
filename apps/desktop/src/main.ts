@@ -56,22 +56,28 @@ if (import.meta.hot) {
     app.unmount();
   });
 }
+let bareWindow = false;
 if (location.hash.startsWith('#/tray-monitor')) {
+  bareWindow = true;
   document.documentElement.dataset.opennavoWindow = 'tray-monitor';
   // Monitoring popover shared by every monitoring menu bar item: monitoring and fan state only (monitor proposal §12).
   await startMonitorPopoverState();
 } else if (location.hash.startsWith('#/tray')) {
+  bareWindow = true;
   document.documentElement.dataset.opennavoWindow = 'tray';
   // Menu-bar popover: read only state allowed by the tray capability (06 §4.2, §14).
   await startTrayState();
 } else if (location.hash.startsWith('#/firewall-alert')) {
+  bareWindow = true;
   document.documentElement.dataset.opennavoWindow = 'firewall-alert';
   // Firewall question window: only the waiting connections and the answer (firewall plan §4.4).
   await startFirewallAlertState();
 } else if (location.hash.startsWith('#/mcp-confirm')) {
+  bareWindow = true;
   // Local MCP confirmation window: its own prompt and answer only (mcp-confirm capability), no app state.
   document.documentElement.dataset.opennavoWindow = 'mcp-confirm';
 } else if (location.hash.startsWith('#/permission-guide')) {
+  bareWindow = true;
   document.documentElement.dataset.opennavoWindow = 'guide';
   // Permission guidance overlay: read only permissions and language allowed by the guide capability (06 §12.7, §14).
   await startGuideState();
@@ -131,4 +137,7 @@ if (location.hash.startsWith('#/tray-monitor')) {
     );
   }
 }
+// Bare windows stay hidden until their content reveals itself. Resolve lazy route components first
+// so a page-load signal cannot race ahead of the page that is meant to be on screen.
+if (bareWindow) await router.isReady();
 app.mount('#app');
