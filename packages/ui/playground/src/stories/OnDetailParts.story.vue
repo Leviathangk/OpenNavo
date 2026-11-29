@@ -16,7 +16,7 @@ const details = [
   <StorySection
     title="OnInstallCommand / OnKeyValueList / OnHighlightText"
     spec="08 §8.18、§8.19、§8.34"
-    description="Detail-page sidebar information; long commands wrap and indent after --cask."
+    description="Detail-page sidebar information; commands stay on one line and ellipsize when space is tight."
   >
     <StoryRow label="Detail sidebar">
       <div class="flex w-340px flex-col gap-12px">
@@ -30,8 +30,8 @@ const details = [
           <OnKeyValueList :items="details" />
         </OnCard>
       </div>
-      <div class="w-340px">
-        <OnCard><OnInstallCommand command="brew install --formula uv" /></OnCard>
+      <div class="w-300px">
+        <OnCard><OnInstallCommand command="brew install --cask microsoft-openjdk" /></OnCard>
       </div>
     </StoryRow>
     <StoryRow label="Highlighted text">

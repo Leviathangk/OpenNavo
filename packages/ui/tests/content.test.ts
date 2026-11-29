@@ -1,5 +1,5 @@
 import { config as testConfig } from '@vue/test-utils';
-import { ref as localeRef } from 'vue';
+import { nextTick, ref as localeRef } from 'vue';
 import { ON_UI_LOCALE as fixtureLocaleKey } from '../src/composables/locale';
 import { mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,7 +18,6 @@ import OnPagination from '../src/components/OnPagination.vue';
 import OnRankRow from '../src/components/OnRankRow.vue';
 import OnSkeleton from '../src/components/OnSkeleton.vue';
 import { codeParts, wordPieces } from '../src/utils/codeText';
-import { commandBreak } from '../src/utils/command';
 import { parseHighlight } from '../src/utils/highlight';
 import { paginationRange } from '../src/utils/pagination';
 import { packageSummary } from './fixtures';
@@ -46,20 +45,6 @@ describe('Content helpers', () => {
     expect(view(17, 20)).toEqual([1, '…', 16, 17, 18, 19, 20]);
     expect(view(99, 20)).toEqual([1, '…', 16, 17, 18, 19, 20]);
     expect(view(0, 0)).toEqual([1]);
-  });
-
-  it('Splits long commands after --cask/--formula', () => {
-    expect(commandBreak('brew install --cask uv')).toBeNull();
-    expect(commandBreak('brew install --cask visual-studio-code')).toEqual({
-      head: 'brew install --cask',
-      tail: 'visual-studio-code'
-    });
-    expect(commandBreak('brew install --formula imagemagick-full')).toEqual({
-      head: 'brew install --formula',
-      tail: 'imagemagick-full'
-    });
-    expect(commandBreak('brew install --cask visual-studio-code', 80)).toBeNull();
-    expect(commandBreak('brew bundle --file=~/Downloads/Brewfile --no-lock')).toBeNull();
   });
 
   it('Splits code text into words and long words after separators', () => {
@@ -194,21 +179,23 @@ describe('OnCodeText', () => {
 
 describe('OnInstallCommand', () => {
   beforeEach(() => vi.useFakeTimers());
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
 
-  it('Copies the original wrapped command and restores the label after 1.5 seconds', async () => {
+  it('Copies the full command from its single ellipsized line and restores the label after 1.5 seconds', async () => {
     const copy = vi.fn(async (_text: string) => {});
     const wrapper = mount(OnInstallCommand, { props: { command: 'brew install --cask visual-studio-code', copy } });
-    // C7: the command is one complete text node, so it is extractable exactly as it runs; the "$ " prompt
-    // and the wrap's " \\" are drawn by CSS, and the row width decides there whether the tail wraps.
+    // C7: the command is one complete text node, so it is extractable exactly as it runs. The "$ " prompt
+    // is drawn by CSS, and overflow stays on one line with an ellipsis rather than wrapping.
     const code = wrapper.get('pre code');
     const texts = Array.from(code.element.childNodes).filter(node => node.nodeType === Node.TEXT_NODE);
     expect(texts.map(node => node.textContent)).toEqual(['brew install --cask visual-studio-code']);
     expect(code.text()).toBe('brew install --cask visual-studio-code');
-    expect(code.classes()).toContain('on-command-split');
-    expect(code.get('.on-command-break').attributes('aria-hidden')).toBe('true');
-    expect(code.get('.on-command-break').text()).toBe('');
-    expect(code.attributes('style')).toBe('--on-command-head: 21ch; --on-command-line: 40ch;');
+    expect(code.classes()).toContain('truncate');
+    expect(wrapper.find('.on-command-break').exists()).toBe(false);
+    expect(wrapper.get('pre').attributes('title')).toBe('brew install --cask visual-studio-code');
     await wrapper.get('button').trigger('click');
     await Promise.resolve();
     expect(copy).toHaveBeenCalledWith('brew install --cask visual-studio-code');
@@ -220,6 +207,44 @@ describe('OnInstallCommand', () => {
     expect(wrapper.get('button').text()).toBe('复制');
   });
 
+  it('offers an accessible in-place expansion when the command overflows by one pixel', async () => {
+    let notify: ResizeObserverCallback | undefined;
+    class TestResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        notify = callback;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', TestResizeObserver);
+    const wrapper = mount(OnInstallCommand, { props: { command: 'brew install --cask microsoft-openjdk' } });
+    const code = wrapper.get('pre code').element as HTMLElement;
+    Object.defineProperty(code, 'scrollWidth', { configurable: true, value: 201 });
+    Object.defineProperty(code, 'clientWidth', { configurable: true, value: 200 });
+
+    notify?.([] as ResizeObserverEntry[], {} as ResizeObserver);
+    await nextTick();
+
+    const expand = wrapper.get('button[aria-controls]');
+    expect(expand.text()).toBe('展开');
+    expect(expand.attributes('aria-expanded')).toBe('false');
+    expect(expand.attributes('aria-controls')).toBe(wrapper.get('pre').attributes('id'));
+    expect(wrapper.get('pre').attributes('title')).toBe('brew install --cask microsoft-openjdk');
+
+    await expand.trigger('click');
+    expect(expand.text()).toBe('收起');
+    expect(expand.attributes('aria-expanded')).toBe('true');
+    expect(code.classList).toContain('on-command-expanded');
+    expect(code.classList).not.toContain('truncate');
+    expect(wrapper.get('pre').attributes('title')).toBeUndefined();
+
+    await expand.trigger('click');
+    await nextTick();
+    expect(expand.attributes('aria-expanded')).toBe('false');
+    expect(code.classList).toContain('truncate');
+  });
+
   it('Uses the default clipboard and emits failures', async () => {
     const writeText = vi.fn(async () => {
       throw new Error('denied');
@@ -229,9 +254,10 @@ describe('OnInstallCommand', () => {
       props: { command: 'brew install --formula wget', title: '安装命令 · OpenNavo 实际执行的命令' }
     });
     expect(wrapper.text()).toContain('安装命令 · OpenNavo 实际执行的命令');
-    // Short commands stay on one unwrapped line with nothing but the command inside.
-    expect(wrapper.get('pre code').classes()).toContain('whitespace-pre');
+    // Every command stays on one unwrapped line with nothing but the command inside.
+    expect(wrapper.get('pre code').classes()).toContain('truncate');
     expect(wrapper.find('.on-command-break').exists()).toBe(false);
+    expect(wrapper.find('button[aria-controls]').exists()).toBe(false);
     expect(wrapper.get('pre code').element.textContent).toBe('brew install --formula wget');
     await wrapper.get('button').trigger('click');
     await Promise.resolve();

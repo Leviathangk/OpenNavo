@@ -47,7 +47,9 @@
     "categories": "Filtrar por categoría"
   },
   "installCommand": {
-    "title": "Comando de instalación"
+    "title": "Comando de instalación",
+    "expand": "Expandir",
+    "collapse": "Contraer"
   },
   "cask": {
     "version": "Versión disponible",

@@ -65,12 +65,7 @@ function onCopied(command: string) {
         data-reveal
         style="--landing-delay: 260ms"
       >
-        <OnInstallCommand
-          :title="t('download.brewTitle')"
-          :command="DESKTOP_BREW_COMMAND"
-          :wrap-at="80"
-          @copied="onCopied"
-        />
+        <OnInstallCommand :title="t('download.brewTitle')" :command="DESKTOP_BREW_COMMAND" @copied="onCopied" />
       </div>
     </div>
   </section>

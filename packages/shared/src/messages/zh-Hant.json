@@ -47,7 +47,9 @@
     "categories": "分類篩選"
   },
   "installCommand": {
-    "title": "安裝命令"
+    "title": "安裝命令",
+    "expand": "展開",
+    "collapse": "收起"
   },
   "cask": {
     "version": "可安裝版本",
