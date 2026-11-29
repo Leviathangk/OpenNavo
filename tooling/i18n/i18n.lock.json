@@ -4450,6 +4450,8 @@
         "nav.loadMore": "af90a08fec8ee28d12d8496998e7a87b617cb3469cd8d5f2c32b5b3acaecd9e2",
         "nav.categories": "0763f1d654bad7359944863c27f70e90314dcb9021298667a517645cd86cc52b",
         "installCommand.title": "bdf7d59b3dc21000923b9c3a642f1a124564b2ade8380869f3d96b1fe52f21e7",
+        "installCommand.expand": "00bd3960fea8ea982bcce83a3d2744a28c548ab59e94725cc8eee9c8840c2f56",
+        "installCommand.collapse": "afd4b783536b8297bb2506836727af1ccae7626a7d04e89de7ad402360e0a970",
         "cask.version": "d7758883996e55bf0fb3c9931135f47ca0360a13195afbf4bc7026b47df2ff05",
         "cask.unknown": "10e9fccc034fc6229f2e52083d38a2ca3a4833015582d27c612b2b99d9bd6958",
         "cask.noMac": "84eaf2f5cf195da038cf03a2d0c3e87f64d8f9f78429c59aea946dfc91b3fcad",

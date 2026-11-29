@@ -59,7 +59,9 @@ const zhCN = {
     categories: '分类筛选'
   },
   installCommand: {
-    title: '安装命令'
+    title: '安装命令',
+    expand: '展开',
+    collapse: '收起'
   },
   cask: {
     version: '可安装版本',
@@ -240,7 +242,9 @@ const enUS: SharedMessages = {
     categories: 'Category filter'
   },
   installCommand: {
-    title: 'Install command'
+    title: 'Install command',
+    expand: 'Expand',
+    collapse: 'Collapse'
   },
   cask: {
     version: 'Available version',

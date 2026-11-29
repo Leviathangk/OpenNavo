@@ -307,12 +307,7 @@ useSchemaOrg(
             </li>
           </ol>
           <div v-if="brewAvailable" class="mt-22px border-t border-t-solid border-line-subtle pt-18px">
-            <OnInstallCommand
-              :title="t('download.brewTitle')"
-              :command="DESKTOP_BREW_COMMAND"
-              :wrap-at="80"
-              @copied="onCopied"
-            />
+            <OnInstallCommand :title="t('download.brewTitle')" :command="DESKTOP_BREW_COMMAND" @copied="onCopied" />
           </div>
         </section>
 

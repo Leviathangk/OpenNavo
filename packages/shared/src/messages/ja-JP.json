@@ -47,7 +47,9 @@
     "categories": "カテゴリで絞り込む"
   },
   "installCommand": {
-    "title": "インストールコマンド"
+    "title": "インストールコマンド",
+    "expand": "展開",
+    "collapse": "折りたたむ"
   },
   "cask": {
     "version": "利用可能なバージョン",

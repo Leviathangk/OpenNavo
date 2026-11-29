@@ -38,10 +38,12 @@ test('English details have English UI/body and complete SEO/hreflang', async ({ 
     await expect(tabs.getByRole('link', { name: new RegExp(`^${label}`) })).toBeVisible();
   }
   await expect(page.getByRole('button', { name: 'Get Visual Studio Code', exact: true })).toBeVisible();
-  // Long install commands use Shell continuation across two lines.
+  // Long install commands stay on one line and ellipsize; the DOM keeps the full command for copying.
   const install = page.locator('main pre', { hasText: 'brew install' });
   await expect(install).toContainText('brew install --cask');
   await expect(install).toContainText('visual-studio-code');
+  await expect(install.locator('code')).toHaveCSS('white-space', 'nowrap');
+  await expect(install.locator('code')).toHaveCSS('text-overflow', 'ellipsis');
 
   // The redesigned spec card filters aliases by page locale: English pages keep only Latin aliases,
   // while the rest of the English body stays English (checked by the regression below).

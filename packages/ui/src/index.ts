@@ -170,7 +170,6 @@ export {
 export type { PackageStarBadge } from './utils/repoSignals';
 export type { PackageRepoSignals } from './utils/repoSignals';
 export type { PackageRepositoryInput } from './utils/repoSignals';
-export { commandBreak } from './utils/command';
 export { heroGlowGradient } from './utils/glow';
 export {
   THEME_PREFERENCES,

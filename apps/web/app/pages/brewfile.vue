@@ -171,11 +171,7 @@ if (!props.embedded)
           >
         </section>
         <section class="rounded-big border border-solid border-line-subtle bg-surface-card px-16px py-14px">
-          <OnInstallCommand
-            :title="t('brewfile.usage')"
-            command="brew bundle --file=~/Downloads/Brewfile"
-            :wrap-at="80"
-          />
+          <OnInstallCommand :title="t('brewfile.usage')" command="brew bundle --file=~/Downloads/Brewfile" />
           <p class="m-0 mt-10px text-12.5px leading-[1.6] text-ink-tertiary">{{ t('brewfile.usageHint') }}</p>
         </section>
       </template>

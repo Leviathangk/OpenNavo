@@ -67,7 +67,6 @@ usePageSchema({ about: desktopAppId(siteUrl) });
           class="mt-14px"
           :title="t('client.pages.updates.commandLabel')"
           :command="UPDATE_COMMAND"
-          :wrap-at="70"
           @copied="onCopied"
         />
       </section>
