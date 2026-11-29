@@ -25,8 +25,7 @@
     "typescript": "catalog:"
   },
   "simple-git-hooks": {
-    "pre-commit": "node tooling/scripts/pre-commit.mjs",
-    "commit-msg": "node tooling/scripts/commit-msg.mjs \"$1\""
+    "pre-commit": "node tooling/scripts/pre-commit.mjs"
   },
   "engines": {
     "node": ">=24 <25",
