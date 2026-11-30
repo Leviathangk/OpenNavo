@@ -465,6 +465,7 @@ pub enum FanReason {
     AppQuit,
     HeartbeatLost,
     Sleep,
+    // Obsolete: waking no longer restores the manual speed. Kept so old bindings and labels stay valid.
     WakeReapplied,
     Overheat,
     WriteFailed,

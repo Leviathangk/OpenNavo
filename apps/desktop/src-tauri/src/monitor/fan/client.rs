@@ -134,10 +134,8 @@ pub struct Client<T: Transport> {
     epoch: Option<u64>,
     sequence: u64,
     sink: Changed,
-    sleep_manual: Vec<(u32, u32)>,
     session_started: bool,
     silent: bool,
-    desired_manual: std::collections::BTreeMap<u32, u32>,
     /// The service state as last read; heartbeats reuse it between launchd queries.
     known: Option<FanHelperState>,
     ticks: u32,
@@ -152,10 +150,8 @@ impl<T: Transport> Client<T> {
             epoch: None,
             sequence: 0,
             sink,
-            sleep_manual: vec![],
             session_started: false,
             silent: false,
-            desired_manual: std::collections::BTreeMap::new(),
             known: None,
             ticks: 0,
         }
@@ -183,18 +179,6 @@ impl<T: Transport> Client<T> {
         }
         for event in &reply.changes {
             if event.sequence > self.sequence {
-                if matches!(
-                    event.reason,
-                    FanReason::HeartbeatLost
-                        | FanReason::Overheat
-                        | FanReason::WriteFailed
-                        | FanReason::HelperStarted
-                        | FanReason::HelperUninstalled
-                        | FanReason::AppQuit
-                ) {
-                    self.desired_manual.clear();
-                    self.sleep_manual.clear();
-                }
                 (self.sink)(FanChange {
                     fans: reply.fans.clone(),
                     reason: event.reason,
@@ -337,70 +321,29 @@ impl<T: Transport> Client<T> {
         if !self.session_started {
             self.start_session(true)?;
         }
-        let reply = self.send(Request::SetMode { fan_id: id, mode })?;
-        self.remember(&reply.fans);
-        Ok(reply.fans)
+        Ok(self.send(Request::SetMode { fan_id: id, mode })?.fans)
     }
     pub fn speed(&mut self, id: Option<u32>, rpm: u32) -> Result<Vec<FanState>, AppError> {
         self.manual_gate()?;
         if !self.session_started {
             self.start_session(true)?;
         }
-        let reply = self.send(Request::SetSpeed { fan_id: id, rpm })?;
-        self.remember(&reply.fans);
-        Ok(reply.fans)
-    }
-    fn remember(&mut self, fans: &[FanState]) {
-        self.desired_manual = fans
-            .iter()
-            .filter(|f| f.mode == FanMode::Manual)
-            .map(|f| {
-                (
-                    f.id,
-                    f.target_rpm
-                        .unwrap_or(f.rpm)
-                        .clamp(f.min_rpm.max(1), f.max_rpm),
-                )
-            })
-            .collect();
+        Ok(self.send(Request::SetSpeed { fan_id: id, rpm })?.fans)
     }
     pub fn reset(&mut self, reason: FanReason) -> Result<(), AppError> {
         self.poll()?;
         self.send(Request::Reset { reason })?;
         Ok(())
     }
+    /// Sleeping hands the fans back to the system for good: waking keeps them automatic. The last
+    /// manual speed stays in `Settings::fan_last_manual` for an explicit `fan_restore_last`.
     pub fn sleep(&mut self) {
-        if let Ok(reply) = self.poll() {
-            if self.desired_manual.is_empty() {
-                self.remember(&reply.fans);
-            }
-            self.sleep_manual = self
-                .desired_manual
-                .iter()
-                .map(|(id, rpm)| (*id, *rpm))
-                .collect();
-            let _ = self.reset(FanReason::Sleep);
-        }
+        let _ = self.reset(FanReason::Sleep);
     }
+    /// Drains the safety events the helper recorded while the Mac slept. It deliberately does not
+    /// reapply the manual speed the user had before sleeping.
     pub fn wake(&mut self) {
-        if self.poll().is_err() {
-            return;
-        }
-        let targets = std::mem::take(&mut self.sleep_manual);
-        if !self.allowed() || targets.is_empty() {
-            return;
-        }
-        let mut fans = vec![];
-        for (id, rpm) in targets {
-            match self.speed(Some(id), rpm) {
-                Ok(updated) => fans = updated,
-                Err(_) => return,
-            }
-        }
-        (self.sink)(FanChange {
-            fans,
-            reason: FanReason::WakeReapplied,
-        });
+        let _ = self.poll();
     }
 }
 pub type FanClient = Arc<Mutex<Client<NativeTransport>>>;

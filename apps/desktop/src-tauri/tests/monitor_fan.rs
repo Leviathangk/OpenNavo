@@ -479,7 +479,7 @@ fn established_control_uses_one_exchange_and_replays_safety_events() {
     let fans = client.speed(None, 3000).unwrap();
     assert!(fans.iter().all(|fan| fan.target_rpm == Some(3000)));
     assert_eq!(client.transport.exchanges - before, 1);
-    // The command consumed the watchdog event and remembered the new target, not the old speed.
+    // Sleeping hands the fans back, and waking keeps them automatic instead of restoring 3000.
     client.sleep();
     client.wake();
     assert!(
@@ -489,7 +489,7 @@ fn established_control_uses_one_exchange_and_replays_safety_events() {
             .hardware
             .fans
             .iter()
-            .all(|fan| fan.target_rpm == Some(3000))
+            .all(|fan| fan.mode == FanMode::Auto)
     );
 
     let before = client.transport.exchanges;
@@ -892,7 +892,7 @@ fn sensors_aggregate_max_stable_keys_localization_vocabulary_and_invalid_values(
     assert!(aggregate([("CPU".into(), f64::NAN)]).is_none());
 }
 #[test]
-fn helper_sleep_can_precede_app_callback_without_losing_wake_targets() {
+fn sleep_hands_fans_back_and_wake_only_collects_safety_events() {
     let events = Arc::new(Mutex::new(vec![]));
     let sink = events.clone();
     let mut client = Client::new(
@@ -908,19 +908,17 @@ fn helper_sleep_can_precede_app_callback_without_losing_wake_targets() {
         Arc::new(move |c| sink.lock().unwrap().push(c.reason)),
     );
     client.speed(Some(0), 3000).unwrap();
-    client.transport.control.recover(FanReason::Sleep); // helper wins notification race
     client.sleep();
-    client.wake();
-    assert_eq!(
-        client.transport.control.hardware.fans[0].mode,
-        FanMode::Manual
+    assert!(
+        client
+            .transport
+            .control
+            .hardware
+            .fans
+            .iter()
+            .all(|f| f.mode == FanMode::Auto)
     );
-    assert_eq!(
-        client.transport.control.hardware.fans[0].target_rpm,
-        Some(3000)
-    );
-    assert!(events.lock().unwrap().contains(&FanReason::WakeReapplied));
-    client.sleep();
+    // A safety event while asleep still reaches the App on wake, but the manual speed does not.
     client.transport.control.recover(FanReason::Overheat);
     client.wake();
     assert!(
@@ -932,6 +930,86 @@ fn helper_sleep_can_precede_app_callback_without_losing_wake_targets() {
             .iter()
             .all(|f| f.mode == FanMode::Auto)
     );
+    let events = events.lock().unwrap();
+    assert!(events.contains(&FanReason::Overheat));
+    assert!(!events.contains(&FanReason::WakeReapplied));
+}
+#[test]
+fn helper_sleep_before_app_callback_stays_automatic_and_is_not_duplicated() {
+    let events = Arc::new(Mutex::new(vec![]));
+    let sink = events.clone();
+    let mut client = Client::new(
+        FakeTransport {
+            control: control(),
+            state: FanHelperState::Enabled,
+            now: 0,
+            down: false,
+            exchanges: 0,
+            reads: Cell::new(0),
+        },
+        FanControlSupport::Unverified,
+        Arc::new(move |c| sink.lock().unwrap().push(c.reason)),
+    );
+    client.speed(Some(0), 3000).unwrap();
+    // The helper's own sleep observer can win the race and hand the fans back before the App
+    // receives its sleep callback.
+    client.transport.control.recover(FanReason::Sleep);
+    assert!(
+        client
+            .transport
+            .control
+            .hardware
+            .fans
+            .iter()
+            .all(|f| f.mode == FanMode::Auto)
+    );
+    // The App's later callback drains that handback, and its reset must not record it again.
+    client.sleep();
+    assert_eq!(
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|reason| **reason == FanReason::Sleep)
+            .count(),
+        1
+    );
+    assert!(
+        client
+            .transport
+            .control
+            .hardware
+            .fans
+            .iter()
+            .all(|f| f.mode == FanMode::Auto)
+    );
+    let writes = client.transport.control.hardware.writes.len();
+    let resets = client.transport.control.hardware.resets;
+    let exchanges = client.transport.exchanges;
+    client.wake();
+    // Waking only asks for the events recorded while asleep: one Status, no reset or write, and
+    // the manual speed stays off.
+    assert_eq!(client.transport.exchanges, exchanges + 1);
+    assert_eq!(client.transport.control.hardware.writes.len(), writes);
+    assert_eq!(client.transport.control.hardware.resets, resets);
+    assert!(
+        client
+            .transport
+            .control
+            .hardware
+            .fans
+            .iter()
+            .all(|f| f.mode == FanMode::Auto)
+    );
+    let events = events.lock().unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|reason| **reason == FanReason::Sleep)
+            .count(),
+        1
+    );
+    assert!(!events.contains(&FanReason::WakeReapplied));
 }
 #[tokio::test]
 async fn manual_speed_settings_merge_preserves_unrelated_choices_and_failed_save() {
