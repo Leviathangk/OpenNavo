@@ -9,25 +9,42 @@ import { verifyDownload } from './github-release.mjs';
 export async function publishedCask(values, fetcher = fetch) {
   if (!isReleaseVersion(values.version ?? '') || channelOf(values.version) !== 'stable')
     throw new Error('stable version required');
-  for (const value of [values['api-base'], values['manifest-url']]) {
-    if (new URL(value).protocol !== 'https:') throw new Error('HTTPS required');
+  let publication;
+  if (values['release-json']) {
+    // The deploy receiver fetched this from the production API, so the tap workflow
+    // never calls api.opennavo.com from a runner (Bot Fight Mode challenges it).
+    // Publishing writes the stable manifest and the published row together.
+    const envelope = JSON.parse(readFileSync(values['release-json'], 'utf8'));
+    publication = envelope.data ?? envelope;
+    if (
+      (envelope.code && envelope.code !== '0000') ||
+      publication.version !== values.version ||
+      publication.channel !== 'stable'
+    ) {
+      throw new Error('requested version is not the published stable release');
+    }
+  } else {
+    for (const value of [values['api-base'], values['manifest-url']]) {
+      if (new URL(value).protocol !== 'https:') throw new Error('HTTPS required');
+    }
+    const response = await fetcher(`${values['api-base'].replace(/\/+$/, '')}/desktop/releases/latest?channel=stable`, {
+      signal: AbortSignal.timeout(30_000)
+    });
+    const envelope = await response.json();
+    if (
+      !response.ok ||
+      envelope.code !== '0000' ||
+      envelope.data?.version !== values.version ||
+      envelope.data?.channel !== 'stable'
+    ) {
+      throw new Error('requested version is not the published stable release');
+    }
+    const manifestResponse = await fetcher(values['manifest-url'], { signal: AbortSignal.timeout(30_000) });
+    const manifest = await manifestResponse.json();
+    if (!manifestResponse.ok || manifest.version !== values.version) throw new Error('stable manifest does not match');
+    publication = envelope.data;
   }
-  const response = await fetcher(`${values['api-base'].replace(/\/+$/, '')}/desktop/releases/latest?channel=stable`, {
-    signal: AbortSignal.timeout(30_000)
-  });
-  const envelope = await response.json();
-  if (
-    !response.ok ||
-    envelope.code !== '0000' ||
-    envelope.data?.version !== values.version ||
-    envelope.data?.channel !== 'stable'
-  ) {
-    throw new Error('requested version is not the published stable release');
-  }
-  const manifestResponse = await fetcher(values['manifest-url'], { signal: AbortSignal.timeout(30_000) });
-  const manifest = await manifestResponse.json();
-  if (!manifestResponse.ok || manifest.version !== values.version) throw new Error('stable manifest does not match');
-  const dmg = envelope.data.downloads.find(row => row.target === 'dmg-universal');
+  const dmg = publication.downloads.find(row => row.target === 'dmg-universal');
   const expected = githubArtifactUrl(
     values.repository ?? '',
     values.version,
@@ -56,6 +73,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       repository: { type: 'string', default: process.env.GITHUB_REPOSITORY },
       'api-base': { type: 'string', default: 'https://api.opennavo.com/api/v1' },
       'manifest-url': { type: 'string', default: 'https://cdn.opennavo.com/desktop/stable/latest.json' },
+      'release-json': { type: 'string' },
       homepage: { type: 'string', default: 'https://opennavo.com/' },
       out: { type: 'string', default: 'tap/Casks/opennavo.rb' }
     }

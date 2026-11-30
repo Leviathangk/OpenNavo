@@ -190,6 +190,31 @@ describe('Tap publication gate', () => {
     expect(cask).toContain('desktop-v#{version}/OpenNavo_#{version}_universal.dmg');
     expect(cask).not.toContain(values['manifest-url']);
   });
+  it('Uses the release object the deploy receiver fetched, without calling the public API', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'opennavo-release-json-'));
+    try {
+      const releaseJson = join(dir, 'release.json');
+      writeFileSync(
+        releaseJson,
+        JSON.stringify({ code: '0000', data: { version, channel: 'stable', downloads: [dmg] } })
+      );
+      const download = vi.fn(async () => new Response('content'));
+      const cask = await publishedCask({ ...values, 'release-json': releaseJson }, download);
+      expect(cask).toContain('desktop-v#{version}/OpenNavo_#{version}_universal.dmg');
+      expect(download).toHaveBeenCalledOnce();
+      expect(download.mock.calls[0][0]).toBe(dmg.url);
+
+      writeFileSync(
+        releaseJson,
+        JSON.stringify({ code: '0000', data: { version: '0.2.0', channel: 'stable', downloads: [dmg] } })
+      );
+      await expect(publishedCask({ ...values, 'release-json': releaseJson }, download)).rejects.toThrow(
+        'published stable'
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
   it('Rejects unpublished backend releases, unchanged manifests, and mismatched DMG URLs or contents', async () => {
     await expect(publishedCask(values, fetcher('0.2.0'))).rejects.toThrow('published stable');
     await expect(publishedCask(values, fetcher(version, '0.2.0'))).rejects.toThrow('manifest');

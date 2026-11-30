@@ -825,21 +825,33 @@ individual image sizes does not measure reclaimed disk space.
 
 For desktop builds, configure the Apple certificate/P12 password/signing identity,
 App Store Connect issuer/key ID/P8, and matching Tauri updater private key as
-repository Secrets required by `release-desktop.yml`. Configure `ADMIN_API_BASE`,
-`DESKTOP_API_BASE`, and `WEB_BASE_URL` as Variables and `CI_RELEASE_TOKEN` as a
-Secret matching the backend. A password-protected updater key additionally needs
+repository Secrets required by `release-desktop.yml`. Set `DESKTOP_API_BASE` and
+`WEB_BASE_URL` as Variables; they default to the public production URLs. The build
+no longer touches the admin API, so it needs neither `ADMIN_API_BASE` nor
+`CI_RELEASE_TOKEN`. A password-protected updater key additionally needs
 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Never replace an installed client's updater
 key without a deliberate key migration.
 
 After CI passes, push a `desktop-vX.Y.Z` tag to create signed/notarized arm64 and
 Intel updater archives plus a universal DMG. A prerelease suffix selects beta.
-The build publishes GitHub assets and registers a backend draft. Then run
-`Publish desktop update` with that version: it requires the successful signed
-release workflow and activates the manifest using the production-local
-`desktop-publish` command. Deploy the server image containing this command first.
-This keeps database/S3 credentials off GitHub and leaves the existing CI token
-restricted to draft registration. Publishing the same tag again is not a version
-upgrade: use a new version for changed artifacts.
+The build publishes GitHub assets only; it no longer registers a backend draft.
+Then run `Publish desktop update` with that version. It is gated by the
+`production` Environment and downloads the release assets to rebuild the
+registration body and Homebrew cask from their bytes, asks the production host to
+register the release idempotently (`register-desktop`), and activates the manifest
+with the production-local `desktop-publish` command. This keeps database/S3
+credentials and the CI token off GitHub. The host-side receiver must be updated
+before the first run that uses these actions. Publishing the same tag again is not
+a version upgrade: use a new version for changed artifacts. Run `Update desktop tap`
+after the stable release is published; it reads the published release through the
+same receiver (`desktop-release-info`) instead of calling the public API.
+
+Those lookups run on the production host because the zone's Bot Fight Mode
+challenges GitHub runner egress to `api.opennavo.com` regardless of user agent or
+TLS fingerprint. On the Free plan the challenge cannot be excepted by WAF custom
+rules, IP Access Rules, or Page Rules, so the workflows must not depend on that
+edge path. The receiver reaches the API container directly, which avoids Caddy
+and the challenge.
 
 Existing separate `server-v*`, `web-v*`, and `mcp-v*` workflows remain available
 for image distribution. Their tag publications and desktop tag publications now

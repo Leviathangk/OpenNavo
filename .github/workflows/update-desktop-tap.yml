@@ -14,24 +14,32 @@ concurrency:
   cancel-in-progress: false
 jobs:
   update:
+    # The published-release lookup runs on the production host: Bot Fight Mode
+    # challenges GitHub runner egress to api.opennavo.com.
+    environment: production
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
       VERSION: ${{ inputs.version }}
       GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
       TAP_REPO: ${{ vars.HOMEBREW_TAP_REPO || 'opennavo/homebrew-tap' }}
-      API_BASE: ${{ vars.DESKTOP_API_BASE || 'https://api.opennavo.com/api/v1' }}
-      MANIFEST_URL: ${{ vars.DESKTOP_STABLE_MANIFEST_URL || 'https://cdn.opennavo.com/desktop/stable/latest.json' }}
       WEB_HOMEPAGE: ${{ vars.WEB_BASE_URL || 'https://opennavo.com/' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
+      - name: Read the published release from production
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: python3 .github/scripts/send-deployment.py --desktop-info stable > release.json
       - name: Validate the stable release and generate cask
         run: |
           test -n "$GH_TOKEN"
-          node apps/desktop/scripts/published-cask.mjs --version "$VERSION" --repository "$GITHUB_REPOSITORY" --api-base "$API_BASE" --manifest-url "$MANIFEST_URL" --homepage "$WEB_HOMEPAGE"
+          node apps/desktop/scripts/published-cask.mjs --version "$VERSION" --repository "$GITHUB_REPOSITORY" --release-json release.json --homepage "$WEB_HOMEPAGE"
       - name: Create tap PR
         run: |
           gh auth setup-git

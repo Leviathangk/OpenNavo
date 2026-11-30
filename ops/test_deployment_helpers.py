@@ -1,9 +1,12 @@
 import base64
+import contextlib
 import hashlib
 import importlib.util
 import io
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -123,6 +126,57 @@ class DeploymentHelperTests(unittest.TestCase):
             corrupt = Path(root) / 'warm-paths.json'
             corrupt.write_text('{not-json')
             self.assertEqual(sender.load_warm_paths(corrupt), sender.DEFAULT_WARM_PATHS)
+
+
+class SenderDesktopActions(unittest.TestCase):
+    """Desktop actions carry JSON to the forced-command receiver and print its answer."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.summary = str(Path(self.temporary.name) / 'summary.md')
+
+    def run_sender(self, args, stdout=b'', stderr=b'', returncode=0):
+        captured = {}
+
+        def run(argv, **kwargs):
+            captured['payload'] = json.loads(kwargs['input'])
+            return subprocess.CompletedProcess(argv, returncode, stdout, stderr)
+
+        environment = {'DEPLOY_HOST': 'deploy.example', 'DEPLOY_USER': 'deploy',
+                       'DEPLOY_SSH_KEY': 'key', 'DEPLOY_KNOWN_HOSTS': 'hosts',
+                       'GITHUB_STEP_SUMMARY': self.summary}
+        output = io.StringIO()
+        with patch.dict(sender.os.environ, environment, clear=True), \
+                patch.object(sender.subprocess, 'run', side_effect=run), \
+                patch.object(sender.sys, 'argv', ['send-deployment.py', *args]), \
+                contextlib.redirect_stdout(output):
+            sender.main()
+        return captured['payload'], output.getvalue()
+
+    def test_info_prints_only_the_receiver_json(self):
+        release = b'{"version":"0.3.0","channel":"stable","downloads":[]}\n'
+        payload, output = self.run_sender(['--desktop-info', 'stable'], stdout=release)
+        self.assertEqual(payload, {'action': 'desktop-release-info', 'channel': 'stable'})
+        self.assertEqual(output, release.decode())
+
+    def test_register_sends_the_body_and_summarizes_the_version(self):
+        body = {'version': '0.3.0', 'channel': 'stable', 'artifacts': []}
+        path = Path(self.temporary.name) / 'body.json'
+        path.write_text(json.dumps(body))
+        payload, output = self.run_sender(['--desktop-register', str(path)],
+                                          stdout=b'registered desktop 0.3.0 #37\n')
+        self.assertEqual(payload, {'action': 'register-desktop', 'version': '0.3.0', 'body': body})
+        self.assertIn('registered desktop 0.3.0 #37', output)
+        self.assertIn('Desktop release registered: `0.3.0`', Path(self.summary).read_text())
+
+    def test_a_failed_receiver_message_is_surfaced_without_the_payload(self):
+        with self.assertRaisesRegex(RuntimeError, 'invalid desktop version'):
+            self.run_sender(['--desktop-version', '0.3.0'], stderr=b'invalid desktop version\n', returncode=1)
+
+    def test_desktop_actions_are_mutually_exclusive(self):
+        with patch.object(sender.sys, 'stderr', io.StringIO()), self.assertRaises(SystemExit):
+            self.run_sender(['--desktop-version', '0.3.0', '--desktop-info', 'stable'])
 
 
 if __name__ == '__main__':

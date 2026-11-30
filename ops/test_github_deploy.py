@@ -14,6 +14,7 @@ import tarfile
 import tempfile
 import unittest
 import unittest.mock
+import urllib.error
 from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('github_deploy', Path(__file__).with_name('github-deploy.py'))
@@ -2931,6 +2932,114 @@ globalThis.fetch = async () => ({ ok: true, text: async () => '# HELP opennavo_w
             reason = json.loads(obj.degraded_path.read_text())['reason']
             self.assertIn('candidate cleanup failed', reason)
             self.assertIn('rollback restore was verified', reason)
+
+
+class DesktopApiActions(unittest.TestCase):
+    """Registration and published-release lookups run against the api container on the host."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        (self.root / 'deploy').mkdir()
+        (self.root / 'deploy/github-state.json').write_text(
+            json.dumps({'services': {'api': 'api_gh_aaaa_1'}}))
+        self.config = {'root': str(self.root), 'project': 'example-prod'}
+
+    def commands(self, names=None, address='172.30.84.5', env=None):
+        names = ['example-prod-api_gh_aaaa_1-1'] if names is None else names
+        env = 'HTTP_ADDR=:8080\nCI_RELEASE_TOKEN=' + 'release-token' if env is None else env
+
+        def command(args):
+            if args[:2] == ['docker', 'ps']:
+                return '\n'.join(names)
+            if args[:2] == ['docker', 'inspect'] and 'NetworkSettings' in args[3]:
+                return address
+            if args[:2] == ['docker', 'inspect'] and 'Config.Env' in args[3]:
+                return env
+            raise AssertionError('unexpected command: ' + ' '.join(args))
+        return command
+
+    def body(self, version='0.3.0', channel='stable', targets=None):
+        targets = list(deploy.DESKTOP_TARGETS) if targets is None else targets
+        return {
+            'version': version,
+            'channel': channel,
+            'sourceLocale': 'en-US',
+            'i18n': {'en-US': {'notes': '## New\n\n- Added.'}},
+            'artifacts': [
+                {'target': target, 'url': 'https://example.test/' + target,
+                 'signature': None, 'bytes': 1, 'sha256': 'a' * 64}
+                for target in targets
+            ]
+        }
+
+    def test_registers_the_body_against_the_private_api_and_prints_only_the_id(self):
+        output = io.StringIO()
+        with patch.object(deploy, 'command', self.commands()), \
+                patch.object(deploy, 'desktop_api_request',
+                             return_value={'code': '0000', 'data': {'id': 37}}) as request, \
+                contextlib.redirect_stdout(output):
+            deploy.register_desktop(self.config, {'version': '0.3.0', 'body': self.body()})
+        self.assertEqual(output.getvalue().strip(), 'registered desktop 0.3.0 #37')
+        self.assertEqual(request.call_args.args[0],
+                         'http://172.30.84.5:8080/admin-api/desktop-releases')
+        self.assertEqual(request.call_args.kwargs['token'], 'release-token')
+        self.assertEqual(request.call_args.kwargs['body']['artifacts'][0]['target'], 'darwin-aarch64')
+
+    def test_accepts_the_existing_draft_id_on_an_idempotent_retry(self):
+        output = io.StringIO()
+        with patch.object(deploy, 'command', self.commands()), \
+                patch.object(deploy, 'desktop_api_request',
+                             return_value={'code': '0000', 'data': {'id': 37}}), \
+                contextlib.redirect_stdout(output):
+            for _ in range(2):
+                deploy.register_desktop(self.config, {'version': '0.3.0', 'body': self.body()})
+        self.assertEqual(output.getvalue().count('#37'), 2)
+
+    def test_rejects_bodies_that_do_not_match_the_announced_release(self):
+        for version, body in [
+            ('0.3.0', self.body(version='0.2.0')),
+            ('0.3.0', self.body(channel='beta')),
+            ('0.3.0', self.body(targets=deploy.DESKTOP_TARGETS[:2])),
+            ('0.3.0', self.body(targets=['darwin-aarch64', 'darwin-x86_64', 'dmg-universal', 'extra'])),
+        ]:
+            with self.assertRaises(ValueError):
+                deploy.register_desktop(self.config, {'version': version, 'body': body})
+        oversized = self.body()
+        oversized['i18n']['en-US']['notes'] = 'x' * (deploy.DESKTOP_REGISTRATION_LIMIT + 1)
+        with self.assertRaises(ValueError):
+            deploy.register_desktop(self.config, {'version': '0.3.0', 'body': oversized})
+
+    def test_requires_the_ci_token_and_a_running_container(self):
+        with patch.object(deploy, 'command', self.commands(env='HTTP_ADDR=:8080')), \
+                self.assertRaises(RuntimeError):
+            deploy.register_desktop(self.config, {'version': '0.3.0', 'body': self.body()})
+        with patch.object(deploy, 'command', self.commands(names=[])), \
+                self.assertRaises(RuntimeError):
+            deploy.register_desktop(self.config, {'version': '0.3.0', 'body': self.body()})
+
+    def test_prints_only_the_published_release_object(self):
+        data = {'version': '0.3.0', 'channel': 'stable', 'downloads': []}
+        output = io.StringIO()
+        with patch.object(deploy, 'command', self.commands()), \
+                patch.object(deploy, 'desktop_api_request',
+                             return_value={'code': '0000', 'data': data}), \
+                contextlib.redirect_stdout(output):
+            deploy.desktop_release_info(self.config, 'stable')
+        self.assertEqual(json.loads(output.getvalue()), data)
+        with self.assertRaises(ValueError):
+            deploy.desktop_release_info(self.config, 'nightly')
+
+    def test_api_errors_never_include_the_response_body(self):
+        opener = unittest.mock.Mock()
+        opener.open.side_effect = urllib.error.HTTPError(
+            'http://api.test', 403, 'denied', {}, io.BytesIO(b'private operator details'))
+        with patch.object(deploy.urllib.request, 'build_opener', return_value=opener), \
+                self.assertRaises(RuntimeError) as raised:
+            deploy.desktop_api_request('http://api.test')
+        self.assertIn('HTTP 403', str(raised.exception))
+        self.assertNotIn('private operator details', str(raised.exception))
 
 
 if __name__ == '__main__': unittest.main()

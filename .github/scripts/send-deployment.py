@@ -48,8 +48,25 @@ def main():
         raise ValueError('invalid SSH destination')
     parser = argparse.ArgumentParser()
     parser.add_argument('--desktop-version')
+    parser.add_argument('--desktop-register', metavar='FILE')
+    parser.add_argument('--desktop-info', metavar='CHANNEL', choices=['stable', 'beta'])
     args = parser.parse_args()
-    if args.desktop_version:
+    if sum(value is not None for value in
+           (args.desktop_version, args.desktop_register, args.desktop_info)) > 1:
+        parser.error('choose one desktop action')
+    # Desktop actions run on the production host because Bot Fight Mode challenges
+    # runner egress before it reaches api.opennavo.com.
+    desktop = bool(args.desktop_version or args.desktop_register or args.desktop_info)
+    if args.desktop_register:
+        body = json.loads(Path(args.desktop_register).read_text())
+        if not isinstance(body, dict) or not isinstance(body.get('version'), str):
+            raise ValueError('registration body must be a JSON object with a version')
+        if len(json.dumps(body).encode()) > 1024 * 1024:
+            raise ValueError('registration body is too large')
+        payload = {'action': 'register-desktop', 'version': body['version'], 'body': body}
+    elif args.desktop_info:
+        payload = {'action': 'desktop-release-info', 'channel': args.desktop_info}
+    elif args.desktop_version:
         payload = {'action': 'publish-desktop', 'version': args.desktop_version}
     else:
         images = {}
@@ -64,7 +81,7 @@ def main():
                    # The bootstrap fetches these bytes from GitHub by revision and refuses to install
                    # anything that does not hash to this value; the receiver never sees this field.
                    'receiver': os.environ['RELEASE_SHA'], 'receiver_sha256': hashlib.sha256(receiver).hexdigest()}
-    if not args.desktop_version:
+    if not desktop:
         # `warm_paths` is optional: an older installed receiver ignores this unknown JSON key.
         payload['warm_paths'] = load_warm_paths()
         # The host reads the whole payload with one bound; say so here with the size that
@@ -76,11 +93,23 @@ def main():
         key, known = Path(directory) / 'key', Path(directory) / 'known_hosts'
         key.write_text(os.environ['DEPLOY_SSH_KEY'] + '\n')
         known.write_text(os.environ['DEPLOY_KNOWN_HOSTS'] + '\n')
-        subprocess.run(['ssh', '-i', str(key), '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes',
-                        '-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile=' + str(known),
-                        '-o', 'ConnectTimeout=20', '-o', 'ServerAliveInterval=30', user + '@' + host],
-                       input=json.dumps(payload).encode(), check=True, timeout=1500)
+        sent = subprocess.run(['ssh', '-i', str(key), '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes',
+                               '-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile=' + str(known),
+                               '-o', 'ConnectTimeout=20', '-o', 'ServerAliveInterval=30', user + '@' + host],
+                              input=json.dumps(payload).encode(), check=not desktop,
+                              capture_output=desktop, timeout=1500)
+        if desktop:
+            # The receiver's output is a sanitized status line or the public release JSON.
+            if sent.returncode:
+                message = sent.stderr.decode(errors='replace').strip()
+                raise RuntimeError(message or f'receiver exited {sent.returncode}')
+            sys.stdout.write(sent.stdout.decode())
     with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+        if args.desktop_register:
+            summary.write('Desktop release registered: `' + payload['version'] + '`\n')
+            return
+        if args.desktop_info:
+            return
         if args.desktop_version:
             summary.write('Desktop update published: `' + args.desktop_version + '`\n')
             return
