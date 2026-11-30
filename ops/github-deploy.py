@@ -2446,6 +2446,134 @@ def probe():
     print('probe: receiver loaded, host configuration is valid and the lock is free', flush=True)
 
 
+DESKTOP_VERSION = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?')
+DESKTOP_TARGETS = ('darwin-aarch64', 'darwin-x86_64', 'dmg-universal')
+DESKTOP_CHANNELS = ('stable', 'beta')
+DESKTOP_REGISTRATION_LIMIT = 1024 * 1024
+
+
+def desktop_api_container(config):
+    """The running api container name, taken from the last deployment state.
+
+    Compose replicas are named <project>-<service>-<n>. The state records the
+    versioned service name the last deployment used, so the container is found
+    without guessing a versioned prefix. A missing container is an error: the
+    desktop actions must never fall back to a stale service.
+    """
+    try:
+        state = json.loads((Path(config['root']) / 'deploy/github-state.json').read_text())
+    except Exception:
+        raise RuntimeError('deployment state is unavailable')
+    service = state.get('services', {}).get('api', '')
+    if not service:
+        raise RuntimeError('deployment state has no api service')
+    base = config['project'] + '-' + service
+    pattern = re.compile(re.escape(base) + r'-([0-9]{1,4})')
+    running = command(['docker', 'ps', '--format', '{{.Names}}']).splitlines()
+    matches = sorted((name for name in running if pattern.fullmatch(name)),
+                     key=lambda name: int(name.rsplit('-', 1)[1]))
+    if not matches:
+        raise RuntimeError('desktop API container is not running')
+    return matches[0]
+
+
+def desktop_api_endpoint(config):
+    """Return (address, port, ci token) for the api container without logging any of them."""
+    container = desktop_api_container(config)
+    env = command(['docker', 'inspect', '-f', '{{range .Config.Env}}{{println .}}{{end}}', container])
+    setting = next((line.split('=', 1)[1] for line in env.splitlines() if line.startswith('HTTP_ADDR=')), '')
+    port = setting.rsplit(':', 1)[-1] if setting else '8080'
+    if not port.isdigit():
+        port = '8080'
+    addresses = command(['docker', 'inspect', '-f',
+                         '{{range .NetworkSettings.Networks}}{{println .IPAddress}}{{end}}', container])
+    address = next((line.strip() for line in addresses.splitlines() if line.strip()), '')
+    if not address:
+        raise RuntimeError('desktop API container has no address')
+    ip = ipaddress.ip_address(address)
+    if ip.version != 4 or not ip.is_private:
+        raise RuntimeError('desktop API container address is not private')
+    token = next((line.split('=', 1)[1] for line in env.splitlines()
+                  if line.startswith('CI_RELEASE_TOKEN=')), '')
+    return address, port, token
+
+
+def desktop_api_request(url, token=None, body=None):
+    """Call the production api directly from the host, bypassing the public edge.
+
+    Runners are challenged by Bot Fight Mode before they reach api.opennavo.com;
+    the host reaches the same process over the compose network, so registration
+    and release lookups use exactly the application's own contract. Errors carry
+    the status/code only -- never the response body, which can echo private data.
+    """
+    headers = {'Accept': 'application/json'}
+    data = None
+    if body is not None:
+        data = json.dumps(body, separators=(',', ':')).encode()
+        headers['Content-Type'] = 'application/json'
+    if token:
+        headers['Authorization'] = 'Bearer ' + token
+    request = urllib.request.Request(url, data=data, headers=headers,
+                                     method='POST' if data is not None else 'GET')
+    # The receiver may inherit proxy variables; the compose network must be direct.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(request, timeout=30) as response:
+            return json.loads(response.read(DESKTOP_REGISTRATION_LIMIT))
+    except urllib.error.HTTPError as error:
+        raise RuntimeError(f'desktop API request failed: HTTP {error.code}')
+    except (urllib.error.URLError, TimeoutError, ValueError):
+        raise RuntimeError('desktop API request failed')
+
+
+def register_desktop(config, payload):
+    """Register a draft through the admin API. Registration is idempotent per version/channel."""
+    version = payload.get('version', '')
+    body = payload.get('body')
+    if not isinstance(version, str) or not DESKTOP_VERSION.fullmatch(version):
+        raise ValueError('invalid desktop version')
+    if not isinstance(body, dict):
+        raise ValueError('invalid desktop registration body')
+    try:
+        encoded = json.dumps(body, separators=(',', ':')).encode()
+    except (TypeError, ValueError):
+        raise ValueError('invalid desktop registration body')
+    if len(encoded) > DESKTOP_REGISTRATION_LIMIT:
+        raise ValueError('desktop registration body is too large')
+    channel = 'beta' if '-' in version else 'stable'
+    if body.get('version') != version or body.get('channel') != channel:
+        raise ValueError('desktop registration does not match the version')
+    artifacts = body.get('artifacts')
+    if not isinstance(artifacts, list) or len(artifacts) != len(DESKTOP_TARGETS):
+        raise ValueError('desktop registration needs all three artifacts')
+    targets = {item.get('target') for item in artifacts if isinstance(item, dict)}
+    if targets != set(DESKTOP_TARGETS):
+        raise ValueError('desktop registration targets are invalid')
+    address, port, token = desktop_api_endpoint(config)
+    if not token:
+        raise RuntimeError('desktop API has no CI release token')
+    result = desktop_api_request(f'http://{address}:{port}/admin-api/desktop-releases',
+                                 token=token, body=body)
+    if result.get('code') != '0000':
+        raise RuntimeError('desktop registration failed: ' + str(result.get('code')))
+    print('registered desktop ' + version + ' #' + str((result.get('data') or {}).get('id')), flush=True)
+
+
+def desktop_release_info(config, channel):
+    """Print the published release object so CI can validate the tap without the public edge."""
+    if channel not in DESKTOP_CHANNELS:
+        raise ValueError('invalid desktop channel')
+    address, port, _ = desktop_api_endpoint(config)
+    result = desktop_api_request(
+        f'http://{address}:{port}/api/v1/desktop/releases/latest?channel={channel}')
+    if result.get('code') != '0000':
+        raise RuntimeError('desktop release lookup failed: ' + str(result.get('code')))
+    data = result.get('data')
+    if not isinstance(data, dict) or data.get('channel') != channel:
+        raise RuntimeError('desktop release lookup returned an unexpected channel')
+    print(json.dumps(data, separators=(',', ':')), flush=True)
+
+
 def main():
     os.umask(0o077)
     config = json.loads(Path('/etc/opennavo/github-deploy.json').read_text())
@@ -2458,12 +2586,17 @@ def main():
         if len(raw) > MAX_ARCHIVE * 2:
             raise ValueError('deployment payload exceeds the limit')
         payload = json.loads(raw)
+        if payload.get('action') == 'register-desktop':
+            register_desktop(config, payload)
+            return
+        if payload.get('action') == 'desktop-release-info':
+            desktop_release_info(config, payload.get('channel', 'stable'))
+            return
         if payload.get('action') == 'publish-desktop':
             version = payload.get('version', '')
-            if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?', version):
+            if not DESKTOP_VERSION.fullmatch(version):
                 raise ValueError('invalid desktop version')
-            state = json.loads((Path(config['root']) / 'deploy/github-state.json').read_text())
-            container = config['project'] + '-' + state['services']['api'] + '-1'
+            container = desktop_api_container(config)
             print(command(['docker', 'exec', container, '/desktop-publish', '--version', version, '--apply']))
             return
         archive = validate(payload, config['registry'])

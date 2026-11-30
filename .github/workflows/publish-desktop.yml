@@ -13,9 +13,15 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
+    # environment: production is the human gate for activating a release. It also
+    # provides the deploy SSH key: registration and publishing run on the production
+    # host because Bot Fight Mode challenges GitHub runner egress to api.opennavo.com.
     environment: production
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ inputs.version }}
+      WEB_HOMEPAGE: ${{ vars.WEB_BASE_URL || 'https://opennavo.com/' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -43,11 +49,30 @@ jobs:
           runs=[r for r in runs if r['head_branch']=='desktop-v'+version]
           assert runs and max(runs,key=lambda r:r['run_number'])['conclusion']=='success', 'Signed release workflow must pass'
           PY
+      - name: Download the signed release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "desktop-v$VERSION" --dir release-assets --repo "$GITHUB_REPOSITORY"
+      - name: Build the registration payload and tap cask
+        run: >-
+          node apps/desktop/scripts/release-body.mjs --dir release-assets --version "$VERSION"
+          --repository "$GITHUB_REPOSITORY" --notes-dir apps/desktop/release-notes
+          --homepage "$WEB_HOMEPAGE" --out release-body.json --cask-out tap/Casks/opennavo.rb
+      - name: Register draft release
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: python3 .github/scripts/send-deployment.py --desktop-register release-body.json
       - name: Activate update manifest
         env:
-          VERSION: ${{ inputs.version }}
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
         run: python3 .github/scripts/send-deployment.py --desktop-version "$VERSION"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: homebrew-cask
+          path: tap/Casks/opennavo.rb

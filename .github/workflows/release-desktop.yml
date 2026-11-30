@@ -51,13 +51,10 @@ jobs:
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          ADMIN_API_BASE: ${{ vars.ADMIN_API_BASE }}
-          CI_RELEASE_TOKEN: ${{ secrets.CI_RELEASE_TOKEN }}
         run: |
-          for key in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_API_ISSUER APPLE_API_KEY APPLE_API_KEY_P8 TAURI_SIGNING_PRIVATE_KEY ADMIN_API_BASE CI_RELEASE_TOKEN; do
+          for key in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_API_ISSUER APPLE_API_KEY APPLE_API_KEY_P8 TAURI_SIGNING_PRIVATE_KEY; do
             if [ -z "${!key}" ]; then echo "::error::Missing release configuration: $key"; exit 1; fi
           done
-          case "$ADMIN_API_BASE" in https://*) ;; *) echo "::error::Admin API address must use HTTPS"; exit 1 ;; esac
       - id: version
         env:
           REF_NAME: ${{ github.ref_name }}
@@ -311,10 +308,7 @@ jobs:
       contents: write
     env:
       VERSION: ${{ needs.meta.outputs.version }}
-      CHANNEL: ${{ needs.meta.outputs.channel }}
       GH_TOKEN: ${{ github.token }}
-      ADMIN_API_BASE: ${{ vars.ADMIN_API_BASE }}
-      CI_RELEASE_TOKEN: ${{ secrets.CI_RELEASE_TOKEN }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -333,10 +327,10 @@ jobs:
       - name: Upload and verify GitHub Release
         run: node apps/desktop/scripts/github-release.mjs --dir release-artifacts --version "$VERSION" --repository "$GITHUB_REPOSITORY"
 
-      - name: Register draft release
-        run: |
-          node apps/desktop/scripts/register-release.mjs --dir release-artifacts --version "$VERSION" --channel "$CHANNEL" --notes-dir apps/desktop/release-notes
-          echo "- GitHub artifacts are public; clients receive updates only after publishing in admin. Run Update desktop tap after the stable admin release." >> "$GITHUB_STEP_SUMMARY"
+      - name: Record the next step
+        # Registration runs from production (Publish desktop update): GitHub runners are
+        # challenged by Bot Fight Mode before they reach api.opennavo.com.
+        run: echo "- GitHub assets are public. Run **Publish desktop update** with \`$VERSION\` to register and activate the manifest, then **Update desktop tap**." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Render cask
         run: >-
