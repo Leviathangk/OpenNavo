@@ -1,4 +1,5 @@
-// GitHub is the only package download source: validate all assets, publish them, then register the backend draft.
+// GitHub is the only package download source: validate all assets, publish them and verify anonymous downloads.
+// Backend registration runs later in Publish desktop update, on the production host.
 import { createHash } from 'node:crypto';
 import { openAsBlob, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -169,9 +170,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const repository = values.repository ?? '';
   const version = values.version ?? '';
   const notes = loadReleaseNotes(values['notes-dir'], version);
-  // Fail before any remote writes if registration credentials are missing.
-  if (!process.env.ADMIN_API_BASE || !process.env.CI_RELEASE_TOKEN)
-    throw new Error('registration configuration is required');
   const assets = prepareAssets(resolve(values.dir), repository, version);
   await publishRelease({
     repository,
