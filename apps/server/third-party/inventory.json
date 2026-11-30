@@ -1,11 +1,11 @@
 {
   "formatVersion": 1,
   "lockDigests": {
-    "pnpm-lock.yaml": "6906c8463ed1eedf4a7d0543671cdd5c59103e16e56ad9434a2ff4e692a8bf94",
+    "pnpm-lock.yaml": "7f5077200e9a1c31696f46b44b43ed4999900d2de39752f16448ff68d4a98368",
     "apps/server/go.mod": "ff8c6aa45fb91c5452370488158da02e1a479024ee9575762af1d10d91a8d290",
     "apps/server/go.sum": "f435b6582a31c4569095a98bfc084855b2aad610255acc66caa9eeb71066a1ee",
     "apps/mcp/uv.lock": "7cf1c9389ae8f28702b943baabd723ab3badbc21fbfcee5d816cb2b431718220",
-    "apps/desktop/src-tauri/Cargo.lock": "ee8a9c3ee1372f46eaaa4efe561dca51cf72aadd811b4374cabc2e0aacb4541b",
+    "apps/desktop/src-tauri/Cargo.lock": "2d2687a4e9d13c7a9af48f0dc1ce34c63f6f87c246edbd584b0e0db9b76c96d5",
     "apps/desktop/native/firewall/core/Cargo.lock": "22bdb9a96ef3b8a62249637d81060826ff82e3eff3e158125d51e269c35bd798",
     "docs/legal/native/manifest.json": "b8cf0b19e5afcd79b31fbaa03eb3fe0ded2844c9851979df8cb7a88991a27573",
     "apps/desktop/native/store/upstream.json": "c85b3ebf2515718f8b066febf42d4f5ffe609941f2957cc8bd73f348a828e9c8",

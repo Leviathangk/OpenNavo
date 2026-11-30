@@ -1,11 +1,11 @@
 {
   "formatVersion": 1,
   "lockDigests": {
-    "pnpm-lock.yaml": "6906c8463ed1eedf4a7d0543671cdd5c59103e16e56ad9434a2ff4e692a8bf94",
+    "pnpm-lock.yaml": "7f5077200e9a1c31696f46b44b43ed4999900d2de39752f16448ff68d4a98368",
     "apps/server/go.mod": "ff8c6aa45fb91c5452370488158da02e1a479024ee9575762af1d10d91a8d290",
     "apps/server/go.sum": "f435b6582a31c4569095a98bfc084855b2aad610255acc66caa9eeb71066a1ee",
     "apps/mcp/uv.lock": "7cf1c9389ae8f28702b943baabd723ab3badbc21fbfcee5d816cb2b431718220",
-    "apps/desktop/src-tauri/Cargo.lock": "ee8a9c3ee1372f46eaaa4efe561dca51cf72aadd811b4374cabc2e0aacb4541b",
+    "apps/desktop/src-tauri/Cargo.lock": "2d2687a4e9d13c7a9af48f0dc1ce34c63f6f87c246edbd584b0e0db9b76c96d5",
     "apps/desktop/native/firewall/core/Cargo.lock": "22bdb9a96ef3b8a62249637d81060826ff82e3eff3e158125d51e269c35bd798",
     "docs/legal/native/manifest.json": "b8cf0b19e5afcd79b31fbaa03eb3fe0ded2844c9851979df8cb7a88991a27573",
     "apps/desktop/native/store/upstream.json": "c85b3ebf2515718f8b066febf42d4f5ffe609941f2957cc8bd73f348a828e9c8",
@@ -17756,25 +17756,6 @@
     },
     {
       "ecosystem": "Rust",
-      "name": "data-encoding",
-      "version": "2.11.1",
-      "license": "MIT",
-      "url": "https://crates.io/crates/data-encoding/2.11.1",
-      "scope": "runtime-candidate",
-      "evidence": {
-        "source": "Cargo.lock and downloaded crate manifest",
-        "registry": "registry+https://github.com/rust-lang/crates.io-index"
-      },
-      "licenseFiles": [
-        {
-          "source": "LICENSE",
-          "path": "licenses/b68ad1a3367b825447089e1f8d6829b97f47a89eb78d2f4ebaef4672f5606186.txt",
-          "sha256": "b68ad1a3367b825447089e1f8d6829b97f47a89eb78d2f4ebaef4672f5606186"
-        }
-      ]
-    },
-    {
-      "ecosystem": "Rust",
       "name": "dbus",
       "version": "0.9.12",
       "license": "Apache-2.0/MIT",
@@ -22980,30 +22961,6 @@
     },
     {
       "ecosystem": "Rust",
-      "name": "ppv-lite86",
-      "version": "0.2.21",
-      "license": "MIT OR Apache-2.0",
-      "url": "https://crates.io/crates/ppv-lite86/0.2.21",
-      "scope": "runtime-candidate",
-      "evidence": {
-        "source": "Cargo.lock and downloaded crate manifest",
-        "registry": "registry+https://github.com/rust-lang/crates.io-index"
-      },
-      "licenseFiles": [
-        {
-          "source": "LICENSE-APACHE",
-          "path": "licenses/0218327e7a480793ffdd4eb792379a9709e5c135c7ba267f709d6f6d4d70af0a.txt",
-          "sha256": "0218327e7a480793ffdd4eb792379a9709e5c135c7ba267f709d6f6d4d70af0a"
-        },
-        {
-          "source": "LICENSE-MIT",
-          "path": "licenses/4cada0bd02ea3692eee6f16400d86c6508bbd3bafb2b65fed0419f36d4f83e8f.txt",
-          "sha256": "4cada0bd02ea3692eee6f16400d86c6508bbd3bafb2b65fed0419f36d4f83e8f"
-        }
-      ]
-    },
-    {
-      "ecosystem": "Rust",
       "name": "precomputed-hash",
       "version": "0.1.1",
       "license": "MIT",
@@ -23416,64 +23373,6 @@
     },
     {
       "ecosystem": "Rust",
-      "name": "rand",
-      "version": "0.9.5",
-      "license": "MIT OR Apache-2.0",
-      "url": "https://crates.io/crates/rand/0.9.5",
-      "scope": "runtime-candidate",
-      "evidence": {
-        "source": "Cargo.lock and downloaded crate manifest",
-        "registry": "registry+https://github.com/rust-lang/crates.io-index"
-      },
-      "licenseFiles": [
-        {
-          "source": "COPYRIGHT",
-          "path": "licenses/90eb64f0279b0d9432accfa6023ff803bc4965212383697eee27a0f426d5f8d5.txt",
-          "sha256": "90eb64f0279b0d9432accfa6023ff803bc4965212383697eee27a0f426d5f8d5"
-        },
-        {
-          "source": "LICENSE-APACHE",
-          "path": "licenses/35242e7a83f69875e6edeff02291e688c97caafe2f8902e4e19b49d3e78b4cab.txt",
-          "sha256": "35242e7a83f69875e6edeff02291e688c97caafe2f8902e4e19b49d3e78b4cab"
-        },
-        {
-          "source": "LICENSE-MIT",
-          "path": "licenses/209fbbe0ad52d9235e37badf9cadfe4dbdc87203179c0899e738b39ade42177b.txt",
-          "sha256": "209fbbe0ad52d9235e37badf9cadfe4dbdc87203179c0899e738b39ade42177b"
-        }
-      ]
-    },
-    {
-      "ecosystem": "Rust",
-      "name": "rand_chacha",
-      "version": "0.9.0",
-      "license": "MIT OR Apache-2.0",
-      "url": "https://crates.io/crates/rand_chacha/0.9.0",
-      "scope": "runtime-candidate",
-      "evidence": {
-        "source": "Cargo.lock and downloaded crate manifest",
-        "registry": "registry+https://github.com/rust-lang/crates.io-index"
-      },
-      "licenseFiles": [
-        {
-          "source": "COPYRIGHT",
-          "path": "licenses/90eb64f0279b0d9432accfa6023ff803bc4965212383697eee27a0f426d5f8d5.txt",
-          "sha256": "90eb64f0279b0d9432accfa6023ff803bc4965212383697eee27a0f426d5f8d5"
-        },
-        {
-          "source": "LICENSE-APACHE",
-          "path": "licenses/35242e7a83f69875e6edeff02291e688c97caafe2f8902e4e19b49d3e78b4cab.txt",
-          "sha256": "35242e7a83f69875e6edeff02291e688c97caafe2f8902e4e19b49d3e78b4cab"
-        },
-        {
-          "source": "LICENSE-MIT",
-          "path": "licenses/209fbbe0ad52d9235e37badf9cadfe4dbdc87203179c0899e738b39ade42177b.txt",
-          "sha256": "209fbbe0ad52d9235e37badf9cadfe4dbdc87203179c0899e738b39ade42177b"
-        }
-      ]
-    },
-    {
-      "ecosystem": "Rust",
       "name": "rand_core",
       "version": "0.10.1",
       "license": "MIT OR Apache-2.0",
@@ -23498,35 +23397,6 @@
           "source": "LICENSE-MIT",
           "path": "licenses/8b6e9feec03e7c9a5facb26855cecd31662bf989b636bcfe79521bdf8ac863f0.txt",
           "sha256": "8b6e9feec03e7c9a5facb26855cecd31662bf989b636bcfe79521bdf8ac863f0"
-        }
-      ]
-    },
-    {
-      "ecosystem": "Rust",
-      "name": "rand_core",
-      "version": "0.9.5",
-      "license": "MIT OR Apache-2.0",
-      "url": "https://crates.io/crates/rand_core/0.9.5",
-      "scope": "runtime-candidate",
-      "evidence": {
-        "source": "Cargo.lock and downloaded crate manifest",
-        "registry": "registry+https://github.com/rust-lang/crates.io-index"
-      },
-      "licenseFiles": [
-        {
-          "source": "COPYRIGHT",
-          "path": "licenses/90eb64f0279b0d9432accfa6023ff803bc4965212383697eee27a0f426d5f8d5.txt",
-          "sha256": "90eb64f0279b0d9432accfa6023ff803bc4965212383697eee27a0f426d5f8d5"
-        },
-        {
-          "source": "LICENSE-APACHE",
-          "path": "licenses/6df43f6f4b5d4587f3d8d71e45532c688fd168afa5fe89d571cb32fa09c4ef51.txt",
-          "sha256": "6df43f6f4b5d4587f3d8d71e45532c688fd168afa5fe89d571cb32fa09c4ef51"
-        },
-        {
-          "source": "LICENSE-MIT",
-          "path": "licenses/209fbbe0ad52d9235e37badf9cadfe4dbdc87203179c0899e738b39ade42177b.txt",
-          "sha256": "209fbbe0ad52d9235e37badf9cadfe4dbdc87203179c0899e738b39ade42177b"
         }
       ]
     },
@@ -26802,25 +26672,6 @@
     },
     {
       "ecosystem": "Rust",
-      "name": "tokio-tungstenite",
-      "version": "0.28.0",
-      "license": "MIT",
-      "url": "https://crates.io/crates/tokio-tungstenite/0.28.0",
-      "scope": "runtime-candidate",
-      "evidence": {
-        "source": "Cargo.lock and downloaded crate manifest",
-        "registry": "registry+https://github.com/rust-lang/crates.io-index"
-      },
-      "licenseFiles": [
-        {
-          "source": "LICENSE",
-          "path": "licenses/fdd55e2b2da854b0fbdc1e607df7c2ba1e1ebf91ecb77c515511ebeef972bc8f.txt",
-          "sha256": "fdd55e2b2da854b0fbdc1e607df7c2ba1e1ebf91ecb77c515511ebeef972bc8f"
-        }
-      ]
-    },
-    {
-      "ecosystem": "Rust",
       "name": "tokio-util",
       "version": "0.7.19",
       "license": "MIT",
@@ -27261,30 +27112,6 @@
     },
     {
       "ecosystem": "Rust",
-      "name": "tungstenite",
-      "version": "0.28.0",
-      "license": "MIT OR Apache-2.0",
-      "url": "https://crates.io/crates/tungstenite/0.28.0",
-      "scope": "runtime-candidate",
-      "evidence": {
-        "source": "Cargo.lock and downloaded crate manifest",
-        "registry": "registry+https://github.com/rust-lang/crates.io-index"
-      },
-      "licenseFiles": [
-        {
-          "source": "LICENSE-APACHE",
-          "path": "licenses/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
-          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
-        },
-        {
-          "source": "LICENSE-MIT",
-          "path": "licenses/7fea0ee51a4ca5d5cea7464135fd55e8b09caf3a61da3d451ac8a22af95c033f.txt",
-          "sha256": "7fea0ee51a4ca5d5cea7464135fd55e8b09caf3a61da3d451ac8a22af95c033f"
-        }
-      ]
-    },
-    {
-      "ecosystem": "Rust",
       "name": "typeid",
       "version": "1.0.3",
       "license": "MIT OR Apache-2.0",
@@ -27458,25 +27285,6 @@
     },
     {
       "ecosystem": "Rust",
-      "name": "urlencoding",
-      "version": "2.1.3",
-      "license": "MIT",
-      "url": "https://crates.io/crates/urlencoding/2.1.3",
-      "scope": "runtime-candidate",
-      "evidence": {
-        "source": "Cargo.lock and downloaded crate manifest",
-        "registry": "registry+https://github.com/rust-lang/crates.io-index"
-      },
-      "licenseFiles": [
-        {
-          "source": "LICENSE",
-          "path": "licenses/5a952e4a62a3022a7f39e9f0eb8d0638addd3efffb3f4092890923668152296e.txt",
-          "sha256": "5a952e4a62a3022a7f39e9f0eb8d0638addd3efffb3f4092890923668152296e"
-        }
-      ]
-    },
-    {
-      "ecosystem": "Rust",
       "name": "urlpattern",
       "version": "0.6.0",
       "license": "MIT",
@@ -27491,30 +27299,6 @@
           "source": "LICENSE",
           "path": "licenses/5cf1c9dc617e4cad7fa03181ff893601ad5243aa3be527ef39034e1cd6377676.txt",
           "sha256": "5cf1c9dc617e4cad7fa03181ff893601ad5243aa3be527ef39034e1cd6377676"
-        }
-      ]
-    },
-    {
-      "ecosystem": "Rust",
-      "name": "utf-8",
-      "version": "0.7.6",
-      "license": "MIT OR Apache-2.0",
-      "url": "https://crates.io/crates/utf-8/0.7.6",
-      "scope": "runtime-candidate",
-      "evidence": {
-        "source": "Cargo.lock and downloaded crate manifest",
-        "registry": "registry+https://github.com/rust-lang/crates.io-index"
-      },
-      "licenseFiles": [
-        {
-          "source": "LICENSE-APACHE",
-          "path": "licenses/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a.txt",
-          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
-        },
-        {
-          "source": "LICENSE-MIT",
-          "path": "licenses/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt",
-          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
         }
       ]
     },
@@ -28147,44 +27931,6 @@
       "version": "1.0.9",
       "license": "CDLA-Permissive-2.0",
       "url": "https://crates.io/crates/webpki-root-certs/1.0.9",
-      "scope": "runtime-candidate",
-      "evidence": {
-        "source": "Cargo.lock and downloaded crate manifest",
-        "registry": "registry+https://github.com/rust-lang/crates.io-index"
-      },
-      "licenseFiles": [
-        {
-          "source": "LICENSE",
-          "path": "licenses/e271993808fec50ab29350b39539cdec611a9103f827e0aa26d61da70e2d33f8.txt",
-          "sha256": "e271993808fec50ab29350b39539cdec611a9103f827e0aa26d61da70e2d33f8"
-        }
-      ]
-    },
-    {
-      "ecosystem": "Rust",
-      "name": "webpki-roots",
-      "version": "0.26.11",
-      "license": "CDLA-Permissive-2.0",
-      "url": "https://crates.io/crates/webpki-roots/0.26.11",
-      "scope": "runtime-candidate",
-      "evidence": {
-        "source": "Cargo.lock and downloaded crate manifest",
-        "registry": "registry+https://github.com/rust-lang/crates.io-index"
-      },
-      "licenseFiles": [
-        {
-          "source": "LICENSE",
-          "path": "licenses/e271993808fec50ab29350b39539cdec611a9103f827e0aa26d61da70e2d33f8.txt",
-          "sha256": "e271993808fec50ab29350b39539cdec611a9103f827e0aa26d61da70e2d33f8"
-        }
-      ]
-    },
-    {
-      "ecosystem": "Rust",
-      "name": "webpki-roots",
-      "version": "1.0.10",
-      "license": "CDLA-Permissive-2.0",
-      "url": "https://crates.io/crates/webpki-roots/1.0.10",
       "scope": "runtime-candidate",
       "evidence": {
         "source": "Cargo.lock and downloaded crate manifest",
