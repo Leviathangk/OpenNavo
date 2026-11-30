@@ -82,14 +82,31 @@ pub fn monitor_resident_register(
 
 #[tauri::command]
 #[specta::specta]
-pub fn monitor_open_in_main(
+pub async fn monitor_open_in_main(
     app: tauri::AppHandle,
     target: MonitorMainTarget,
     module: Option<MonitorModule>,
 ) -> Result<(), AppError> {
+    // run_on_main_thread only reports that the closure was queued; the popover needs the outcome of actually
+    // showing the main window, so carry it back instead of returning the dispatch result.
+    let (sender, receiver) = tokio::sync::oneshot::channel();
     let ui = app.clone();
-    app.run_on_main_thread(move || monitor::popover::open_main(&ui, target, module))
-        .map_err(|_| AppError::new("E_UNKNOWN", "monitor_main_thread"))
+    app.run_on_main_thread(move || {
+        let _ = sender.send(monitor::popover::open_main(&ui, target, module));
+    })
+    .map_err(|_| AppError::new("E_UNKNOWN", "monitor_main_thread"))?;
+    let outcome = receiver
+        .await
+        .map_err(|_| AppError::new("E_UNKNOWN", "monitor_main_thread"))?;
+    if let Err(error) = &outcome {
+        // The popover shows generic copy; keep the native reason in the log it points at.
+        log::warn!(
+            "Could not open the main window from the monitor popover: {} ({})",
+            error.code,
+            error.message
+        );
+    }
+    outcome
 }
 
 fn fan_client(app: &tauri::AppHandle) -> Result<monitor::fan::client::FanClient, AppError> {

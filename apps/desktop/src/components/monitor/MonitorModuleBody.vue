@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { OnButton, OnSegmented } from '@opennavo/ui';
+import { OnSegmented } from '@opennavo/ui';
 import type { DisplayModule } from '@/stores/monitor';
 import FanControl from './FanControl.vue';
 import MonitorDiskDevices from './MonitorDiskDevices.vue';
@@ -14,7 +14,7 @@ import type { ModuleVariant, MonitorRange } from './useModuleView';
 const props = withDefaults(defineProps<{ module: DisplayModule; variant: ModuleVariant; range?: MonitorRange }>(), {
   range: 'minute'
 });
-const emit = defineEmits<{ cleanup: []; 'update:range': [range: MonitorRange]; openFans: [] }>();
+const emit = defineEmits<{ cleanup: []; 'update:range': [range: MonitorRange] }>();
 
 const { t } = useI18n();
 const { f, s, sys, detail, hour, chartHeight, view, cores, fans, fanName, fanRanges, primaryVolume, cleanupHint } =
@@ -161,15 +161,7 @@ const ranges = computed(() => [
           <dd class="m-0 text-right tabular-nums text-ink-primary">{{ fanRange.value }}</dd>
         </template>
       </dl>
-      <FanControl v-if="variant === 'detail'" />
-      <OnButton
-        v-else-if="variant === 'popover'"
-        data-testid="monitor-adjust-fans"
-        variant="secondary"
-        size="sm"
-        @click="emit('openFans')"
-        >{{ t('monitor.rail.adjustFans') }}</OnButton
-      >
+      <FanControl v-if="variant !== 'card'" :compact="variant === 'popover'" />
     </section>
 
     <div v-if="view.rows.length" class="flex flex-col gap-8px">

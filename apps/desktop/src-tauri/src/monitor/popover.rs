@@ -289,9 +289,28 @@ pub fn main_route(target: MonitorMainTarget, module: Option<MonitorModule>) -> S
             .unwrap_or_else(|| "/monitor".into()),
     }
 }
-pub fn open_main(app: &tauri::AppHandle, target: MonitorMainTarget, module: Option<MonitorModule>) {
+pub fn open_main<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    target: MonitorMainTarget,
+    module: Option<MonitorModule>,
+) -> Result<(), AppError> {
+    let route = main_route(target, module);
+    // Fail before changing any panel: a missing router or main window must leave the popover visible so its
+    // error line can explain the failed jump.
+    let router = app
+        .try_state::<Arc<crate::deeplink::Router>>()
+        .ok_or_else(|| AppError::new("E_UNKNOWN", "deeplink_router"))?;
+    if app.get_webview_window("main").is_none() {
+        return Err(AppError::new("E_UNKNOWN", "main_window_missing"));
+    }
+    // Present the main window before hiding this panel. The popover is the only surface left to report an
+    // error, so it must still be on screen if showing the window fails; on success it closes after.
+    crate::resident::set_activation(app, false);
+    crate::tray::hide(app);
+    crate::deeplink::show_main_window(app)?;
+    router.deliver(&route)?;
     hide(app);
-    crate::tray::navigate(app, &main_route(target, module));
+    Ok(())
 }
 
 /// Native occlusion notification covers direct frontend hide calls that have no Tauri visibility event.
@@ -334,6 +353,30 @@ mod tests {
                 height: 900.0,
             },
         }
+    }
+
+    #[test]
+    fn open_main_reports_a_missing_router_before_touching_the_panel() {
+        let app = tauri::test::mock_app();
+        let error = open_main(
+            app.handle(),
+            MonitorMainTarget::Detail,
+            Some(MonitorModule::Sensors),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "E_UNKNOWN");
+        assert_eq!(error.message, "deeplink_router");
+    }
+
+    #[test]
+    fn open_main_reports_a_missing_main_window_instead_of_succeeding() {
+        let app = tauri::test::mock_app();
+        app.manage(crate::deeplink::Router::new(
+            Arc::new(|_| {}),
+            Arc::new(|| {}),
+        ));
+        let error = open_main(app.handle(), MonitorMainTarget::Settings, None).unwrap_err();
+        assert_eq!(error.message, "main_window_missing");
     }
 
     #[test]
