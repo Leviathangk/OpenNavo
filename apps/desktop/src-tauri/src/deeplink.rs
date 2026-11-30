@@ -369,17 +369,19 @@ impl Router {
             (self.sink)(CoreEvent::Deeplink(event));
         }
     }
-    pub fn navigate(&self, route: &str) {
-        (self.show)();
+    /// Delivers a route without presenting the main window. Callers that already showed it (the monitor
+    /// popover) use this so a failed presentation can keep their own window visible for the error.
+    pub fn deliver(&self, route: &str) -> Result<(), AppError> {
         let event = DeepLinkEvent {
             url: format!("opennavo://{}", route.trim_start_matches('/')),
             route: route.into(),
             action: None,
             pending_id: None,
         };
-        let Ok(mut state) = self.state.lock() else {
-            return;
-        };
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| AppError::new("E_UNKNOWN", "deeplink_state"))?;
         if state.ready {
             drop(state);
             (self.sink)(CoreEvent::Deeplink(event));
@@ -389,6 +391,12 @@ impl Router {
             }
             state.pending.push_back(event);
         }
+        Ok(())
+    }
+    pub fn navigate(&self, route: &str) {
+        (self.show)();
+        // Deep links and the tray keep their fire-and-forget behavior; deliver() reports the lock failure.
+        let _ = self.deliver(route);
     }
 
     /// Reserve the next target for an opaque deep-link id. The reservation prevents concurrent frontend calls from
@@ -646,9 +654,34 @@ fn fit_main_to_work_area<R: tauri::Runtime>(
     Ok(())
 }
 
-pub fn show_main<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
-    // A hidden resident has no Dock icon; bringing the main window back restores the regular app first.
-    crate::resident::set_activation(app, false);
+/// Shows, activates, and focuses the main window. Call on the main thread. A missing window or a failed show is
+/// reported so an explicit "open in main" action can keep its source panel visible and display the error.
+pub fn show_main_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<(), AppError> {
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| AppError::new("E_UNKNOWN", "main_window_missing"))?;
+    // Resize to Welcome before first display to avoid flashing the full app frame.
+    let welcome = app
+        .try_state::<std::sync::Arc<crate::core::DesktopCore>>()
+        .and_then(|core| {
+            core.settings
+                .read()
+                .ok()
+                .map(|settings| !settings.onboarding_completed)
+        })
+        .unwrap_or(false);
+    if welcome {
+        let _ = window.unmaximize();
+    }
+    let _ = window.unminimize();
+    if let Err(error) = fit_main_to_work_area(&window, welcome) {
+        log::warn!("Could not fit main window to monitor work area: {error}");
+    }
+    window.show().map_err(|error| {
+        AppError::new("E_UNKNOWN", "main_window_show").with_detail(error.to_string())
+    })?;
+    // Activate after the window is visible. Activating first can leave the window behind the app the
+    // nonactivating menu-bar panel was covering, which makes an explicit "open in main" action look inert.
     #[cfg(target_os = "macos")]
     if let Some(mtm) = objc2::MainThreadMarker::new() {
         let application = objc2_app_kit::NSApplication::sharedApplication(mtm);
@@ -663,30 +696,26 @@ pub fn show_main<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
             application.activateIgnoringOtherApps(true);
         }
     }
+    if let Err(error) = window.set_focus() {
+        log::warn!("Could not focus the main window: {error}");
+    }
+    Ok(())
+}
+
+pub fn show_main<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    // A hidden resident has no Dock icon; bringing the main window back restores the regular app first.
+    crate::resident::set_activation(app, false);
     // Explicit navigation/Dock requests supersede transient menu-bar panels.
     // They no longer close through Focused(false) on macOS.
     crate::tray::hide(app);
     crate::monitor::popover::hide(app);
-    if let Some(window) = app.get_webview_window("main") {
-        // Resize to Welcome before first display to avoid flashing the full app frame.
-        let welcome = app
-            .try_state::<std::sync::Arc<crate::core::DesktopCore>>()
-            .and_then(|core| {
-                core.settings
-                    .read()
-                    .ok()
-                    .map(|settings| !settings.onboarding_completed)
-            })
-            .unwrap_or(false);
-        if welcome {
-            let _ = window.unmaximize();
-        }
-        let _ = window.unminimize();
-        if let Err(error) = fit_main_to_work_area(&window, welcome) {
-            log::warn!("Could not fit main window to monitor work area: {error}");
-        }
-        let _ = window.show();
-        let _ = window.set_focus();
+    if let Err(error) = show_main_window(app) {
+        // Deep links have no caller to report to; the panel is the visible surface for the failure.
+        log::warn!(
+            "Could not show the main window: {} ({})",
+            error.code,
+            error.message
+        );
     }
 }
 pub fn install(app: &tauri::AppHandle, sink: EventSink, relaunch_links: Vec<String>) {
@@ -839,6 +868,30 @@ mod install_request_tests {
             Arc::new(move |event| events.lock().unwrap().push(event)),
             Arc::new(|| {}),
         )
+    }
+
+    #[test]
+    fn deliver_routes_without_showing_main_while_navigate_keeps_presenting_it() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let recorded = events.clone();
+        let shows = Arc::new(AtomicUsize::new(0));
+        let presented = shows.clone();
+        let router = Router::new(
+            Arc::new(move |event| recorded.lock().unwrap().push(event)),
+            Arc::new(move || {
+                presented.fetch_add(1, Ordering::SeqCst);
+            }),
+        );
+        router.ready();
+        router.deliver("/monitor?detail=sensors").unwrap();
+        assert_eq!(shows.load(Ordering::SeqCst), 0);
+        match &events.lock().unwrap()[0] {
+            CoreEvent::Deeplink(event) => assert_eq!(event.route, "/monitor?detail=sensors"),
+            _ => panic!("expected a deep link"),
+        }
+        router.navigate("/settings/monitor");
+        assert_eq!(shows.load(Ordering::SeqCst), 1);
     }
 
     #[test]

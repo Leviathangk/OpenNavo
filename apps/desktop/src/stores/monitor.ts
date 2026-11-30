@@ -81,8 +81,10 @@ export const useMonitorStore = defineStore('monitor', () => {
   const residentStatus = ref<MonitorResidentStatus | null>(null);
   /** Latest fan change pushed by Rust, including automatic hand-backs to the system and why. */
   const fanChange = ref<FanChange | null>(null);
-  /** Fan states from a command or fan:changed, newer than the last sample until the next one arrives. */
+  /** Fan states from a command or fan:changed, newer than the last sample until a newer one arrives. */
   const fanOverride = ref<FanState[] | null>(null);
+  /** When fanOverride arrived; a sample captured before it still carries the previous fan state. */
+  let fanOverrideAt = 0;
   /** Null until a detail switches to the hour view. */
   const trend = ref<MonitorTrendPoint[] | null>(null);
 
@@ -155,7 +157,9 @@ export const useMonitorStore = defineStore('monitor', () => {
       available.value = next.available;
     }
     history.value = mergeReadings(history.value, [next]).slice(-HISTORY);
-    fanOverride.value = null;
+    // A sample captured before the latest command or fan:changed can reach the window after its reply.
+    // It describes the previous mode, so only a newer reading may take over from the override.
+    if (next.at > fanOverrideAt) fanOverride.value = null;
     if (trend.value) trend.value = mergeTrend(trend.value, [trendPoint(next)]);
   }
 
@@ -183,9 +187,14 @@ export const useMonitorStore = defineStore('monitor', () => {
     return slots;
   }
 
+  function applyFans(states: FanState[]) {
+    fanOverride.value = states;
+    fanOverrideAt = Date.now();
+  }
+
   function applyFanChange(change: FanChange) {
     fanChange.value = change;
-    fanOverride.value = change.fans;
+    applyFans(change.fans);
   }
 
   async function setMenuBar(module: DisplayModule, patch: Partial<MenuBarItemSetting>) {
@@ -314,16 +323,16 @@ export const useMonitorStore = defineStore('monitor', () => {
     });
   }
   async function setFanMode(fanId: number | null, mode: FanMode) {
-    fanOverride.value = await unwrap(commands.fanSetMode(fanId, mode));
+    applyFans(await unwrap(commands.fanSetMode(fanId, mode)));
   }
   async function setFanSpeed(fanId: number | null, rpm: number) {
-    fanOverride.value = await unwrap(commands.fanSetSpeed(fanId, rpm));
+    applyFans(await unwrap(commands.fanSetSpeed(fanId, rpm)));
     // Rust keeps the speed in settings (fanLastManual) for "restore" after a relaunch; there is no settings event.
     // The menu bar popover has no settings access and never loads them.
     if (settings.value) await settings.load().catch(() => undefined);
   }
   async function restoreLastFans() {
-    fanOverride.value = await unwrap(commands.fanRestoreLast());
+    applyFans(await unwrap(commands.fanRestoreLast()));
   }
 
   return {

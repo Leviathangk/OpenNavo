@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { usePermissionGateStore } from '@/stores/permissionGate';
+import { usePermissionsStore } from '@/stores/permissions';
 import PermissionGate from '@/components/permissions/PermissionGate.vue';
 import { computed, nextTick, onBeforeUnmount, watch, ref, useTemplateRef } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -19,16 +20,34 @@ const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const store = useMonitorStore();
+const permissions = usePermissionsStore();
 const gate = usePermissionGateStore();
 const f = useMonitorFormat();
 const sort = ref<ProcessSort>('cpu');
 const processes = useTemplateRef<HTMLElement>('processes');
 
-const detail = computed<DisplayModule | null>(() => {
-  if (!gate.ready) return null;
-  const value = route.query.detail;
-  return typeof value === 'string' && (MODULES as readonly string[]).includes(value) ? (value as DisplayModule) : null;
-});
+/** One validation for the sheet and the permission prompt, so an unknown module can never trigger either. */
+const moduleOf = (value: unknown): DisplayModule | null =>
+  typeof value === 'string' && (MODULES as readonly string[]).includes(value) ? (value as DisplayModule) : null;
+const requested = computed(() => moduleOf(route.query.detail));
+const detail = computed<DisplayModule | null>(() => (gate.ready ? requested.value : null));
+/** The detail already prompted for; leaving the detail clears it so the next explicit request prompts again. */
+let prompted: DisplayModule | null = null;
+watch(
+  [requested, () => permissions.status, () => gate.ready],
+  ([module, status, ready]) => {
+    // A menu-bar "Adjust Fans" click is an explicit request. While permissions are locked, prompt instead
+    // of silently dropping it; once they are ready, the route opens the sensor sheet.
+    if (!module) prompted = null;
+    if (!module || ready) return;
+    // gate.show() is a no-op before the first permission status arrives. Keep the request pending through a
+    // cold start, and only prompt once so later status refreshes cannot reopen a dismissed prompt.
+    if (!status || prompted === module) return;
+    prompted = module;
+    gate.show('monitor', true);
+  },
+  { immediate: true }
+);
 const subtitle = computed(() => {
   const system = store.system;
   if (!system) return gate.ready ? t('monitor.subtitleLoading') : undefined;

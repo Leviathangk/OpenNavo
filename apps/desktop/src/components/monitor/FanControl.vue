@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { OnButton, OnCheckbox, OnIcon, OnSegmented } from '@opennavo/ui';
 import type { FanMode } from '@/ipc/bindings';
+import { IpcError } from '@/ipc/client';
 import { usePackageState } from '@/composables/usePackageState';
 import { useToasts } from '@/composables/useToasts';
 import { useSettingsStore } from '@/stores';
@@ -76,6 +77,15 @@ function report(tone: 'success' | 'danger', title: string, description?: string)
   else toasts.push({ tone, title, description });
 }
 
+/** A write can discover that the helper was disabled or removed after this view last checked; re-read it instead of
+ * keeping manual control on screen. */
+const HELPER_STATE_ERRORS = new Set([
+  'E_FAN_HELPER_NOT_ENABLED',
+  'E_FAN_HELPER_UNAVAILABLE',
+  'E_FAN_HELPER_UNSIGNED',
+  'E_FAN_UNAUTHORIZED'
+]);
+
 async function attempt(operation: () => Promise<unknown>, done?: { title: string; description?: string }) {
   if (busy.value) return;
   busy.value = true;
@@ -84,6 +94,8 @@ async function attempt(operation: () => Promise<unknown>, done?: { title: string
     await operation();
     if (done) report('success', done.title, done.description);
   } catch (error) {
+    if (error instanceof IpcError && HELPER_STATE_ERRORS.has(error.code))
+      void store.loadHelper().catch(() => undefined);
     report('danger', t('errors.actionFailed'), errorText(error));
   } finally {
     busy.value = false;

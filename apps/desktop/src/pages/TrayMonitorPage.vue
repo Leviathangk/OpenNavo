@@ -3,7 +3,7 @@ import { onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute } from 'vue-router';
 import { OnButton, OnIcon } from '@opennavo/ui';
-import { commands, events, unwrap } from '@/ipc/client';
+import { IpcError, commands, events, unwrap } from '@/ipc/client';
 import type { MonitorModule } from '@/ipc/bindings';
 import MonitorModuleBody from '@/components/monitor/MonitorModuleBody.vue';
 import MonitorProcesses from '@/components/monitor/MonitorProcesses.vue';
@@ -17,7 +17,7 @@ import type { DisplayModule } from '@/stores/monitor';
 const content = useTemplateRef<HTMLDivElement>('content');
 useTrayWindowSize(content);
 
-const { t } = useI18n();
+const { t, te } = useI18n();
 const route = useRoute();
 const store = useMonitorStore();
 const fromQuery = () =>
@@ -27,6 +27,8 @@ const fromQuery = () =>
 const module = ref<DisplayModule>(fromQuery() ?? 'cpu');
 const tabs = ref<DisplayModule[]>([]);
 const combined = ref(false);
+const opening = ref(false);
+const openError = ref<string | null>(null);
 let stop: (() => void) | undefined;
 let disposed = false;
 
@@ -50,6 +52,9 @@ onMounted(async () => {
     combined.value = event.payload.combined;
     tabs.value = modules;
     module.value = modules.includes(selected) ? selected : (modules[0] ?? 'cpu');
+    // This webview and its fan control stay mounted between opens. Re-read the helper on every presentation so a
+    // helper disabled in System Settings or uninstalled in the main window cannot leave manual control looking ready.
+    if (module.value === 'sensors') void store.loadHelper().catch(() => undefined);
   });
   if (disposed) {
     stop();
@@ -69,8 +74,21 @@ onBeforeUnmount(() => {
   void store.unsubscribe('popover');
 });
 
-const openInMain = (target: 'detail' | 'settings') =>
-  void unwrap(commands.monitorOpenInMain(target, target === 'detail' ? module.value : null)).catch(() => undefined);
+async function openInMain(target: 'detail' | 'settings') {
+  if (opening.value) return;
+  opening.value = true;
+  openError.value = null;
+  try {
+    await unwrap(commands.monitorOpenInMain(target, target === 'detail' ? module.value : null));
+  } catch (cause) {
+    // The command is the only way out of this standalone window. Never leave a failed click looking inert;
+    // show the localized copy for a known code and its message otherwise.
+    const key = cause instanceof IpcError ? `errors.${cause.code}` : null;
+    openError.value = key && te(key) ? t(key) : cause instanceof Error ? cause.message : String(cause);
+  } finally {
+    opening.value = false;
+  }
+}
 
 function selectModule(next: DisplayModule) {
   module.value = next;
@@ -80,7 +98,7 @@ function selectModule(next: DisplayModule) {
 <template>
   <div ref="content" class="w-332px max-w-full bg-transparent p-6px">
     <section
-      class="flex flex-col gap-10px rounded-panel border border-solid border-line-default bg-surface-overlay p-14px text-ink-primary backdrop-blur-[20px]"
+      class="monitor-panel flex flex-col gap-10px rounded-panel border border-solid border-line-default p-14px text-ink-primary"
       data-testid="monitor-popover"
     >
       <header class="flex items-center gap-8px">
@@ -121,12 +139,20 @@ function selectModule(next: DisplayModule) {
           <OnIcon :name="MODULE_ICONS[tab]" :size="14" />
         </button>
       </div>
-      <MonitorModuleBody :module="module" variant="popover" @open-fans="openInMain('detail')" />
+      <MonitorModuleBody :module="module" variant="popover" />
       <MonitorProcesses v-if="module === 'cpu'" sort="cpu" :limit="3" compact />
       <MonitorProcesses v-else-if="module === 'memory'" sort="memory" :limit="3" compact />
       <MonitorProcesses v-else-if="module === 'network'" sort="network" :limit="3" compact />
+      <p
+        v-if="openError"
+        role="alert"
+        data-testid="monitor-open-error"
+        class="m-0 rounded-default bg-status-danger-subtle px-12px py-10px text-12.5px leading-[1.55] text-status-danger"
+      >
+        {{ t('errors.actionFailed') }}<span v-if="openError"> · {{ openError }}</span>
+      </p>
       <footer class="flex gap-8px border-t border-t-solid border-line-subtle pt-10px">
-        <OnButton variant="primary" size="sm" class="flex-1" @click="openInMain('detail')">{{
+        <OnButton variant="primary" size="sm" class="flex-1" :loading="opening" @click="openInMain('detail')">{{
           t('monitor.popover.open')
         }}</OnButton>
         <OnButton
@@ -134,6 +160,7 @@ function selectModule(next: DisplayModule) {
           size="sm"
           icon="sliders-horizontal"
           :aria-label="t('monitor.popover.settings')"
+          :disabled="opening"
           @click="openInMain('settings')"
         />
       </footer>
@@ -142,6 +169,13 @@ function selectModule(next: DisplayModule) {
 </template>
 
 <style>
+/* Keep the content opaque for readability over other windows; transparency is only for outer rounded corners.
+   A translucent panel takes its color from whatever window sits behind the popover, which also inverts the
+   surfaces inside it: the secondary buttons (and the compact fan card) end up darker than the panel. */
+.monitor-panel {
+  background-color: var(--on-surface-card);
+}
+
 /* Transparent outer corners like the updates popover; only the panel is opaque. */
 html[data-opennavo-window='tray-monitor'] {
   background: transparent;

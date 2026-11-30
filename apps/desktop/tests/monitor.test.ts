@@ -18,7 +18,7 @@ import TrayMonitorPage from '@/pages/TrayMonitorPage.vue';
 import { i18n } from '@/i18n';
 import type { FanState, MonitorModule, MonitorSample, MonitorTrendPoint, SensorReading } from '@/ipc/bindings';
 import { commands, events } from '@/ipc/client';
-import { startLocalState, useSettingsStore } from '@/stores';
+import { startLocalState, usePermissionGateStore, usePermissionsStore, useSettingsStore } from '@/stores';
 import { HISTORY, MODULES, TREND_POINTS, useMonitorStore } from '@/stores/monitor';
 import { useToasts } from '@/composables/useToasts';
 import { mockMatchMedia, setup, stub } from './helpers';
@@ -921,6 +921,69 @@ describe('Fan control', () => {
     expect(toastTitles()).not.toContain('风扇已回到自动');
   });
 
+  it('Keeps a finished mode switch when a sample captured before it arrives late', async () => {
+    const ctx = await context('/monitor', 'fan-helper-ready');
+    const store = useMonitorStore();
+    await store.subscribe('detail', ['sensors']);
+    await store.unsubscribe('detail');
+    let clock = Date.now() + 1000;
+    vi.spyOn(Date, 'now').mockImplementation(() => clock);
+    const manual = (store.sample?.fans ?? []).map(fan => ({
+      ...fan,
+      mode: 'manual' as const,
+      targetRpm: fan.rpm
+    }));
+    // The window's last reading before the click is still manual.
+    store.applySample({ ...store.sample!, at: clock, fans: manual });
+    const wrapper = mountWith(FanControl, ctx);
+    await flushPromises();
+    expect(wrapper.find('input[type="range"]').exists()).toBe(true);
+
+    clock += 1000;
+    await store.setFanMode(null, 'auto');
+    await flushPromises();
+    expect(wrapper.find('[role="radio"][aria-checked="true"]').text()).toBe('自动');
+    expect(wrapper.find('input[type="range"]').exists()).toBe(false);
+
+    // A sample published before the switch can reach the window after the command's reply.
+    store.applySample({ ...store.sample!, at: clock - 500, fans: manual });
+    await flushPromises();
+    expect(wrapper.find('[role="radio"][aria-checked="true"]').text()).toBe('自动');
+    expect(wrapper.find('input[type="range"]').exists()).toBe(false);
+
+    // A reading taken after the switch still takes over.
+    store.applySample({ ...store.sample!, at: clock + 1000, fans: manual });
+    await flushPromises();
+    expect(wrapper.find('input[type="range"]').exists()).toBe(true);
+  });
+
+  it('Rechecks the helper when a write reports it is no longer enabled', async () => {
+    const ctx = await context('/monitor', 'fan-helper-ready');
+    const store = useMonitorStore();
+    await store.subscribe('detail', ['sensors']);
+    await store.unsubscribe('detail');
+    const wrapper = mountWith(FanControl, ctx);
+    await vi.waitFor(() => expect(store.helper?.status).toBe('enabled'));
+    await flushPromises();
+    expect(wrapper.find('[role="radio"]').exists()).toBe(true);
+
+    vi.spyOn(commands, 'fanSetMode').mockResolvedValueOnce({
+      status: 'error',
+      error: { code: 'E_FAN_HELPER_NOT_ENABLED', message: 'helper', detail: null }
+    });
+    const status = vi.spyOn(commands, 'fanHelperStatus').mockResolvedValue({
+      status: 'ok',
+      data: { status: 'not_installed', support: 'unverified', manualAllowed: true }
+    });
+
+    await click(find(wrapper.element, '[role="radio"]', '手动'));
+
+    // The failed write re-reads the helper, so the stale segmented control gives way to the install offer.
+    await vi.waitFor(() => expect(status).toHaveBeenCalled());
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="fan-helper-offer"]').exists()).toBe(true));
+    expect(toasts()[0]?.description).toContain('风扇辅助程序还没有安装或允许');
+  });
+
   it('Restores the last manual speed after a relaunch', async () => {
     const ctx = await context('/monitor?detail=sensors', 'fan-helper-ready');
     await useSettingsStore().update('fanLastManual', { 0: 2400, 1: 2600 });
@@ -1164,7 +1227,7 @@ describe('Menu bar', () => {
   });
 
   it('The shared popover shows the clicked item and samples only while visible', async () => {
-    const ctx = await context('/discover');
+    const ctx = await context('/discover', 'fan-helper-ready');
     ctx.router.addRoute({
       path: '/tray-monitor',
       name: 'tray-monitor',
@@ -1204,25 +1267,33 @@ describe('Menu bar', () => {
     const popover = wrapper.find('[data-testid="monitor-popover"]');
     expect(popover.text()).toContain('传感器');
     expect(popover.findAll('[data-testid="monitor-fan"]')).toHaveLength(2);
-    // The standalone panel is read-only: names, RPM, range and mode, but no helper install or sliders (#130 AC-6/10).
-    expect(popover.find('[data-testid="fan-control"]').exists()).toBe(false);
     expect(popover.text()).toContain('转速范围');
     expect(popover.findAll('[data-testid="monitor-fan"]').every(fan => fan.element.textContent?.includes('自动'))).toBe(
       true
     );
-    // AC-10a: a manual fan is visible in the read-only panel without opening the app. Hold the getter so the mock
-    // sampler's next tick cannot race the assertion back to automatic mode.
-    const manual: FanState[] = store.fans!.map(fan => ({ ...fan, mode: 'manual', targetRpm: fan.rpm }));
-    const fans = vi.spyOn(store, 'fans', 'get').mockReturnValue(manual);
-    store.applyFanChange({ fans: manual, reason: 'user' });
-    await flushPromises();
-    expect(popover.text()).toContain('手动');
-    fans.mockRestore();
-    const adjust = popover.find('[data-testid="monitor-adjust-fans"]');
-    expect(adjust.text()).toBe('调整风扇');
-    await click(adjust.element as HTMLElement);
-    expect(open).toHaveBeenLastCalledWith('detail', 'sensors');
-    expect(store.helper).toBeNull();
+    // The popover controls the fans in place: switching modes must not send the user to the main window.
+    const control = popover.find('[data-testid="fan-control"]');
+    expect(control.exists()).toBe(true);
+    await vi.waitFor(() => expect(store.helper?.status).toBe('enabled'));
+    const jumps = open.mock.calls.length;
+    await click(find(control.element, '[role="radio"]', '手动'));
+    await vi.waitFor(() => expect(store.fans?.every(fan => fan.mode === 'manual')).toBe(true));
+    expect(control.find('input[type="range"]').exists()).toBe(true);
+    expect(control.find('[data-testid="fan-notice"]').text()).toContain('风扇已切到手动');
+    expect(open).toHaveBeenCalledTimes(jumps);
+    const slider = control.find<HTMLInputElement>('input[type="range"]');
+    slider.element.value = '3000';
+    await slider.trigger('input');
+    await slider.trigger('change');
+    await vi.waitFor(() => expect(store.fans?.every(fan => fan.targetRpm === 3000)).toBe(true));
+    await vi.waitFor(() => expect(slider.element.disabled).toBe(false));
+    expect(open).toHaveBeenCalledTimes(jumps);
+    await click(find(control.element, '[role="radio"]', '自动'));
+    await vi.waitFor(() => expect(store.fans?.every(fan => fan.mode === 'auto')).toBe(true));
+    expect(control.find('input[type="range"]').exists()).toBe(false);
+    expect(control.find('[data-testid="fan-notice"]').text()).toContain('风扇已交还系统控制');
+    expect(open).toHaveBeenCalledTimes(jumps);
+    // The popover has no toast region; results stay inside the compact control.
     expect(toasts()).toHaveLength(0);
 
     // Combined mode keeps one item and lets the shared panel switch between every enabled metric.
@@ -1234,6 +1305,140 @@ describe('Menu bar', () => {
     await click(wrapper.findAll('[data-testid="monitor-popover-tab"]')[0]!.element as HTMLElement);
     await vi.waitFor(() => expect(store.views.popover).toEqual(['cpu']));
     expect(wrapper.find('[data-testid="monitor-popover"]').text()).toContain('CPU');
+  });
+
+  it('Rechecks the fan helper when the shared sensor popover is opened again', async () => {
+    const ctx = await context('/discover', 'fan-helper-ready');
+    ctx.router.addRoute({
+      path: '/tray-monitor',
+      name: 'tray-monitor',
+      component: stub('popover'),
+      meta: { bare: true }
+    });
+    await ctx.router.push('/tray-monitor?module=sensors');
+    const wrapper = mountWith(TrayMonitorPage, ctx);
+    const store = useMonitorStore();
+    const control = () => wrapper.find('[data-testid="fan-control"]');
+    await vi.waitFor(() => expect(store.helper?.status).toBe('enabled'));
+    await flushPromises();
+    expect(control().find('[role="radio"]').exists()).toBe(true);
+
+    // The helper was disabled in System Settings (or uninstalled in the main window) while the panel was closed.
+    const status = vi.spyOn(commands, 'fanHelperStatus').mockResolvedValue({
+      status: 'ok',
+      data: { status: 'not_installed', support: 'unverified', manualAllowed: true }
+    });
+
+    // Reopening the same menu bar item presents the shared popover again; its still-mounted control must re-read
+    // the helper instead of keeping the state from the previous open.
+    await events.monitorPopover.emit({ modules: ['sensors'], selected: 'sensors', combined: false });
+    await flushPromises();
+
+    expect(status).toHaveBeenCalled();
+    await vi.waitFor(() => expect(control().find('[data-testid="fan-helper-offer"]').exists()).toBe(true));
+    expect(control().text()).toContain('安装辅助程序');
+  });
+
+  it('Reports a failed jump from the standalone popover instead of leaving the click inert', async () => {
+    const ctx = await context('/discover');
+    ctx.router.addRoute({
+      path: '/tray-monitor',
+      name: 'tray-monitor',
+      component: stub('popover'),
+      meta: { bare: true }
+    });
+    await ctx.router.push('/tray-monitor?module=sensors');
+    const wrapper = mountWith(TrayMonitorPage, ctx);
+    const openMain = () => find(wrapper.element, 'button', '在 OpenNavo 中查看');
+    await vi.waitFor(() => expect(openMain()).toBeDefined());
+    vi.spyOn(commands, 'monitorOpenInMain')
+      .mockResolvedValueOnce({
+        status: 'error',
+        error: { code: 'E_UNKNOWN', message: 'main window unavailable', detail: null }
+      })
+      .mockResolvedValueOnce({
+        status: 'error',
+        error: { code: 'E_TEST_UNLISTED', message: 'main window unavailable', detail: null }
+      });
+
+    await click(openMain());
+
+    // A known code shows its localized copy; the raw message is only the fallback for codes without copy.
+    await vi.waitFor(() =>
+      expect(wrapper.find('[data-testid="monitor-open-error"]').text()).toContain('操作失败，可以查看日志')
+    );
+    expect(wrapper.find('[data-testid="monitor-open-error"]').text()).toContain('操作没有完成');
+    await click(openMain());
+    await vi.waitFor(() =>
+      expect(wrapper.find('[data-testid="monitor-open-error"]').text()).toContain('main window unavailable')
+    );
+  });
+
+  it('Prompts for permission, then opens an explicit monitor detail after the gate unlocks', async () => {
+    const ctx = await context('/monitor?detail=sensors', 'no-app-management');
+    const wrapper = mountWith(MonitorPage, ctx);
+    await flushPromises();
+
+    expect(usePermissionGateStore().ready).toBe(false);
+    expect(document.querySelector('[data-testid="monitor-detail"]')).toBeNull();
+    expect(usePermissionGateStore().current?.feature).toBe('monitor');
+
+    const permissions = usePermissionsStore();
+    permissions.apply({ ...permissions.status!, appManagementSwitch: 'granted' });
+    await flushPromises();
+
+    expect(wrapper.findComponent(MonitorDetailSheet).props('module')).toBe('sensors');
+  });
+
+  it('Does not reopen the permission prompt for a detail that is not a monitor module', async () => {
+    const ctx = await context('/monitor', 'no-app-management');
+    mountWith(MonitorPage, ctx);
+    await flushPromises();
+    const gate = usePermissionGateStore();
+    // The locked page itself asks for permissions once; dismissing it must be respected.
+    expect(gate.current?.feature).toBe('monitor');
+    gate.dismiss();
+    expect(gate.current).toBeNull();
+
+    await ctx.router.replace('/monitor?detail=not-a-module');
+    await flushPromises();
+
+    expect(gate.current).toBeNull();
+  });
+
+  it('Prompts for an explicit detail when the first permission status arrives after a cold start', async () => {
+    window.history.replaceState(null, '', '/?mock=no-app-management');
+    const ctx = await setup('/monitor?detail=sensors', { brew: true, tickMs: 5 });
+    const denied = await commands.permissionsGet();
+    if (denied.status !== 'ok') throw new Error('mock permissions unavailable');
+    const permissions = usePermissionsStore();
+    const gate = usePermissionGateStore();
+    // The page-level prompt was already dismissed this session, so only the explicit detail request may reopen it.
+    permissions.status = denied.data;
+    gate.show('monitor');
+    await flushPromises();
+    gate.dismiss();
+    await flushPromises();
+    permissions.status = null;
+
+    const pending = deferred<Awaited<ReturnType<typeof commands.permissionsGet>>>();
+    vi.spyOn(commands, 'permissionsGet').mockReturnValue(pending.promise);
+
+    mountWith(MonitorPage, ctx);
+    await flushPromises();
+
+    expect(permissions.status).toBeNull();
+    expect(gate.current).toBeNull();
+
+    pending.resolve(denied);
+    await flushPromises();
+    expect(gate.current?.feature).toBe('monitor');
+
+    // A later status refresh must not reopen the prompt the user already dismissed.
+    gate.dismiss();
+    permissions.apply({ ...permissions.status!, appManagementSwitch: 'denied' });
+    await flushPromises();
+    expect(gate.current).toBeNull();
   });
 
   it('Offers to keep OpenNavo in the menu bar when closing the window would quit it', async () => {
