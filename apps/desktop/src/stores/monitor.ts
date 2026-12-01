@@ -15,7 +15,7 @@ import type {
   MonitorView,
   SystemInfo
 } from '@/ipc/bindings';
-import { commands, unwrap } from '@/ipc/client';
+import { IpcError, commands, unwrap } from '@/ipc/client';
 import type { AppSettings } from '@/ipc/client';
 import { i18n } from '@/i18n';
 import { useToasts } from '@/composables/useToasts';
@@ -322,17 +322,53 @@ export const useMonitorStore = defineStore('monitor', () => {
       return unwrap(commands.fanHelperInstall());
     });
   }
+  /** The target the helper writes for a request: the rpm clamped to that fan's range, as Rust does it. */
+  function fanTarget(fan: FanState, rpm: number) {
+    return Math.min(Math.max(rpm, Math.max(fan.minRpm, 1)), fan.maxRpm);
+  }
+  /** A still-running helper from an older build can report success with the state before the command. Never show that
+   * reply as this command's result: the next sample would look like a switch back seconds later. A speed write needs
+   * its own check — a fan that was already manual would otherwise pass with the previous target. */
+  function confirmedFans(
+    states: FanState[],
+    fanId: number | null,
+    mode: FanMode,
+    rpm: number | null = null
+  ): FanState[] {
+    const targets = fanId == null ? states : states.filter(fan => fan.id === fanId);
+    const stale = targets.some(fan => fan.mode !== mode || (rpm != null && fan.targetRpm !== fanTarget(fan, rpm)));
+    if (!targets.length || stale) {
+      throw new IpcError({
+        code: 'E_FAN_WRITE_FAILED',
+        message: rpm == null ? 'fan_mode' : 'fan_speed',
+        detail: null
+      });
+    }
+    return states;
+  }
   async function setFanMode(fanId: number | null, mode: FanMode) {
-    applyFans(await unwrap(commands.fanSetMode(fanId, mode)));
+    applyFans(confirmedFans(await unwrap(commands.fanSetMode(fanId, mode)), fanId, mode));
   }
   async function setFanSpeed(fanId: number | null, rpm: number) {
-    applyFans(await unwrap(commands.fanSetSpeed(fanId, rpm)));
+    // A speed write also enters manual mode; the accepted rpm is the clamped target the helper reports back.
+    applyFans(confirmedFans(await unwrap(commands.fanSetSpeed(fanId, rpm)), fanId, 'manual', rpm));
     // Rust keeps the speed in settings (fanLastManual) for "restore" after a relaunch; there is no settings event.
     // The menu bar popover has no settings access and never loads them.
     if (settings.value) await settings.load().catch(() => undefined);
   }
   async function restoreLastFans() {
-    applyFans(await unwrap(commands.fanRestoreLast()));
+    const states = await unwrap(commands.fanRestoreLast());
+    const saved = Object.entries(settings.value?.fanLastManual ?? {});
+    // Each restored fan must report the target saved for it, not the speed it ran at before.
+    if (
+      saved.some(([id, rpm]) => {
+        const fan = states.find(state => state.id === Number(id));
+        return !fan || fan.mode !== 'manual' || fan.targetRpm !== rpm;
+      })
+    ) {
+      throw new IpcError({ code: 'E_FAN_WRITE_FAILED', message: 'fan_speed', detail: null });
+    }
+    applyFans(states);
   }
 
   return {

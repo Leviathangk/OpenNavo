@@ -731,13 +731,13 @@ describe('Fan control', () => {
       expect(speed).toHaveBeenCalledWith(null, 3000);
       expect(input.disabled).toBe(true);
       if (result === 'success') {
-        // The backend's accepted value, including normalization, is authoritative.
-        gate.resolve({ status: 'ok', data: store.fans!.map(fan => ({ ...fan, targetRpm: 2900 })) });
+        // The helper confirms the request's clamped target; the draft gives way to that confirmed value.
+        gate.resolve({ status: 'ok', data: store.fans!.map(fan => ({ ...fan, targetRpm: 3000 })) });
       } else gate.reject(new Error('fan write failed'));
       await flushPromises();
       expect(input.disabled).toBe(false);
-      expect(input.value).toBe(result === 'success' ? '2900' : '2600');
-      expect(targetLabel()).toBe(result === 'success' ? '2,900\u00a0rpm' : '2,600\u00a0rpm');
+      expect(input.value).toBe(result === 'success' ? '3000' : '2600');
+      expect(targetLabel()).toBe(result === 'success' ? '3,000\u00a0rpm' : '2,600\u00a0rpm');
       if (result === 'failure') expect(toasts().at(-1)?.tone).toBe('danger');
       await events.fanChanged.emit({ fans: store.fans!.map(fan => ({ ...fan, targetRpm: 4200 })), reason: 'user' });
       await flushPromises();
@@ -749,36 +749,105 @@ describe('Fan control', () => {
     }
   );
 
-  it('Ignores repeated mode clicks while the hardware command is pending and releases busy on failure', async () => {
-    const ctx = await context('/monitor', 'fan-helper-ready');
+  it('Rejects a speed reply that still describes automatic fans instead of showing its previous state', async () => {
+    await context('/monitor', 'fan-helper-ready');
     const store = useMonitorStore();
     await store.subscribe('detail', ['sensors']);
-    const wrapper = mountWith(FanControl, ctx);
-    await vi.waitFor(() => expect(store.helper?.status).toBe('enabled'));
-    let reject!: (error: Error) => void;
-    const command = vi.spyOn(commands, 'fanSetMode').mockImplementationOnce(
-      () =>
-        new Promise((_, fail) => {
-          reject = fail;
-        })
-    );
-    const manual = find(wrapper.element, '[role="radio"]', '手动')!;
-    manual.click();
-    manual.click();
-    await flushPromises();
-    expect(command).toHaveBeenCalledTimes(1);
-    expect(wrapper.attributes('aria-busy')).toBe('true');
-    expect(wrapper.find('[role="radiogroup"]').attributes('inert')).toBeDefined();
-    expect(manual.getAttribute('aria-checked')).toBe('false');
-    reject(new Error('unavailable'));
-    await flushPromises();
-    expect(wrapper.attributes('aria-busy')).toBe('false');
-    expect(wrapper.find('[role="radiogroup"]').attributes('inert')).toBeUndefined();
-    expect(toasts().at(-1)?.tone).toBe('danger');
-    await click(manual);
-    expect(command).toHaveBeenCalledTimes(2);
-    await vi.waitFor(() => expect(store.fans?.every(fan => fan.mode === 'manual')).toBe(true));
+    await store.unsubscribe('detail');
+    await store.setFanMode(null, 'manual');
+    const stale = store.fans!.map(fan => ({ ...fan, mode: 'auto' as const, targetRpm: null }));
+    vi.spyOn(commands, 'fanSetSpeed').mockResolvedValueOnce({ status: 'ok', data: stale });
+    await expect(store.setFanSpeed(null, 3000)).rejects.toMatchObject({ code: 'E_FAN_WRITE_FAILED' });
+    // The confirmed manual state stays on screen; the stale reply never reaches the UI.
+    expect(store.fans?.every(fan => fan.mode === 'manual')).toBe(true);
   });
+
+  it('Rejects a speed reply that still shows the previous target when the fans are already manual', async () => {
+    await context('/monitor', 'fan-helper-ready');
+    const store = useMonitorStore();
+    await store.subscribe('detail', ['sensors']);
+    await store.unsubscribe('detail');
+    await store.setFanMode(null, 'manual');
+    await store.setFanSpeed(null, 2400);
+    // An older helper reports the write with the manual reading from before it, so only the target tells them apart.
+    const stale = store.fans!.map(fan => ({ ...fan, mode: 'manual' as const, targetRpm: 2400 }));
+    vi.spyOn(commands, 'fanSetSpeed').mockResolvedValueOnce({ status: 'ok', data: stale });
+    await expect(store.setFanSpeed(null, 3000)).rejects.toMatchObject({ code: 'E_FAN_WRITE_FAILED' });
+    expect(store.fans?.map(fan => fan.targetRpm)).toEqual([2400, 2400]);
+  });
+
+  it('Rejects a restore reply that leaves a saved fan automatic', async () => {
+    await context('/monitor', 'fan-helper-ready');
+    await useSettingsStore().update('fanLastManual', { 0: 2400, 1: 2600 });
+    const store = useMonitorStore();
+    await store.subscribe('detail', ['sensors']);
+    await store.unsubscribe('detail');
+    const stale = store.fans!.map(fan => ({ ...fan, mode: 'auto' as const, targetRpm: null }));
+    vi.spyOn(commands, 'fanRestoreLast').mockResolvedValueOnce({ status: 'ok', data: stale });
+    await expect(store.restoreLastFans()).rejects.toMatchObject({ code: 'E_FAN_WRITE_FAILED' });
+    expect(store.fans?.every(fan => fan.mode === 'auto')).toBe(true);
+  });
+
+  it('Rejects a restore reply that shows the speed from before the restore', async () => {
+    await context('/monitor', 'fan-helper-ready');
+    await useSettingsStore().update('fanLastManual', { 0: 2400, 1: 2600 });
+    const store = useMonitorStore();
+    await store.subscribe('detail', ['sensors']);
+    await store.unsubscribe('detail');
+    const stale = store.fans!.map(fan => ({ ...fan, mode: 'manual' as const, targetRpm: 2000 }));
+    vi.spyOn(commands, 'fanRestoreLast').mockResolvedValueOnce({ status: 'ok', data: stale });
+    await expect(store.restoreLastFans()).rejects.toMatchObject({ code: 'E_FAN_WRITE_FAILED' });
+    expect(store.fans?.every(fan => fan.mode === 'auto')).toBe(true);
+  });
+
+  it.each([
+    { mode: 'manual', label: '手动', previous: '自动', success: '风扇已切到手动' },
+    { mode: 'auto', label: '自动', previous: '手动', success: '风扇已交还系统控制' }
+  ] as const)(
+    'Shows the pending $mode selection immediately and only reports success after confirmation',
+    async ({ mode, label, previous, success }) => {
+      const { pinia, router } = await context('/monitor', 'fan-helper-ready');
+      const store = useMonitorStore();
+      await store.subscribe('detail', ['sensors']);
+      await store.unsubscribe('detail');
+      if (mode === 'auto') await store.setFanMode(null, 'manual');
+      const wrapper = mount(FanControl, {
+        props: { compact: true },
+        global: { plugins: [pinia, router, i18n] },
+        attachTo: document.body
+      });
+      await flushPromises();
+      const gate = deferred<Awaited<ReturnType<typeof commands.fanSetMode>>>();
+      const command = vi.spyOn(commands, 'fanSetMode').mockImplementationOnce(() => gate.promise);
+      const selected = () => wrapper.get('[role="radio"][aria-checked="true"]').text();
+      const notice = () => wrapper.find('[data-testid="fan-notice"]');
+      expect(selected()).toBe(previous);
+
+      const next = find(wrapper.element, '[role="radio"]', label)!;
+      next.click();
+      next.click();
+      await nextTick();
+      expect(command).toHaveBeenCalledTimes(1);
+      expect(wrapper.attributes('aria-busy')).toBe('true');
+      expect(wrapper.find('[role="radiogroup"]').attributes('inert')).toBeDefined();
+      expect(selected()).toBe(label);
+      expect(notice().exists()).toBe(false);
+      expect(wrapper.find('input[type="range"]').exists()).toBe(false);
+
+      // An older helper can return an OK reply that still describes the previous mode.
+      gate.resolve({ status: 'ok', data: store.fans! });
+      await flushPromises();
+      expect(wrapper.attributes('aria-busy')).toBe('false');
+      expect(selected()).toBe(previous);
+      expect(notice().text()).toBe('没能改变风扇设置');
+
+      await click(next);
+      expect(command).toHaveBeenCalledTimes(2);
+      expect(selected()).toBe(label);
+      expect(notice().text()).toBe(success);
+      expect(wrapper.find('input[type="range"]').exists()).toBe(mode === 'manual');
+    }
+  );
 
   it('Shares pending helper probes and ignores a stale not-installed result after installation', async () => {
     await context();

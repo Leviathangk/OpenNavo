@@ -33,6 +33,7 @@ pub struct Publication {
 pub type Sink = Arc<dyn Fn(Publication) + Send + Sync>;
 const PROBE_INTERVAL_MS: u64 = 30_000;
 const PROBE_ATTEMPTS: u8 = 3;
+const FAN_SAMPLE_INTERVAL_MS: u64 = 5000;
 struct Probe {
     remaining: u8,
     next_at: u64,
@@ -448,9 +449,9 @@ impl Sampler {
                             .sensors_at
                             .is_none_or(|last| now.saturating_sub(last) >= 5000))
                         || (plan.modules.contains(&MonitorModule::Fans)
-                            && state
-                                .fans_at
-                                .is_none_or(|last| now.saturating_sub(last) >= 5000))
+                            && state.fans_at.is_none_or(|last| {
+                                now.saturating_sub(last) >= FAN_SAMPLE_INTERVAL_MS
+                            }))
                 })
         };
         if fresh
@@ -601,15 +602,17 @@ impl Sampler {
             alerts: vec![],
         })
     }
-    /// A fan command or a safety hand-back changed the fans. Samples reuse a fan reading for up to five seconds, so
-    /// keep the helper's fresh reading, drop a tick still in flight with the old one, and read the fans again now.
+    /// Publish the helper's fresh reading on the next tick and retain it for the usual fan sampling interval.
+    /// A tick already in flight still carries the old fan state and must be discarded.
     pub fn fan_changed(&self, change: &FanChange) {
         if let Ok(mut state) = self.lock() {
             state.engine.fan_reason(change.reason);
             if state.engine.latest.fans.is_some() {
                 state.engine.latest.fans = Some(change.fans.clone());
+                state.fans_at = Some(self.origin.elapsed().as_millis() as u64);
+            } else {
+                state.fans_at = None;
             }
-            state.fans_at = None;
             state.generation = state.generation.wrapping_add(1);
         }
         self.notify.notify_one();
@@ -727,7 +730,7 @@ impl Sampler {
             }
             if state
                 .fans_at
-                .is_some_and(|last| now.saturating_sub(last) < 5000)
+                .is_some_and(|last| now.saturating_sub(last) < FAN_SAMPLE_INTERVAL_MS)
             {
                 read_modules.remove(&MonitorModule::Fans);
             }
@@ -973,6 +976,7 @@ mod tests {
             Frame::default()
         }
     }
+
     #[test]
     fn probe_deadlines_schedule_the_loop_without_a_regular_plan() {
         let sampler = Sampler::new(

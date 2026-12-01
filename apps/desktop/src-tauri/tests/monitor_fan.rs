@@ -3,7 +3,7 @@ use opennavo_desktop_lib::{
     monitor::{
         fan::{
             client::{Client, STATE_EVERY, Transport, register},
-            control::{Controller, Reply, Request},
+            control::{Change, Controller, Reply, Request},
             daemon::Executable,
             hardware::{Delay, Family, Hardware, SmcHardware, encoded, read_fans},
         },
@@ -38,6 +38,11 @@ struct FakeHardware {
     fail_read: bool,
     resets: u32,
     writes: Vec<(u32, u32)>,
+    mode_read_lag: usize,
+    speed_read_lag: usize,
+    stale_reads: usize,
+    pending_modes: BTreeMap<u32, FanMode>,
+    pending_targets: BTreeMap<u32, u32>,
 }
 impl FakeHardware {
     fn new() -> Self {
@@ -51,16 +56,30 @@ impl FakeHardware {
 impl Hardware for FakeHardware {
     fn fans(&mut self) -> Result<Vec<FanState>, AppError> {
         if self.fail_read {
-            Err(AppError::new("E_FAN_WRITE_FAILED", "fake"))
-        } else {
-            Ok(self.fans.clone())
+            return Err(AppError::new("E_FAN_WRITE_FAILED", "fake"));
         }
+        if self.stale_reads > 0 {
+            self.stale_reads -= 1;
+        } else {
+            for (id, mode) in std::mem::take(&mut self.pending_modes) {
+                self.fans[id as usize].mode = mode;
+            }
+            for (id, target) in std::mem::take(&mut self.pending_targets) {
+                self.fans[id as usize].target_rpm = Some(target);
+            }
+        }
+        Ok(self.fans.clone())
     }
     fn set_mode(&mut self, id: u32, mode: FanMode) -> Result<(), AppError> {
         if self.fail_write {
             return Err(AppError::new("E_FAN_WRITE_FAILED", "fake"));
         }
-        self.fans[id as usize].mode = mode;
+        if self.mode_read_lag == 0 {
+            self.fans[id as usize].mode = mode;
+        } else {
+            self.pending_modes.insert(id, mode);
+            self.stale_reads = self.mode_read_lag;
+        }
         Ok(())
     }
     fn set_speed(&mut self, id: u32, rpm: u32) -> Result<(), AppError> {
@@ -68,7 +87,12 @@ impl Hardware for FakeHardware {
         if self.fail_write {
             return Err(AppError::new("E_FAN_WRITE_FAILED", "fake"));
         }
-        self.fans[id as usize].target_rpm = Some(rpm);
+        if self.speed_read_lag == 0 {
+            self.fans[id as usize].target_rpm = Some(rpm);
+        } else {
+            self.pending_targets.insert(id, rpm);
+            self.stale_reads = self.speed_read_lag;
+        }
         Ok(())
     }
     fn reset(&mut self) -> Result<(), AppError> {
@@ -76,6 +100,9 @@ impl Hardware for FakeHardware {
         if self.fail_reset {
             return Err(AppError::new("E_FAN_WRITE_FAILED", "fake"));
         }
+        self.pending_modes.clear();
+        self.pending_targets.clear();
+        self.stale_reads = 0;
         for f in &mut self.fans {
             f.mode = FanMode::Auto;
         }
@@ -105,6 +132,90 @@ fn status(c: &mut Controller<FakeHardware>, at: u64) -> Reply {
     )
     .unwrap()
 }
+
+#[test]
+fn mode_switch_publishes_the_confirmed_reading_in_both_directions() {
+    let mut c = control();
+    c.hardware.mode_read_lag = 2;
+    for (now, mode) in [(100, FanMode::Manual), (200, FanMode::Auto)] {
+        let reply = c
+            .request(Request::SetMode { fan_id: None, mode }, now, true)
+            .unwrap();
+        assert_eq!(
+            reply.fans.iter().map(|fan| fan.mode).collect::<Vec<_>>(),
+            [mode; 2]
+        );
+        assert_eq!(reply.changes.last().unwrap().reason, FanReason::User);
+    }
+}
+
+#[test]
+fn speed_write_publishes_the_confirmed_manual_mode_in_its_reply() {
+    let mut c = control();
+    c.hardware.mode_read_lag = 2;
+    let reply = c.request(speed(3000), 100, true).unwrap();
+    assert!(reply.fans.iter().all(|fan| fan.mode == FanMode::Manual));
+    assert!(reply.fans.iter().all(|fan| fan.target_rpm == Some(3000)));
+    assert_eq!(reply.changes.last().unwrap().reason, FanReason::User);
+}
+
+#[test]
+fn speed_confirmation_waits_for_the_target_when_the_fan_is_already_manual() {
+    let mut c = control();
+    c.request(
+        Request::SetMode {
+            fan_id: None,
+            mode: FanMode::Manual,
+        },
+        10,
+        true,
+    )
+    .unwrap();
+    // The mode reads back at once, but the target still shows the previous speed for two reads.
+    c.hardware.speed_read_lag = 2;
+    let reply = c.request(speed(3000), 20, true).unwrap();
+    assert!(
+        reply
+            .fans
+            .iter()
+            .all(|fan| fan.mode == FanMode::Manual && fan.target_rpm == Some(3000))
+    );
+}
+
+#[test]
+fn unconfirmed_speed_write_attempts_to_restore_automatic_control() {
+    let mut c = control();
+    c.hardware.mode_read_lag = usize::MAX;
+    let error = c.request(speed(3000), 100, true).unwrap_err();
+    assert_eq!(error.code, "E_FAN_WRITE_FAILED");
+    // The constructor already reset once; the failed write hands the fans back again.
+    assert_eq!(c.hardware.resets, 2);
+    let reply = status(&mut c, 1500);
+    assert!(reply.fans.iter().all(|fan| fan.mode == FanMode::Auto));
+    assert_eq!(reply.changes.last().unwrap().reason, FanReason::WriteFailed);
+}
+
+#[test]
+fn unconfirmed_mode_switch_attempts_to_restore_automatic_control() {
+    let mut c = control();
+    c.hardware.mode_read_lag = usize::MAX;
+    let error = c
+        .request(
+            Request::SetMode {
+                fan_id: None,
+                mode: FanMode::Manual,
+            },
+            100,
+            true,
+        )
+        .unwrap_err();
+    assert_eq!(error.code, "E_FAN_WRITE_FAILED");
+    assert_eq!(c.hardware.resets, 2);
+    let reply = status(&mut c, 1500);
+    assert!(reply.fans.iter().all(|fan| fan.mode == FanMode::Auto));
+    assert_eq!(reply.changes.last().unwrap().reason, FanReason::WriteFailed);
+}
+
 #[test]
 fn startup_and_unauthorized_do_not_write_or_extend_heartbeat() {
     let mut c = control();
@@ -497,6 +608,243 @@ fn established_control_uses_one_exchange_and_replays_safety_events() {
     assert_eq!(client.transport.exchanges - before, 1);
 }
 
+/// An older helper binary: the write lands, but its reply still carries the reading from before it. Replaying the
+/// older binary's wire behavior matters here: it records the `user` change in that same reply.
+struct LaggingTransport {
+    mode: FanMode,
+    target: u32,
+    exchanges: usize,
+    sequence: u64,
+    /// Never catches up: every reply still describes automatic fans.
+    frozen: bool,
+    /// The next request lands in the helper but its reply never reaches the App.
+    fail_next: bool,
+    /// How many replies after a reset still describe the state before it.
+    lag_after_reset: u32,
+    stale_reads: u32,
+    stale_mode: FanMode,
+    stale_target: u32,
+    /// The next reset never reaches the helper.
+    fail_reset: bool,
+    /// Resets the helper applied.
+    resets: usize,
+}
+impl LaggingTransport {
+    fn new() -> Self {
+        Self {
+            mode: FanMode::Auto,
+            target: 2000,
+            exchanges: 0,
+            sequence: 0,
+            frozen: false,
+            fail_next: false,
+            lag_after_reset: 0,
+            stale_reads: 0,
+            stale_mode: FanMode::Auto,
+            stale_target: 2000,
+            fail_reset: false,
+            resets: 0,
+        }
+    }
+    fn record(&mut self, reason: FanReason) -> Vec<Change> {
+        self.sequence += 1;
+        vec![Change {
+            sequence: self.sequence,
+            reason,
+        }]
+    }
+    fn reply(&self, mode: FanMode, target: u32, changes: Vec<Change>) -> Reply {
+        Reply {
+            epoch: 1,
+            sequence: self.sequence,
+            fans: [0, 1]
+                .map(|id| FanState {
+                    mode,
+                    target_rpm: (mode == FanMode::Manual).then_some(target),
+                    ..fan(id)
+                })
+                .to_vec(),
+            changes,
+            support: FanControlSupport::Unverified,
+        }
+    }
+}
+impl Transport for LaggingTransport {
+    fn state(&self) -> FanHelperState {
+        FanHelperState::Enabled
+    }
+    fn install(&mut self) -> Result<(), AppError> {
+        Ok(())
+    }
+    fn uninstall(&mut self) -> Result<(), AppError> {
+        Ok(())
+    }
+    fn exchange(&mut self, request: Request) -> Result<Reply, AppError> {
+        self.exchanges += 1;
+        if self.fail_next {
+            self.fail_next = false;
+            if let Request::SetSpeed { rpm, .. } = request {
+                self.mode = FanMode::Manual;
+                self.target = rpm;
+                self.sequence += 1;
+            }
+            return Err(AppError::new("E_FAN_HELPER_UNAVAILABLE", "xpc"));
+        }
+        if self.stale_reads > 0 {
+            self.stale_reads -= 1;
+            return Ok(self.reply(self.stale_mode, self.stale_target, vec![]));
+        }
+        let (mode, target) = if self.frozen {
+            (FanMode::Auto, 0)
+        } else {
+            (self.mode, self.target)
+        };
+        let mut changes = vec![];
+        match request {
+            Request::SetMode { mode, .. } => {
+                self.mode = mode;
+                changes = self.record(FanReason::User);
+            }
+            Request::SetSpeed { rpm, .. } => {
+                self.mode = FanMode::Manual;
+                self.target = rpm;
+                changes = self.record(FanReason::User);
+            }
+            Request::Reset { reason } => {
+                // The wire protocol accepts only these, as the real helper does.
+                if !matches!(
+                    reason,
+                    FanReason::User | FanReason::AppQuit | FanReason::Sleep
+                ) {
+                    return Err(AppError::new("E_INVALID_ARG", "fan_reset_reason"));
+                }
+                if self.fail_reset {
+                    self.fail_reset = false;
+                    return Err(AppError::new("E_FAN_HELPER_UNAVAILABLE", "xpc"));
+                }
+                self.stale_mode = self.mode;
+                self.stale_target = self.target;
+                self.stale_reads = self.lag_after_reset;
+                self.mode = FanMode::Auto;
+                self.resets += 1;
+                changes = self.record(reason);
+            }
+            _ => {}
+        }
+        Ok(self.reply(mode, target, changes))
+    }
+}
+fn lagging(frozen: bool) -> (Client<LaggingTransport>, Arc<Mutex<Vec<FanChange>>>) {
+    let published = Arc::new(Mutex::new(Vec::new()));
+    let sink = published.clone();
+    let mut transport = LaggingTransport::new();
+    transport.frozen = frozen;
+    let client = Client::new(
+        transport,
+        FanControlSupport::Unverified,
+        Arc::new(move |change| sink.lock().unwrap().push(change)),
+    );
+    (client, published)
+}
+#[test]
+fn a_stale_write_reply_is_read_again_before_the_app_publishes_or_saves_it() {
+    let (mut client, published) = lagging(false);
+    // Initial status, session reset, the write (whose reply is stale), then the confirming status.
+    let fans = client.mode(None, FanMode::Manual).unwrap();
+    assert!(fans.iter().all(|fan| fan.mode == FanMode::Manual));
+    assert_eq!(client.transport.exchanges, 4);
+    // The stale reply's own `user` event is not published as is: the sampler would cache it for five seconds.
+    let last = published.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(last.reason, FanReason::User);
+    assert!(last.fans.iter().all(|fan| fan.mode == FanMode::Manual));
+    // Already manual: only the target shows that this write landed.
+    published.lock().unwrap().clear();
+    let before = client.transport.exchanges;
+    let fans = client.speed(None, 3000).unwrap();
+    assert!(
+        fans.iter()
+            .all(|fan| fan.mode == FanMode::Manual && fan.target_rpm == Some(3000))
+    );
+    assert_eq!(client.transport.exchanges - before, 2);
+    let last = published.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(last.reason, FanReason::User);
+    assert!(
+        last.fans
+            .iter()
+            .all(|fan| fan.target_rpm == Some(3000) && fan.mode == FanMode::Manual)
+    );
+}
+
+#[test]
+fn an_unconfirmed_write_returns_to_automatic_instead_of_reporting_a_stale_reply() {
+    let (mut client, published) = lagging(true);
+    assert_eq!(
+        client.mode(None, FanMode::Manual).unwrap_err().code,
+        "E_FAN_WRITE_FAILED"
+    );
+    // The write is not reported as done: the App hands the fans back with a reason the helper accepts, so they are
+    // not left manual unseen.
+    assert_eq!(client.transport.mode, FanMode::Auto);
+    // Nothing from the stale write reply is published as the latest reading; the hand-back is.
+    let last = published.lock().unwrap().last().cloned().unwrap();
+    assert!(last.fans.iter().all(|fan| fan.mode == FanMode::Auto));
+}
+
+#[test]
+fn a_write_that_cannot_be_sent_still_hands_the_fans_back() {
+    let (mut client, published) = lagging(false);
+    client.mode(None, FanMode::Manual).unwrap();
+    published.lock().unwrap().clear();
+    // The helper applies the speed but its reply never reaches the App.
+    client.transport.fail_next = true;
+    assert_eq!(
+        client.speed(None, 3000).unwrap_err().code,
+        "E_FAN_HELPER_UNAVAILABLE"
+    );
+    assert_eq!(client.transport.mode, FanMode::Auto);
+    let last = published.lock().unwrap().last().cloned().unwrap();
+    assert!(last.fans.iter().all(|fan| fan.mode == FanMode::Auto));
+}
+
+#[test]
+fn a_failed_hand_back_is_reset_again_by_the_next_heartbeat() {
+    let (mut client, _) = lagging(false);
+    // The first control starts the session with its own reset.
+    client.mode(None, FanMode::Auto).unwrap();
+    assert_eq!(client.transport.resets, 1);
+    client.transport.fail_next = true;
+    client.transport.fail_reset = true;
+    assert_eq!(
+        client.speed(None, 3000).unwrap_err().code,
+        "E_FAN_HELPER_UNAVAILABLE"
+    );
+    assert_eq!(client.transport.resets, 1);
+    // A temporary XPC failure must not leave the helper manual for as long as the App keeps heartbeating.
+    client.heartbeat();
+    assert_eq!(client.transport.resets, 2);
+    assert_eq!(client.transport.mode, FanMode::Auto);
+}
+
+#[test]
+fn a_hand_back_that_reads_stale_is_reset_again_by_the_next_heartbeat() {
+    let (mut client, _) = lagging(false);
+    client.mode(None, FanMode::Manual).unwrap();
+    // The speed reply is lost, and so are the reads after the reset that should show it.
+    client.transport.lag_after_reset = 20;
+    client.transport.fail_next = true;
+    assert_eq!(
+        client.speed(None, 3000).unwrap_err().code,
+        "E_FAN_HELPER_UNAVAILABLE"
+    );
+    assert_eq!(client.transport.mode, FanMode::Auto);
+    // The first control's session reset, then the hand-back's own.
+    assert_eq!(client.transport.resets, 2);
+    // The next session start resets the helper again once its reads have caught up.
+    client.heartbeat();
+    assert_eq!(client.transport.resets, 3);
+    assert_eq!(client.transport.mode, FanMode::Auto);
+}
+
 #[test]
 fn first_control_resets_previous_session_and_failure_does_not_retry_writes() {
     let mut client = client(FanHelperState::Enabled);
@@ -509,7 +857,8 @@ fn first_control_resets_previous_session_and_failure_does_not_retry_writes() {
         client.mode(None, FanMode::Auto).unwrap_err().code,
         "E_FAN_HELPER_UNAVAILABLE"
     );
-    assert_eq!(client.transport.exchanges - before, 1);
+    // The failed write itself is never retried; the App probes the helper once to hand control back.
+    assert_eq!(client.transport.exchanges - before, 2);
 }
 
 #[test]

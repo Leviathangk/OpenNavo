@@ -38,6 +38,7 @@ const locked = computed(() => helper.value != null && !helper.value.manualAllowe
 /** The switch appears once the helper answers; fans that are manual can always be handed back. */
 const switchable = computed(() => status.value === 'enabled' || mode.value === 'manual');
 const busy = ref(false);
+const pendingMode = ref<FanMode | null>(null);
 const sync = ref(true);
 /** Slider positions while dragging; committed on release. */
 const drafts = ref<Record<number, number>>({});
@@ -98,20 +99,17 @@ async function attempt(operation: () => Promise<unknown>, done?: { title: string
       void store.loadHelper().catch(() => undefined);
     report('danger', t('errors.actionFailed'), errorText(error));
   } finally {
+    pendingMode.value = null;
     busy.value = false;
   }
 }
 
 function choose(next: FanMode) {
   if (busy.value || next === mode.value) return;
-  if (next === 'auto') {
-    void attempt(() => store.setFanMode(null, 'auto'), { title: t('monitor.fans.toasts.auto') });
-    return;
-  }
-  // Every fan switches to manual, starting from its current speed.
-  void attempt(() => store.setFanMode(null, 'manual'), {
-    title: t('monitor.fans.toasts.manual'),
-    description: t('monitor.fans.toasts.manualBody')
+  pendingMode.value = next;
+  void attempt(() => store.setFanMode(null, next), {
+    title: t(`monitor.fans.toasts.${next}`),
+    description: next === 'manual' ? t('monitor.fans.toasts.manualBody') : undefined
   });
 }
 
@@ -149,8 +147,8 @@ const restoreLast = () => attempt(() => store.restoreLastFans(), { title: t('mon
       <b class="flex-1 text-13px font-600 text-ink-primary">{{ t('monitor.fans.control') }}</b>
       <OnIcon v-if="busy" name="loader-circle" :size="14" class="animate-spin text-ink-tertiary" />
       <OnSegmented
-        v-if="switchable"
-        :model-value="mode"
+        v-if="switchable || pendingMode"
+        :model-value="pendingMode ?? mode"
         :options="modes"
         size="sm"
         :aria-label="t('monitor.fans.control')"
@@ -161,7 +159,10 @@ const restoreLast = () => attempt(() => store.restoreLastFans(), { title: t('mon
       <span v-else class="text-12px text-ink-tertiary">{{ t('monitor.fans.auto') }}</span>
     </div>
 
-    <p v-if="locked" class="m-0 text-12px leading-[1.55] text-ink-tertiary">{{ t('monitor.fans.unsupported') }}</p>
+    <p v-if="pendingMode" role="status" class="m-0 text-12px leading-[1.55] text-ink-tertiary">
+      {{ t('monitor.waiting') }}
+    </p>
+    <p v-else-if="locked" class="m-0 text-12px leading-[1.55] text-ink-tertiary">{{ t('monitor.fans.unsupported') }}</p>
 
     <template v-else-if="mode === 'manual'">
       <div v-for="row in rows" :key="row.id" class="flex flex-col gap-4px">

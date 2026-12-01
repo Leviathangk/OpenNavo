@@ -2,7 +2,18 @@
 use super::{super::types::*, hardware::Hardware};
 use crate::AppError;
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
+
+/// The App's bridge waits this long for a reply (`fan_bridge.m`). Stop retrying reads before it: a successful write
+/// must not be reported as a timeout while the helper still applies it and stays manual.
+const XPC_BUDGET: Duration = Duration::from_millis(7000);
+/// How long a readback may take to show the requested state. A slow write shortens it to the remaining XPC budget.
+const CONFIRM_BUDGET: Duration = Duration::from_millis(1000);
+const CONFIRM_INTERVAL: Duration = Duration::from_millis(50);
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(
     tag = "command",
@@ -117,6 +128,60 @@ impl<H: Hardware> Controller<H> {
             Ok(fans)
         }
     }
+    /// A successful SMC write can precede the new state becoming visible to a read. Retry only the read and keep the
+    /// first snapshot that confirms every requested fan, so the reply never describes the state before the command.
+    /// The wait never runs past the XPC budget: the Apple unlock path alone can use most of the bridge's 8 seconds, and
+    /// a reply that arrives too late is read as a helper failure even though the write went through.
+    fn confirm(
+        &mut self,
+        what: &str,
+        xpc_deadline: Instant,
+        mut confirmed: impl FnMut(&[FanState]) -> bool,
+    ) -> Result<Vec<FanState>, AppError> {
+        let deadline = xpc_deadline.min(Instant::now() + CONFIRM_BUDGET);
+        loop {
+            let fans = self.hardware.fans()?;
+            if confirmed(&fans) {
+                return Ok(fans);
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                break;
+            }
+            std::thread::sleep(CONFIRM_INTERVAL.min(deadline - now));
+        }
+        log::warn!("SMC did not report the requested {what} within the XPC budget");
+        Err(super::super::smc::error())
+    }
+    fn confirm_mode(
+        &mut self,
+        targets: &[FanState],
+        mode: FanMode,
+        xpc_deadline: Instant,
+    ) -> Result<Vec<FanState>, AppError> {
+        self.confirm("fan mode", xpc_deadline, |fans| {
+            targets.iter().all(|target| {
+                fans.iter()
+                    .any(|fan| fan.id == target.id && fan.mode == mode)
+            })
+        })
+    }
+    /// The speed write also enters manual mode and changes the target the UI shows and the App saves for
+    /// "restore last"; both must be visible before the reply, not one sample later.
+    fn confirm_speed(
+        &mut self,
+        wanted: &[(u32, u32)],
+        xpc_deadline: Instant,
+    ) -> Result<Vec<FanState>, AppError> {
+        self.confirm("manual fan speed", xpc_deadline, |fans| {
+            wanted.iter().all(|(id, target)| {
+                fans.iter().any(|fan| {
+                    fan.id == *id && fan.mode == FanMode::Manual && fan.target_rpm == Some(*target)
+                })
+            })
+        })
+    }
+
     pub fn request(
         &mut self,
         request: Request,
@@ -126,6 +191,7 @@ impl<H: Hardware> Controller<H> {
         if !authorized {
             return Err(AppError::new("E_FAN_UNAUTHORIZED", "audit_token"));
         }
+        let xpc_deadline = Instant::now() + XPC_BUDGET;
         self.last_heartbeat = now;
         let mut after = 0;
         match request {
@@ -146,7 +212,7 @@ impl<H: Hardware> Controller<H> {
                 if mode == FanMode::Manual {
                     self.validate_thermal(now)?;
                 }
-                for fan in targets {
+                for fan in &targets {
                     let safe = fan
                         .target_rpm
                         .unwrap_or(fan.rpm)
@@ -162,14 +228,16 @@ impl<H: Hardware> Controller<H> {
                         return Err(e);
                     }
                 }
-                self.manual_active = match self.hardware.fans() {
-                    Ok(fans) => fans.iter().any(|f| f.mode == FanMode::Manual),
+                let fans = match self.confirm_mode(&targets, mode, xpc_deadline) {
+                    Ok(fans) => fans,
                     Err(error) => {
                         self.recover(FanReason::WriteFailed);
                         return Err(error);
                     }
                 };
+                self.manual_active = fans.iter().any(|fan| fan.mode == FanMode::Manual);
                 self.record(FanReason::User);
+                return Ok(self.reply(after, fans));
             }
             Request::SetSpeed { fan_id, rpm } => {
                 if !super::super::manual_allowed(self.support) {
@@ -189,7 +257,8 @@ impl<H: Hardware> Controller<H> {
                 }
                 self.validate_thermal(now)?;
                 self.manual_active = true;
-                for fan in targets {
+                let mut wanted = Vec::with_capacity(targets.len());
+                for fan in &targets {
                     let target = rpm.clamp(fan.min_rpm.max(1), fan.max_rpm);
                     if let Err(e) = self
                         .hardware
@@ -199,9 +268,18 @@ impl<H: Hardware> Controller<H> {
                         self.recover(FanReason::WriteFailed);
                         return Err(e);
                     }
+                    wanted.push((fan.id, target));
                 }
+                let fans = match self.confirm_speed(&wanted, xpc_deadline) {
+                    Ok(fans) => fans,
+                    Err(error) => {
+                        self.recover(FanReason::WriteFailed);
+                        return Err(error);
+                    }
+                };
                 self.manual_active = true;
                 self.record(FanReason::User);
+                return Ok(self.reply(after, fans));
             }
             Request::Reset { reason } => {
                 if !matches!(
@@ -222,11 +300,11 @@ impl<H: Hardware> Controller<H> {
                 }
             }
         }
-        let reply = self.reply(after);
-        if reply.is_err() && self.manual_active {
+        let fans = self.hardware.fans();
+        if fans.is_err() && self.manual_active {
             self.recover(FanReason::WriteFailed);
         }
-        reply
+        fans.map(|fans| self.reply(after, fans))
     }
     /// Heat never blocks manual control: boosting the fans is what it is for when the chip runs hot, and the watchdog
     /// keeps manual fans at full speed while it stays hot. Only an unreadable temperature leaves nothing to protect by.
@@ -239,11 +317,11 @@ impl<H: Hardware> Controller<H> {
         }
         Ok(())
     }
-    fn reply(&mut self, after: u64) -> Result<Reply, AppError> {
-        Ok(Reply {
+    fn reply(&self, after: u64, fans: Vec<FanState>) -> Reply {
+        Reply {
             epoch: self.epoch,
             sequence: self.sequence,
-            fans: self.hardware.fans()?,
+            fans,
             changes: self
                 .journal
                 .iter()
@@ -251,7 +329,7 @@ impl<H: Hardware> Controller<H> {
                 .cloned()
                 .collect(),
             support: self.support,
-        })
+        }
     }
     pub fn watchdog(&mut self, now: u64) {
         if self.restore_pending {

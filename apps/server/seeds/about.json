@@ -15254,9 +15254,9 @@
     {
       "ecosystem": "npm",
       "name": "cross-spawn",
-      "version": "7.0.6",
+      "version": "7.1.2",
       "license": "MIT",
-      "url": "https://www.npmjs.com/package/cross-spawn/v/7.0.6"
+      "url": "https://www.npmjs.com/package/cross-spawn/v/7.1.2"
     },
     {
       "ecosystem": "npm",
@@ -17557,9 +17557,9 @@
     {
       "ecosystem": "npm",
       "name": "legacy-javascript",
-      "version": "0.0.3",
+      "version": "0.0.4",
       "license": "Apache-2.0",
-      "url": "https://www.npmjs.com/package/legacy-javascript/v/0.0.3"
+      "url": "https://www.npmjs.com/package/legacy-javascript/v/0.0.4"
     },
     {
       "ecosystem": "npm",
