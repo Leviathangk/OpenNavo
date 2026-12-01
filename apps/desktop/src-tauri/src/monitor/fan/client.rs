@@ -5,7 +5,10 @@ use super::{
     hardware::Family,
 };
 use crate::AppError;
-use std::sync::{Arc, Mutex};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 pub trait Transport: Send {
     fn state(&self) -> FanHelperState;
     fn install(&mut self) -> Result<(), AppError>;
@@ -142,6 +145,27 @@ pub struct Client<T: Transport> {
 }
 /// Heartbeats between launchd queries: about a minute at the five-second tick.
 pub const STATE_EVERY: u32 = 12;
+/// A helper from an older build (still running after an update) reports a write with the reading from before it, and
+/// that reply is what the App shows and saves as "restore last". Read the state again while it catches up — the App-side
+/// counterpart of the current helper's own readback before it answers, with the same budget (`CONFIRM_BUDGET`).
+const SETTLE_READS: u32 = 20;
+const SETTLE_INTERVAL: Duration = Duration::from_millis(50);
+/// The target the helper writes for `rpm` on `fan`; `None` for an impossible range.
+fn clamped_target(fan: &FanState, rpm: u32) -> Option<u32> {
+    let min = fan.min_rpm.max(1);
+    (min <= fan.max_rpm).then(|| rpm.clamp(min, fan.max_rpm))
+}
+/// Whether every fan the command targets reports `check` (and a named fan is present at all).
+fn confirms(fans: &[FanState], id: Option<u32>, check: impl Fn(&FanState) -> bool) -> bool {
+    let mut found = id.is_none();
+    fans.iter()
+        .filter(|fan| id.is_none_or(|id| fan.id == id))
+        .all(|fan| {
+            found = true;
+            check(fan)
+        })
+        && found
+}
 impl<T: Transport> Client<T> {
     pub fn new(transport: T, support: FanControlSupport, sink: Changed) -> Self {
         Self {
@@ -172,21 +196,29 @@ impl<T: Transport> Client<T> {
             Ok(())
         }
     }
-    fn consume(&mut self, reply: &Reply) {
+    /// Advances the cursor and returns the reasons the reply records for the first time.
+    fn record(&mut self, reply: &Reply) -> Vec<FanReason> {
         if self.epoch != Some(reply.epoch) {
             self.sequence = 0;
             self.epoch = Some(reply.epoch);
         }
+        let mut reasons = vec![];
         for event in &reply.changes {
             if event.sequence > self.sequence {
-                (self.sink)(FanChange {
-                    fans: reply.fans.clone(),
-                    reason: event.reason,
-                });
+                reasons.push(event.reason);
                 self.sequence = event.sequence;
             }
         }
         self.sequence = self.sequence.max(reply.sequence);
+        reasons
+    }
+    fn consume(&mut self, reply: &Reply) {
+        for reason in self.record(reply) {
+            (self.sink)(FanChange {
+                fans: reply.fans.clone(),
+                reason,
+            });
+        }
     }
     fn send(&mut self, request: Request) -> Result<Reply, AppError> {
         self.enabled()?;
@@ -312,6 +344,103 @@ impl<T: Transport> Client<T> {
         self.session_started = false;
         Ok(())
     }
+    /// Reads the state again while a write's reply still shows the state before it. A current helper confirms the
+    /// write itself, so this costs nothing; an older helper's reply is replaced before the App saves it. Returns the
+    /// last state read, the safety events seen meanwhile, and whether the requested state was seen at all.
+    fn settle(
+        &mut self,
+        mut fans: Vec<FanState>,
+        mut settled: impl FnMut(&[FanState]) -> bool,
+    ) -> (Vec<FanState>, Vec<FanReason>, bool) {
+        let mut reasons = vec![];
+        for _ in 0..SETTLE_READS {
+            if settled(&fans) {
+                return (fans, reasons, true);
+            }
+            std::thread::sleep(SETTLE_INTERVAL);
+            let status = Request::Status {
+                after: self.sequence,
+                epoch: self.epoch,
+            };
+            match self.transport.exchange(status) {
+                Ok(reply) => {
+                    reasons.extend(self.record(&reply));
+                    fans = reply.fans;
+                }
+                Err(_) => break,
+            }
+        }
+        (fans, reasons, false)
+    }
+    /// A write is published only once the state it asked for is visible, so neither the sampler nor the windows cache
+    /// the reading from before it. A write that cannot be sent may still have landed, so it is never retried.
+    fn write(
+        &mut self,
+        request: Request,
+        settled: impl FnMut(&[FanState]) -> bool,
+    ) -> Result<Vec<FanState>, AppError> {
+        self.enabled()?;
+        let reply = match self.transport.exchange(request) {
+            Ok(reply) => reply,
+            Err(error) => return self.hand_back(vec![], error),
+        };
+        let mut reasons = self.record(&reply);
+        let (fans, more, confirmed) = self.settle(reply.fans, settled);
+        reasons.extend(more);
+        if !confirmed {
+            return self.hand_back(reasons, super::super::smc::error());
+        }
+        for reason in reasons {
+            (self.sink)(FanChange {
+                fans: fans.clone(),
+                reason,
+            });
+        }
+        Ok(fans)
+    }
+    /// An unconfirmed write hands the fans back to the system, as the helper does for its own, and publishes the
+    /// events with the reading of that hand-back. The wire protocol only accepts a user, app-quit or sleep reset
+    /// reason — `write_failed` is the helper's own internal one — so an older helper gets a user hand-back.
+    fn hand_back(
+        &mut self,
+        mut reasons: Vec<FanReason>,
+        failure: AppError,
+    ) -> Result<Vec<FanState>, AppError> {
+        let fans = match self.reset_to(FanReason::User) {
+            // The reset reply can lag like the write's did; settle it before publishing the hand-back.
+            Ok(reply) => {
+                let (fans, more, confirmed) = self.settle(reply.fans, |fans| {
+                    fans.iter().all(|fan| fan.mode == FanMode::Auto)
+                });
+                reasons.extend(more);
+                if !confirmed {
+                    // Not visible yet: a fresh session resets the helper again on the next heartbeat.
+                    self.session_started = false;
+                }
+                fans
+            }
+            Err(error) => {
+                log::warn!(
+                    "Fan helper did not hand the fans back after an unconfirmed write: {} (write: {})",
+                    error.code,
+                    failure.code
+                );
+                // A session reset is sent again on the next heartbeat. A helper that is alive and unreachable
+                // restores automatic control on its own once those heartbeats stop arriving.
+                self.session_started = false;
+                return Err(failure);
+            }
+        };
+        // The reset's own reply may have shown the state before it, so the settled reading is published again.
+        reasons.push(FanReason::User);
+        for reason in reasons {
+            (self.sink)(FanChange {
+                fans: fans.clone(),
+                reason,
+            });
+        }
+        Err(failure)
+    }
     pub fn mode(&mut self, id: Option<u32>, mode: FanMode) -> Result<Vec<FanState>, AppError> {
         if mode == FanMode::Manual {
             self.manual_gate()?;
@@ -321,19 +450,27 @@ impl<T: Transport> Client<T> {
         if !self.session_started {
             self.start_session(true)?;
         }
-        Ok(self.send(Request::SetMode { fan_id: id, mode })?.fans)
+        self.write(Request::SetMode { fan_id: id, mode }, |fans| {
+            confirms(fans, id, |fan| fan.mode == mode)
+        })
     }
     pub fn speed(&mut self, id: Option<u32>, rpm: u32) -> Result<Vec<FanState>, AppError> {
         self.manual_gate()?;
         if !self.session_started {
             self.start_session(true)?;
         }
-        Ok(self.send(Request::SetSpeed { fan_id: id, rpm })?.fans)
+        self.write(Request::SetSpeed { fan_id: id, rpm }, |fans| {
+            confirms(fans, id, |fan| {
+                fan.mode == FanMode::Manual && fan.target_rpm == clamped_target(fan, rpm)
+            })
+        })
+    }
+    fn reset_to(&mut self, reason: FanReason) -> Result<Reply, AppError> {
+        self.poll()?;
+        self.send(Request::Reset { reason })
     }
     pub fn reset(&mut self, reason: FanReason) -> Result<(), AppError> {
-        self.poll()?;
-        self.send(Request::Reset { reason })?;
-        Ok(())
+        self.reset_to(reason).map(|_| ())
     }
     /// Sleeping hands the fans back to the system for good: waking keeps them automatic. The last
     /// manual speed stays in `Settings::fan_last_manual` for an explicit `fan_restore_last`.

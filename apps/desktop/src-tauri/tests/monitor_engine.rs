@@ -2300,7 +2300,7 @@ fn queued_subscription_refresh_does_not_overwrite_a_newer_subscription() {
 }
 
 #[test]
-fn fan_change_replaces_the_cached_reading_drops_in_flight_ticks_and_reads_again() {
+fn fan_change_drops_in_flight_ticks_and_keeps_the_helper_reading_until_the_next_fan_capture() {
     fn fan(mode: FanMode) -> FanState {
         FanState {
             id: 0,
@@ -2313,7 +2313,6 @@ fn fan_change_replaces_the_cached_reading_drops_in_flight_ticks_and_reads_again(
         }
     }
     struct FanFake {
-        mode: Arc<Mutex<FanMode>>,
         reads: Arc<AtomicUsize>,
         hold: Arc<std::sync::atomic::AtomicBool>,
         entered: Arc<std::sync::Barrier>,
@@ -2327,7 +2326,7 @@ fn fan_change_replaces_the_cached_reading_drops_in_flight_ticks_and_reads_again(
             let mut f = frame(1);
             if modules.contains(&MonitorModule::Fans) {
                 self.reads.fetch_add(1, Ordering::SeqCst);
-                f.fans = Some(vec![fan(*self.mode.lock().unwrap())]);
+                f.fans = Some(vec![fan(FanMode::Auto)]);
             }
             if self.hold.swap(false, Ordering::SeqCst) {
                 self.entered.wait();
@@ -2336,14 +2335,13 @@ fn fan_change_replaces_the_cached_reading_drops_in_flight_ticks_and_reads_again(
             f
         }
     }
-    let mode = Arc::new(Mutex::new(FanMode::Auto));
     let reads = Arc::new(AtomicUsize::new(0));
     let hold = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let entered = Arc::new(std::sync::Barrier::new(2));
     let release = Arc::new(std::sync::Barrier::new(2));
+    let started = std::time::Instant::now();
     let sampler = Sampler::new(
         Box::new(FanFake {
-            mode: mode.clone(),
             reads: reads.clone(),
             hold: hold.clone(),
             entered: entered.clone(),
@@ -2370,7 +2368,6 @@ fn fan_change_replaces_the_cached_reading_drops_in_flight_ticks_and_reads_again(
     let worker = sampler.clone();
     let thread = std::thread::spawn(move || worker.tick(1000, 1000));
     entered.wait();
-    *mode.lock().unwrap() = FanMode::Manual;
     sampler.fan_changed(&FanChange {
         fans: vec![fan(FanMode::Manual)],
         reason: FanReason::User,
@@ -2381,13 +2378,18 @@ fn fan_change_replaces_the_cached_reading_drops_in_flight_ticks_and_reads_again(
         mode_of(sampler.presentation().unwrap().sample),
         FanMode::Manual
     );
-    // The next tick reads the fans again instead of waiting out the five seconds, then the cadence resumes.
+    // The collector still reports auto. Publish the helper reading immediately on the next tick.
     assert_eq!(
         mode_of(sampler.tick(1200, 1200).unwrap().unwrap().sample),
         FanMode::Manual
     );
-    assert_eq!(reads.load(Ordering::SeqCst), 2);
     sampler.tick(2200, 2200).unwrap();
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+    let due = started.elapsed().as_millis() as u64 + 5000;
+    assert_eq!(
+        mode_of(sampler.tick(due, due as i64).unwrap().unwrap().sample),
+        FanMode::Auto
+    );
     assert_eq!(reads.load(Ordering::SeqCst), 2);
 }
 
