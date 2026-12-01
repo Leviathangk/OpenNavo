@@ -1,7 +1,7 @@
 {
   "formatVersion": 1,
   "lockDigests": {
-    "pnpm-lock.yaml": "7f5077200e9a1c31696f46b44b43ed4999900d2de39752f16448ff68d4a98368",
+    "pnpm-lock.yaml": "83f73b5e9345abccdc751568b4869f574ca52c1f9fc2e2ce91b50346b7e55d63",
     "apps/server/go.mod": "ff8c6aa45fb91c5452370488158da02e1a479024ee9575762af1d10d91a8d290",
     "apps/server/go.sum": "f435b6582a31c4569095a98bfc084855b2aad610255acc66caa9eeb71066a1ee",
     "apps/mcp/uv.lock": "7cf1c9389ae8f28702b943baabd723ab3badbc21fbfcee5d816cb2b431718220",
@@ -46419,14 +46419,14 @@
     {
       "ecosystem": "npm",
       "name": "cross-spawn",
-      "version": "7.0.6",
+      "version": "7.1.2",
       "license": "MIT",
-      "url": "https://www.npmjs.com/package/cross-spawn/v/7.0.6",
+      "url": "https://www.npmjs.com/package/cross-spawn/v/7.1.2",
       "scope": "runtime-candidate",
       "evidence": {
         "source": "npm package.json",
-        "url": "https://registry.npmjs.org/cross-spawn/7.0.6",
-        "lockIntegrity": "sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA=="
+        "url": "https://registry.npmjs.org/cross-spawn/7.1.2",
+        "lockIntegrity": "sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg=="
       },
       "licenseFiles": [
         {
@@ -53141,19 +53141,19 @@
     {
       "ecosystem": "npm",
       "name": "legacy-javascript",
-      "version": "0.0.3",
+      "version": "0.0.4",
       "license": "Apache-2.0",
-      "url": "https://www.npmjs.com/package/legacy-javascript/v/0.0.3",
+      "url": "https://www.npmjs.com/package/legacy-javascript/v/0.0.4",
       "scope": "development",
       "evidence": {
         "source": "npm package.json",
-        "url": "https://registry.npmjs.org/legacy-javascript/0.0.3",
-        "lockIntegrity": "sha512-1r6MT4dVaJyXt4G07Cm2cQ0AUaLJdefiEp4SmIAylA++gnEQ82YvmzE58RkM5EP0fk5hROLCslUPGnwIYdZQVA==",
-        "licenseTextSource": "https://raw.githubusercontent.com/GoogleChrome/lighthouse/eb1e7c42c50347de25a6e92be7e29eb0ddf9f53e/LICENSE"
+        "url": "https://registry.npmjs.org/legacy-javascript/0.0.4",
+        "lockIntegrity": "sha512-UTmeKBVxnfJcpmpOvzzNnLsQT99BXHpPlc/ZKddIRmWmrR0fw6335I3lq4+sJoP60UTbBNaYsGYVPc65YB1x3A==",
+        "licenseTextSource": "https://raw.githubusercontent.com/GoogleChrome/lighthouse/8462250e1abfc8017c266377ea7f67f4d31da539/LICENSE"
       },
       "licenseFiles": [
         {
-          "source": "https://raw.githubusercontent.com/GoogleChrome/lighthouse/eb1e7c42c50347de25a6e92be7e29eb0ddf9f53e/LICENSE",
+          "source": "https://raw.githubusercontent.com/GoogleChrome/lighthouse/8462250e1abfc8017c266377ea7f67f4d31da539/LICENSE",
           "path": "licenses/cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30.txt",
           "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
         }
