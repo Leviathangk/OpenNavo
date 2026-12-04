@@ -1000,7 +1000,7 @@
       "appearanceDark": "Oscuro",
       "launchAtLogin": "Abrir al iniciar sesión",
       "launchAtLoginHint": "Al iniciar, mostrar solo el icono de la barra de menús",
-      "launchAtLoginHintNoIcon": "Se inicia en segundo plano; sin elementos en la barra de menús, se abre la ventana principal",
+      "launchAtLoginHintNoIcon": "Se inicia en segundo plano; cuando la barra de menús no tiene elementos, se abre la ventana principal",
       "showInMenuBar": "Mostrar en la barra de menús",
       "showInMenuBarHint": "Si se desactiva, se ocultan el icono y el número de actualizaciones; OpenNavo se cerrará al cerrar la ventana",
       "menuBarRequired": "Activa «Mostrar en la barra de menús» para cambiar esto",
