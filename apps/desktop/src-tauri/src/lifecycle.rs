@@ -194,6 +194,10 @@ pub fn counts(tasks: &[Task]) -> QuitRequested {
 pub fn hidden_launch(args: &[String]) -> bool {
     args.iter().any(|arg| arg == LOGIN_ARG)
 }
+/// A login or resident launch stays hidden only while some menu bar item can bring the window back.
+pub fn launch_hidden(hidden: bool, has_menu_bar_surface: bool) -> bool {
+    hidden && has_menu_bar_surface
+}
 pub fn window_state_flags(hidden: bool) -> tauri_plugin_window_state::StateFlags {
     use tauri_plugin_window_state::StateFlags;
     if hidden {
@@ -208,7 +212,7 @@ pub enum CloseAction {
     RequestExit,
 }
 pub fn close_action(settings: &Settings) -> CloseAction {
-    if settings.keep_in_menu_bar_on_close {
+    if settings.show_in_menu_bar && settings.keep_in_menu_bar_on_close {
         CloseAction::Hide
     } else {
         CloseAction::RequestExit

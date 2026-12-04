@@ -135,6 +135,9 @@ fn hidden_start_close_policy_and_window_restore_do_not_show_login_window() {
         "--hidden=1".into()
     ]));
     assert_eq!(lifecycle::LOGIN_ARG, "--hidden");
+    assert!(lifecycle::launch_hidden(true, true));
+    assert!(!lifecycle::launch_hidden(true, false));
+    assert!(!lifecycle::launch_hidden(false, true));
     use tauri_plugin_window_state::StateFlags;
     assert!(
         !lifecycle::window_state_flags(true)
@@ -149,6 +152,14 @@ fn hidden_start_close_policy_and_window_restore_do_not_show_login_window() {
     assert_eq!(
         lifecycle::close_action(&Settings {
             keep_in_menu_bar_on_close: false,
+            ..Settings::default()
+        }),
+        CloseAction::RequestExit
+    );
+    // Without the menu bar icon, keeping the app alive after close would leave no menu bar surface.
+    assert_eq!(
+        lifecycle::close_action(&Settings {
+            show_in_menu_bar: false,
             ..Settings::default()
         }),
         CloseAction::RequestExit

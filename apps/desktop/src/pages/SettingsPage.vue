@@ -140,23 +140,38 @@ const general = computed(() => {
     {
       key: 'launchAtLogin' as const,
       label: t('settings.general.launchAtLogin'),
-      hint: t('settings.general.launchAtLoginHint'),
-      value: value.launchAtLogin
+      hint: value.showInMenuBar
+        ? t('settings.general.launchAtLoginHint')
+        : t('settings.general.launchAtLoginHintNoIcon'),
+      value: value.launchAtLogin,
+      disabled: false
+    },
+    {
+      key: 'showInMenuBar' as const,
+      label: t('settings.general.showInMenuBar'),
+      hint: t('settings.general.showInMenuBarHint'),
+      value: value.showInMenuBar,
+      disabled: false
     },
     {
       key: 'keepInMenuBarOnClose' as const,
       label: t('settings.general.keepInMenuBar'),
-      value: value.keepInMenuBarOnClose
+      hint: value.showInMenuBar ? t('settings.general.keepInMenuBarHint') : t('settings.general.menuBarRequired'),
+      value: value.keepInMenuBarOnClose,
+      disabled: !value.showInMenuBar
     },
     {
       key: 'trayShowCount' as const,
       label: t('settings.general.trayShowCount'),
-      value: value.trayShowCount
+      hint: value.showInMenuBar ? undefined : t('settings.general.menuBarRequired'),
+      value: value.trayShowCount,
+      disabled: !value.showInMenuBar
     },
     {
       key: 'notifyUpdates' as const,
       label: t('settings.general.notifyUpdates'),
-      value: value.notifyUpdates
+      value: value.notifyUpdates,
+      disabled: false
     }
   ];
 });
@@ -278,6 +293,7 @@ onMounted(async () => {
             >
               <OnToggle
                 :model-value="item.value"
+                :disabled="item.disabled"
                 :aria-labelledby="`setting-${item.key}`"
                 @update:model-value="value => save(item.key, value)"
               />
