@@ -266,14 +266,52 @@ fn runtime_active<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
         && app.try_state::<Arc<Sampler>>().is_some()
 }
 
+/// Whether the successor would show anything in the menu bar: the app's own icon, or a monitor item
+/// this Mac can actually display. A hidden successor without one would have no way back.
+pub(crate) fn runtime_menu_bar_surface<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    settings: &crate::model::Settings,
+) -> bool {
+    if settings.show_in_menu_bar {
+        return true;
+    }
+    app.try_state::<Arc<Sampler>>()
+        .and_then(|sampler| sampler.presentation().ok())
+        .is_some_and(|presentation| {
+            presentation
+                .menu
+                .enabled()
+                .intersection(&presentation.available)
+                .next()
+                .is_some()
+        })
+}
+
+fn successor_allowed(
+    monitor_resident: bool,
+    registered: bool,
+    active: bool,
+    menu_bar_surface: bool,
+) -> bool {
+    monitor_resident && registered && active && menu_bar_surface
+}
+
 /// Whether a normal Quit should hand over to a hidden successor. A login item switched off in System Settings wins
-/// over the switch: the monitor must not keep coming back after the user disabled it there.
+/// over the switch: the monitor must not keep coming back after the user disabled it there. Without any menu bar
+/// item the successor would be invisible, so a close that quit must stay quit.
 pub fn should_succeed<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
     let Some(core) = app.try_state::<Arc<DesktopCore>>() else {
         return false;
     };
     core.current_settings()
-        .map(|settings| settings.monitor_resident && is_registered(app) && runtime_active(app))
+        .map(|settings| {
+            successor_allowed(
+                settings.monitor_resident,
+                is_registered(app),
+                runtime_active(app),
+                runtime_menu_bar_surface(app, &settings),
+            )
+        })
         .unwrap_or(false)
 }
 
@@ -349,6 +387,58 @@ pub fn set_activation<R: tauri::Runtime>(app: &tauri::AppHandle<R>, hidden: bool
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn successor_handoff_needs_a_menu_bar_surface() {
+        // Nothing to click after the handoff: a close that quit must not relaunch a window.
+        assert!(!successor_allowed(true, true, true, false));
+        assert!(successor_allowed(true, true, true, true));
+        assert!(!successor_allowed(false, true, true, true));
+        assert!(!successor_allowed(true, false, true, true));
+    }
+
+    #[test]
+    fn monitor_items_keep_the_hidden_successor_hidden_when_the_app_icon_is_off() {
+        // showInMenuBar=false with the default resident monitor: CPU and memory items remain.
+        let settings: crate::model::Settings =
+            serde_json::from_value(serde_json::json!({ "showInMenuBar": false })).unwrap();
+        assert!(settings.monitor_resident);
+        assert!(settings.has_menu_bar_surface());
+        assert!(crate::lifecycle::launch_hidden(
+            true,
+            settings.has_menu_bar_surface()
+        ));
+        assert!(successor_allowed(
+            settings.monitor_resident,
+            true,
+            true,
+            settings.has_menu_bar_surface(),
+        ));
+    }
+
+    #[test]
+    fn no_menu_bar_item_keeps_hidden_launches_visible() {
+        // Every monitor item off and the app icon off: a hidden launch would have no way back.
+        let settings: crate::model::Settings = serde_json::from_value(serde_json::json!({
+            "showInMenuBar": false,
+            "monitorMenuBar": {
+                "cpu": { "enabled": false, "style": "text" },
+                "memory": { "enabled": false, "style": "text" }
+            }
+        }))
+        .unwrap();
+        assert!(!settings.has_menu_bar_surface());
+        assert!(!crate::lifecycle::launch_hidden(
+            true,
+            settings.has_menu_bar_surface()
+        ));
+        assert!(!successor_allowed(
+            settings.monitor_resident,
+            true,
+            true,
+            settings.has_menu_bar_surface(),
+        ));
+    }
 
     #[test]
     fn marking_the_monitor_ready_flips_the_runtime_flag() {

@@ -492,6 +492,10 @@ pub fn run() {
             app.manage(std::sync::Arc::new(
                 confirmation::ConfirmationService::default(),
             ));
+            // A login or resident launch stays hidden only while a menu bar item can bring the
+            // window back; without one the main window is the only surface, so show it.
+            let hidden =
+                lifecycle::launch_hidden(hidden, core.current_settings()?.has_menu_bar_surface());
             #[cfg(target_os = "macos")]
             if relaunch::self_heal(app.handle(), &core, hidden) {
                 return Ok(());
@@ -534,6 +538,13 @@ pub fn run() {
             match monitor::install(app.handle()) {
                 Ok(()) => resident::mark_active(app.handle()),
                 Err(error) => log::warn!("Monitor unavailable: {}", error.code),
+            }
+            // Enabled monitor items can still be unavailable on this Mac. A hidden launch with no
+            // remaining menu bar item would have no way back, so fall back to the main window.
+            if hidden
+                && !resident::runtime_menu_bar_surface(app.handle(), &core.current_settings()?)
+            {
+                deeplink::show_main(app.handle());
             }
             if let Err(error) = resident::ensure_configured(app.handle(), &core) {
                 log::warn!("Resident monitor registration failed: {}", error.code);

@@ -597,6 +597,7 @@ pub struct Settings {
     pub locale: Locale,
     pub appearance: Appearance,
     pub launch_at_login: bool,
+    pub show_in_menu_bar: bool,
     pub keep_in_menu_bar_on_close: bool,
     pub tray_show_count: bool,
     pub auto_check: bool,
@@ -655,6 +656,7 @@ struct SettingsInput {
     #[serde(deserialize_with = "tolerant_appearance")]
     pub appearance: Appearance,
     pub launch_at_login: bool,
+    pub show_in_menu_bar: bool,
     pub keep_in_menu_bar_on_close: bool,
     pub tray_show_count: bool,
     pub auto_check: bool,
@@ -712,6 +714,7 @@ impl Default for SettingsInput {
             locale: value.locale,
             appearance: value.appearance,
             launch_at_login: value.launch_at_login,
+            show_in_menu_bar: value.show_in_menu_bar,
             keep_in_menu_bar_on_close: value.keep_in_menu_bar_on_close,
             tray_show_count: value.tray_show_count,
             auto_check: value.auto_check,
@@ -777,6 +780,7 @@ impl From<SettingsInput> for Settings {
             locale: value.locale,
             appearance: value.appearance,
             launch_at_login: value.launch_at_login,
+            show_in_menu_bar: value.show_in_menu_bar,
             keep_in_menu_bar_on_close: value.keep_in_menu_bar_on_close,
             tray_show_count: value.tray_show_count,
             auto_check: value.auto_check,
@@ -1041,6 +1045,7 @@ impl Default for Settings {
             locale: Locale::EnUs,
             appearance: Appearance::Dark,
             launch_at_login: false,
+            show_in_menu_bar: true,
             keep_in_menu_bar_on_close: true,
             tray_show_count: true,
             auto_check: true,
@@ -1090,6 +1095,13 @@ impl Default for Settings {
                 .map(str::to_owned)
                 .collect(),
         }
+    }
+}
+impl Settings {
+    /// Whether a running or hidden instance has anything clickable in the menu bar: its own icon or an
+    /// enabled monitor item. A hidden launch without one would have no way back.
+    pub fn has_menu_bar_surface(&self) -> bool {
+        self.show_in_menu_bar || !self.monitor_menu_bar.enabled().is_empty()
     }
 }
 impl Locale {
@@ -1205,6 +1217,7 @@ mod resident_defaults {
         let input_defaults = SettingsInput::default();
 
         assert!(settings.monitor_resident);
+        assert!(settings.show_in_menu_bar);
         assert!(!settings.monitor_resident_configured);
         assert!(!settings.monitor_resident_intro);
         assert!(input.monitor_resident);

@@ -207,7 +207,9 @@ export const useMonitorStore = defineStore('monitor', () => {
       [module]: { ...current[module], ...patch }
     }));
     // With this off, closing the window quits OpenNavo and every item goes with it (§12): offer to keep it running.
-    if (patch.enabled && settings.value?.keepInMenuBarOnClose === false) offerKeepInMenuBar();
+    // Without the menu bar icon there is nothing to keep, and closing the window quits regardless.
+    if (patch.enabled && settings.value?.showInMenuBar && settings.value?.keepInMenuBarOnClose === false)
+      offerKeepInMenuBar();
     return true;
   }
 

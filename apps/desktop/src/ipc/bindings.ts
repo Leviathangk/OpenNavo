@@ -2242,6 +2242,7 @@ export type Settings = {
 	locale: Locale,
 	appearance: Appearance,
 	launchAtLogin: boolean,
+	showInMenuBar: boolean,
 	keepInMenuBarOnClose: boolean,
 	trayShowCount: boolean,
 	autoCheck: boolean,

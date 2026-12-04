@@ -1526,6 +1526,17 @@ describe('Menu bar', () => {
     expect(ctx.router.currentRoute.value.path).toBe('/settings/monitor');
   });
 
+  it('Does not offer to keep OpenNavo when the menu bar icon is off', async () => {
+    await context('/settings/monitor');
+    const settings = useSettingsStore();
+    await settings.update('keepInMenuBarOnClose', false);
+    await settings.update('showInMenuBar', false);
+    const store = useMonitorStore();
+    await store.setMenuBar('gpu', { enabled: true });
+    // Closing the window quits either way, so there is nothing to keep.
+    expect(toasts()).toHaveLength(0);
+  });
+
   it('Settings turn on any number of items and change the refresh rate', async () => {
     const ctx = await context('/settings/monitor');
     const wrapper = mountWith(MonitorSettings, ctx);

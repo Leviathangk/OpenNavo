@@ -145,6 +145,8 @@ fn legacy_settings_migrate_and_roundtrip_without_losing_existing_values() {
     assert!(!settings.auto_check);
     assert!(!settings.zap_by_default);
     assert!(!settings.tray_show_count);
+    // A settings file written before the toggle existed keeps the menu bar icon.
+    assert!(settings.show_in_menu_bar);
     assert_eq!(settings.check_time, "18:45");
     assert_eq!(settings.cleanup_reminder, CleanupReminder::Weekly);
     assert_eq!(settings.cleanup_project_roots, ["~/FixtureProjects"]);

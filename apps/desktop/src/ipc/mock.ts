@@ -189,6 +189,7 @@ function defaultSettings(): AppSettings {
     localeMode: 'system',
     appearance: 'dark',
     launchAtLogin: false,
+    showInMenuBar: true,
     keepInMenuBarOnClose: true,
     trayShowCount: true,
     autoCheck: true,

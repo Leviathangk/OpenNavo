@@ -93,25 +93,41 @@ pub fn refresh(app: &tauri::AppHandle) {
             let core = handle.state::<Arc<DesktopCore>>().inner().clone();
             let snapshot = crate::blocking(move || {
                 let settings = core.current_settings()?;
+                // Hiding must not depend on the update list being readable.
+                if !settings.show_in_menu_bar {
+                    return Ok((None, settings.locale, false));
+                }
                 let count = core
                     .updates_list()?
                     .iter()
                     .filter(|i| actionable(i))
                     .count();
-                Ok((title(count, settings.tray_show_count), settings.locale))
+                Ok((
+                    title(count, settings.tray_show_count),
+                    settings.locale,
+                    true,
+                ))
             })
             .await;
             match snapshot {
-                Ok((title, locale)) => {
+                Ok((title, locale, visible)) => {
                     let ui = handle.clone();
                     let _ = handle.run_on_main_thread(move || {
                         if REFRESH.revision.load(Ordering::SeqCst) != revision {
                             return;
                         }
                         if let Some(tray) = ui.tray_by_id("opennavo") {
-                            let result = tray.set_title(title).map_err(error).and_then(|()| {
-                                tray.set_menu(Some(menu(&ui, locale)?)).map_err(error)
-                            });
+                            if !visible {
+                                // The icon is going away; never leave its popover without a way back in.
+                                hide(&ui);
+                            }
+                            let result = tray
+                                .set_visible(visible)
+                                .map_err(error)
+                                .and_then(|()| tray.set_title(title).map_err(error))
+                                .and_then(|()| {
+                                    tray.set_menu(Some(menu(&ui, locale)?)).map_err(error)
+                                });
                             if let Err(error) = result {
                                 log::warn!("Tray menu refresh failed: {}", error.code);
                             }
@@ -189,7 +205,7 @@ pub fn install(app: &tauri::AppHandle) -> Result<(), AppError> {
         .map_err(error)?
         .to_rgba8();
     let (width, height) = icon.dimensions();
-    TrayIconBuilder::with_id("opennavo")
+    let tray = TrayIconBuilder::with_id("opennavo")
         .icon(tauri::image::Image::new_owned(
             icon.into_raw(),
             width,
@@ -273,6 +289,8 @@ pub fn install(app: &tauri::AppHandle) -> Result<(), AppError> {
         })
         .build(app)
         .map_err(error)?;
+    // Hide before the window shows, so turning the icon off never flashes it at login.
+    tray.set_visible(settings.show_in_menu_bar).map_err(error)?;
     #[cfg(target_os = "macos")]
     panel::install(app);
     refresh(app);
