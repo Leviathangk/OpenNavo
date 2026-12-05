@@ -19,7 +19,7 @@ use opennavo_desktop_lib::{
 };
 use std::{
     fs,
-    os::unix::fs::{MetadataExt, symlink},
+    os::unix::fs::{MetadataExt, PermissionsExt, symlink},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, RwLock,
@@ -1549,6 +1549,191 @@ async fn generic_runtimes_and_xcode_embedded_services_do_not_block_dev_caches() 
     assert_eq!(items(&report).len(), 7);
     assert!(report.categories[0].skipped.is_empty());
     assert!(report.categories[0].complete);
+}
+
+#[tokio::test]
+async fn core_device_binary_deltas_are_offered_with_xcode_and_removed() {
+    let f = Fixture::new();
+    let data = f.file(
+        "Library/Containers/com.apple.CoreDevice.CoreDeviceService/Data/Library/Caches/AppInstallationBinaryDeltas/data",
+    );
+    let report = f.scan(&[CleanupCategory::DevCaches]).await;
+    let items = items(&report);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].reason, CleanupReason::ToolCache);
+    assert!(items[0].selected);
+    assert!(items[0].path.ends_with("AppInstallationBinaryDeltas"));
+    assert!(
+        items[0]
+            .note
+            .as_deref()
+            .is_some_and(|note| note.contains("CoreDevice"))
+    );
+    assert_eq!(report.categories[0].groups[0].title, "Xcode");
+    f.execute(&report, vec![items[0].id.clone()]).await;
+    assert!(!data.exists());
+}
+
+#[tokio::test]
+async fn core_device_binary_deltas_without_full_disk_access_are_reported_not_offered() {
+    let f = Fixture::new();
+    f.file(
+        "Library/Containers/com.apple.CoreDevice.CoreDeviceService/Data/Library/Caches/AppInstallationBinaryDeltas/data",
+    );
+    let report = f
+        .engine
+        .scan(
+            "no-fda".into(),
+            Some(vec![CleanupCategory::DevCaches]),
+            permissions(false),
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(items(&report).is_empty());
+    assert!(!report.categories[0].complete);
+    assert!(report.incomplete.iter().any(|location| {
+        location.path.ends_with("Library/Containers")
+            && location.reason == SkippedLocationReason::FullDiskAccess
+    }));
+}
+
+#[tokio::test]
+async fn running_core_device_service_does_not_hide_binary_deltas() {
+    let f = Fixture::new();
+    f.file(
+        "Library/Containers/com.apple.CoreDevice.CoreDeviceService/Data/Library/Caches/AppInstallationBinaryDeltas/data",
+    );
+    f.processes
+        .paths
+        .lock()
+        .unwrap()
+        .push("/synthetic/bin/CoreDeviceService".into());
+    let report = f.scan(&[CleanupCategory::DevCaches]).await;
+    assert_eq!(items(&report).len(), 1);
+    assert!(report.categories[0].skipped.is_empty());
+}
+
+#[tokio::test]
+async fn core_device_binary_deltas_need_a_successful_open_file_probe() {
+    let f = Fixture::new();
+    let data = f.file(
+        "Library/Containers/com.apple.CoreDevice.CoreDeviceService/Data/Library/Caches/AppInstallationBinaryDeltas/data",
+    );
+    // lsof fails during the scan: the cache must be listed as in use, not offered.
+    f.processes.open_error.store(true, Ordering::Release);
+    let report = f.scan(&[CleanupCategory::DevCaches]).await;
+    assert!(items(&report).is_empty());
+    assert!(
+        report.categories[0]
+            .skipped
+            .iter()
+            .any(|skipped| skipped.reason == SkippedGroupReason::InUse)
+    );
+    // A report from a successful scan must not delete it when the probe fails before execution.
+    f.processes.open_error.store(false, Ordering::Release);
+    let report = f.scan(&[CleanupCategory::DevCaches]).await;
+    let id = items(&report)[0].id.clone();
+    f.processes.open_error.store(true, Ordering::Release);
+    let task = f.execute(&report, vec![id]).await;
+    assert_eq!(
+        task.outcome.unwrap().skipped[0].reason,
+        SkippedItemReason::InUse
+    );
+    assert!(data.exists());
+}
+
+#[tokio::test]
+async fn core_device_permission_denied_keeps_dev_caches_for_the_fda_notice() {
+    let f = Fixture::new();
+    f.file(
+        "Library/Containers/com.apple.CoreDevice.CoreDeviceService/Data/Library/Caches/AppInstallationBinaryDeltas/data",
+    );
+    let containers = f.home.join("Library/Containers");
+    fs::set_permissions(&containers, fs::Permissions::from_mode(0o000)).unwrap();
+    let report = f
+        .engine
+        .scan(
+            "no-fda".into(),
+            Some(vec![CleanupCategory::DevCaches]),
+            permissions(false),
+            None,
+        )
+        .await
+        .unwrap();
+    fs::set_permissions(&containers, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(items(&report).is_empty());
+    assert!(
+        report
+            .categories
+            .iter()
+            .any(|category| category.key == CleanupCategory::DevCaches)
+    );
+    assert!(
+        report
+            .incomplete
+            .iter()
+            .any(|location| location.reason == SkippedLocationReason::FullDiskAccess)
+    );
+}
+
+#[tokio::test]
+async fn unreadable_core_device_cache_marks_the_scan_incomplete() {
+    let f = Fixture::new();
+    f.file(
+        "Library/Containers/com.apple.CoreDevice.CoreDeviceService/Data/Library/Caches/AppInstallationBinaryDeltas/data",
+    );
+    let containers = f.home.join("Library/Containers");
+    fs::set_permissions(&containers, fs::Permissions::from_mode(0o000)).unwrap();
+    // Full Disk Access is granted; the container is still unreadable because of its Unix permissions.
+    let report = f.scan(&[CleanupCategory::DevCaches]).await;
+    fs::set_permissions(&containers, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(items(&report).is_empty());
+    assert!(!report.categories[0].complete);
+    assert!(report.incomplete.iter().any(|location| {
+        location.path.ends_with("AppInstallationBinaryDeltas")
+            && location.reason == SkippedLocationReason::Permission
+    }));
+}
+
+#[tokio::test]
+async fn cache_path_below_a_regular_file_is_not_a_permission_error() {
+    let f = Fixture::new();
+    // A regular file at ~/.cache makes the Yarn rule's ~/.cache/yarn return NotADirectory.
+    f.file(".cache");
+    f.file(".npm/_cacache/data");
+    let report = f.scan(&[CleanupCategory::DevCaches]).await;
+    assert_eq!(items(&report).len(), 1);
+    assert!(items(&report)[0].path.ends_with(".npm/_cacache"));
+    assert!(report.categories[0].complete);
+    assert!(report.incomplete.is_empty());
+}
+
+#[tokio::test]
+async fn core_device_joins_a_stable_xcode_group_when_derived_data_is_absent() {
+    let f = Fixture::new();
+    f.file("Library/Developer/CoreSimulator/Caches/data");
+    f.file(
+        "Library/Containers/com.apple.CoreDevice.CoreDeviceService/Data/Library/Caches/AppInstallationBinaryDeltas/data",
+    );
+    let report = f.scan(&[CleanupCategory::DevCaches]).await;
+    let group = report.categories[0]
+        .groups
+        .iter()
+        .find(|group| {
+            group
+                .items
+                .iter()
+                .any(|item| item.path.ends_with("AppInstallationBinaryDeltas"))
+        })
+        .unwrap();
+    assert_eq!(group.title, "Xcode");
+    assert!(
+        group
+            .items
+            .iter()
+            .any(|item| item.path.ends_with("CoreSimulator/Caches"))
+    );
 }
 
 #[tokio::test]

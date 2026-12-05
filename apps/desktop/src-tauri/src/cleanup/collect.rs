@@ -374,7 +374,18 @@ impl Collector<'_> {
             preselect,
         } = candidate;
         self.check()?;
-        if fs::symlink_metadata(&path).is_err() {
+        if let Err(error) = fs::symlink_metadata(&path) {
+            // Most rules do not apply on every machine, so a missing candidate is the normal case. A path below a
+            // regular file (`~/.cache` is a file, the Yarn rule asks for `~/.cache/yarn`) does not exist either.
+            // Anything else means the path may exist but could not be read: report the scan as incomplete instead
+            // of dropping the candidate without a word.
+            if !matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) {
+                self.result
+                    .incomplete(&path, SkippedLocationReason::Permission);
+            }
             return Ok(());
         }
         // Once the category's time is up nothing new is listed: the location is reported as not scanned (#116).
@@ -402,6 +413,7 @@ impl Collector<'_> {
         let partial = self.result.category.key == CleanupCategory::DevCaches
             && (reason == CleanupReason::ToolCache
                 || rules::partial_cache(reason, owner.tool_key.as_deref()));
+        let open_probe_required = rules::needs_open_probe(reason);
         let open: Vec<_> = if partial {
             self.activity
                 .as_ref()
@@ -413,6 +425,10 @@ impl Collector<'_> {
         let activity_reason = owner
             .status_in(self.activity)
             .or_else(|| match self.activity {
+                // A failed probe leaves the open list empty, so an in-use tool cache would look free.
+                Ok(activity) if open_probe_required && !activity.open_complete => {
+                    Some(SkippedGroupReason::InUse)
+                }
                 Ok(activity) if !partial && activity.in_use(&path) => {
                     Some(SkippedGroupReason::InUse)
                 }
@@ -898,21 +914,38 @@ impl Collector<'_> {
     fn dev_caches(&mut self) -> Result<(), AppError> {
         let home = self.engine.uninstall.roots.home.clone();
         for rule in rules::TOOLS {
+            // A rule inside a sandbox container is unreadable without Full Disk Access. Report the missing
+            // permission instead of dropping the candidate silently.
+            if rule.path.starts_with("Library/Containers/")
+                && self.fda(&home.join("Library/Containers"))
+            {
+                continue;
+            }
+            let owner = if ["Xcode", "CoreSimulator", "CoreDevice"].contains(&rule.title) {
+                let mut owner = Owner::app("com.apple.dt.Xcode", self.apps);
+                owner.processes = rule.processes.iter().map(|s| (*s).into()).collect();
+                owner.tool_only = true;
+                owner.tool_key = Some(rule.title.into());
+                if rule.title == "CoreDevice" {
+                    owner.evidence = Some(rule.evidence.into());
+                }
+                owner
+            } else {
+                let mut owner = Owner::tool(rule.processes);
+                owner.tool_key = Some(rule.title.into());
+                owner.arguments = rule.arguments;
+                owner
+            };
+            // Every Xcode-family cache shares one group whose title never depends on which item is listed first.
+            let title = if ["CoreSimulator", "CoreDevice"].contains(&rule.title) {
+                "Xcode"
+            } else {
+                rule.title
+            };
             self.add(
                 home.join(rule.path),
-                if ["Xcode", "CoreSimulator"].contains(&rule.title) {
-                    let mut owner = Owner::app("com.apple.dt.Xcode", self.apps);
-                    owner.processes = rule.processes.iter().map(|s| (*s).into()).collect();
-                    owner.tool_only = true;
-                    owner.tool_key = Some(rule.title.into());
-                    owner
-                } else {
-                    let mut owner = Owner::tool(rule.processes);
-                    owner.tool_key = Some(rule.title.into());
-                    owner.arguments = rule.arguments;
-                    owner
-                },
-                rule.title.into(),
+                owner,
+                title.into(),
                 CleanupReason::ToolCache,
                 None,
             )?;
@@ -1902,8 +1935,12 @@ impl Engine {
             .chain(rules::DOWNLOAD_TOOLS)
             .any(|rule| {
                 let path = home.join(rule.path);
-                uninstall::rules::parents_safe(&path)
-                    && fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
+                match fs::symlink_metadata(&path) {
+                    Ok(metadata) => metadata.is_dir() && uninstall::rules::parents_safe(&path),
+                    // A TCC-protected path (CoreDevice's cache lives in Library/Containers) is unreadable
+                    // without Full Disk Access. Keep the category so the collector can report the permission.
+                    Err(error) => error.kind() == std::io::ErrorKind::PermissionDenied,
+                }
             })
             || rules::DEVICE_PLATFORMS.iter().any(|platform| {
                 fs::symlink_metadata(
