@@ -754,6 +754,7 @@ mod tests {
             trigger: TaskTrigger::Deeplink,
             state: crate::model::TaskState::Queued,
             phase: None,
+            download: Default::default(),
             percent: None,
             bytes_done: None,
             bytes_total: None,

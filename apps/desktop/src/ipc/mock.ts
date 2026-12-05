@@ -826,6 +826,7 @@ export function installMockIpc(
         trigger: 'manual',
         state: 'queued',
         phase: null,
+        download: 'pending',
         percent: null,
         bytesDone: null,
         bytesTotal: null,

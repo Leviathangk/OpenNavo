@@ -358,6 +358,7 @@ fn task_row(row: &Row<'_>) -> rusqlite::Result<Task> {
         trigger: variant(row, "trigger")?,
         state: variant(row, "state")?,
         phase: None,
+        download: TaskDownload::default(),
         percent: None,
         bytes_done: None,
         bytes_total: None,

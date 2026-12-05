@@ -434,6 +434,22 @@ pub enum TaskPhase {
     Finishing,
 }
 
+/// Download-ahead state of a queued Homebrew cask update (06 §6.3): installs still run one at a time, but the next
+/// few queued downloads may already be ready when their turn comes.
+#[derive(
+    Debug, Clone, Copy, Serialize, Deserialize, specta::Type, PartialEq, Eq, Hash, Default,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskDownload {
+    /// This task has no download-ahead: it downloads when it starts.
+    #[default]
+    Pending,
+    /// A queued task's package is downloading now.
+    Downloading,
+    /// The package is cached and the task waits its turn to install.
+    Ready,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Task {
@@ -446,6 +462,9 @@ pub struct Task {
     pub trigger: TaskTrigger,
     pub state: TaskState,
     pub phase: Option<TaskPhase>,
+    /// In-memory only: queued tasks can be downloading ahead (see `TaskDownload`). A recovered task starts pending.
+    #[serde(default)]
+    pub download: TaskDownload,
     pub percent: Option<f32>, // 0–100; None if unknown.
     pub bytes_done: Option<u64>,
     pub bytes_total: Option<u64>,

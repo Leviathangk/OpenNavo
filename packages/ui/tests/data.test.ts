@@ -120,7 +120,7 @@ describe('OnTaskCard', () => {
     remaining: '剩余约 13 秒',
     log: [...brewLog, '==> Installing Cask docker-desktop', '==> Moving App'],
     queue: [
-      { kind: 'formula' as const, token: 'node', name: 'node' },
+      { kind: 'formula' as const, token: 'node', name: 'node', status: '已下载，等待安装' },
       { kind: 'formula' as const, token: 'ffmpeg', name: 'ffmpeg' }
     ],
     queueNote: 'brew 一次只运行一个任务'
@@ -136,6 +136,8 @@ describe('OnTaskCard', () => {
     expect(wrapper.text()).toContain('剩余约 13 秒');
     expect(wrapper.findAll('pre > span')).toHaveLength(5);
     expect(wrapper.text()).toContain('排队中：');
+    expect(wrapper.text()).toContain('node');
+    expect(wrapper.text()).toContain('已下载，等待安装');
     expect(wrapper.text()).toContain('brew 一次只运行一个任务');
 
     const cancel = wrapper.findAll('button').find(button => button.text() === '取消');

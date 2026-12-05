@@ -1406,6 +1406,11 @@ const messages: MessageSchema = {
     remaining: 'About {time} left',
     queue: 'Queued',
     oneAtATime: 'brew runs one task at a time',
+    prefetch: {
+      waiting: 'Waiting to download',
+      downloading: 'Downloading',
+      ready: 'Downloaded, waiting to install'
+    },
     triggers: {
       manual: 'Manual',
       schedule: 'Automatic',

@@ -1379,6 +1379,11 @@
     "remaining": "Quedan aproximadamente {time}",
     "queue": "En cola",
     "oneAtATime": "brew ejecuta una tarea a la vez",
+    "prefetch": {
+      "waiting": "En espera de descarga",
+      "downloading": "Descargando",
+      "ready": "Descargado, en espera de instalación"
+    },
     "triggers": {
       "manual": "Manual",
       "schedule": "Automático",

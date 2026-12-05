@@ -2464,6 +2464,8 @@ export type Task = {
 	trigger: TaskTrigger,
 	state: TaskState,
 	phase: TaskPhase | null,
+	/**  In-memory only: queued tasks can be downloading ahead (see `TaskDownload`). A recovered task starts pending. */
+	download?: TaskDownload,
 	percent: number | null,
 	bytesDone: number | null,
 	bytesTotal: number | null,
@@ -2479,6 +2481,18 @@ export type Task = {
 	startedAt: number | null,
 	finishedAt: number | null,
 };
+
+/**
+ *  Download-ahead state of a queued Homebrew cask update (06 §6.3): installs still run one at a time, but the next
+ *  few queued downloads may already be ready when their turn comes.
+ */
+export type TaskDownload =
+/**  This task has no download-ahead: it downloads when it starts. */
+"pending" |
+/**  A queued task's package is downloading now. */
+"downloading" |
+/**  The package is cached and the task waits its turn to install. */
+"ready";
 
 export type TaskKind = "cask" | "formula" | "app" | "mas" | "link";
 

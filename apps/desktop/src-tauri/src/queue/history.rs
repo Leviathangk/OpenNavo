@@ -122,6 +122,7 @@ mod tests {
             trigger: TaskTrigger::Manual,
             state,
             phase: None,
+            download: TaskDownload::default(),
             percent: None,
             bytes_done: None,
             bytes_total: None,

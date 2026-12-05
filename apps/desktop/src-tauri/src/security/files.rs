@@ -317,7 +317,13 @@ pub fn private_dir(path: &Path) -> Result<(), AppError> {
         } else {
             safe_metadata(parent)?;
         }
-        fs::create_dir(path)?;
+        match fs::create_dir(path) {
+            Ok(()) => {}
+            // A prefetch and an install may create the same task cache at the same moment; the checks below
+            // still reject anything that is not a directory owned by this user.
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.into()),
+        }
     }
     let m = safe_metadata(path)?;
     if !m.is_dir() || m.uid() != unsafe { nix::libc::geteuid() } {

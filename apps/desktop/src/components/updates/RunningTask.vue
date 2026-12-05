@@ -47,10 +47,17 @@ const remaining = computed(() => {
     time: formatDuration((bytesTotal - bytesDone) / speedBps, { locale: appLocale.value })
   });
 });
+// Homebrew cask updates can download ahead (06 §6.3): the queue says whether an item is already cached.
+function downloadStatus(task: Task) {
+  if (task.op !== 'upgrade' || task.target?.kind !== 'cask') return undefined;
+  if (task.download === 'ready') return t('tasks.prefetch.ready');
+  if (task.download === 'downloading') return t('tasks.prefetch.downloading');
+  return t('tasks.prefetch.waiting');
+}
 const queue = computed(() =>
   tasks.queued.flatMap(task => {
     const pkg = taskIcon(task);
-    return pkg ? [pkg] : [];
+    return pkg ? [{ ...pkg, status: downloadStatus(task) }] : [];
   })
 );
 </script>

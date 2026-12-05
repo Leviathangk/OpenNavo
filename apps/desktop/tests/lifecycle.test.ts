@@ -98,6 +98,7 @@ describe('Quit and recovery', () => {
       trigger: 'manual',
       state: 'queued',
       phase: null,
+      download: 'pending',
       percent: null,
       bytesDone: null,
       bytesTotal: null,

@@ -268,6 +268,7 @@ else: raise SystemExit('installation must never be invoked')
         grace: Duration::from_secs(1),
         cache_dir: None,
         download_total: None,
+        shared_cache: None,
     };
     let id = uuid::Uuid::now_v7().to_string();
     let error = service

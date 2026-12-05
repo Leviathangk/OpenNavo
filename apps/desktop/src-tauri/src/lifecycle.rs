@@ -229,8 +229,10 @@ pub async fn interrupt_and_wait(queue: Arc<TaskQueue>, limit: Duration) -> Resul
     Ok(tokio::time::timeout(limit, async {
         loop {
             let active = queue.clone();
-            let tasks = crate::blocking(move || active.active()).await?;
-            if !tasks.iter().any(|t| t.state == TaskState::Running) {
+            // A canceled download-ahead still has a brew child winding down (and a private cache to remove);
+            // waiting only for running tasks would let the process exit in the middle of that.
+            let busy = crate::blocking(move || Ok::<bool, AppError>(active.work_running())).await?;
+            if !busy {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;

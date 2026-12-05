@@ -331,8 +331,33 @@ export function createRunner(state: MockState, tickMs = 200, hooks: RunnerHooks 
     schedule();
   }
 
+  /** Mirrors Rust's download-ahead: cask updates behind the running one download while it installs (06 §6.3). */
+  function prefetchAhead(task: Task) {
+    if (task.op !== 'upgrade' || task.target?.kind !== 'cask') return;
+    const ahead = state.active
+      .filter(
+        item =>
+          item !== task &&
+          item.state === 'queued' &&
+          item.op === 'upgrade' &&
+          item.target?.kind === 'cask' &&
+          (item.download ?? 'pending') === 'pending'
+      )
+      .slice(0, 10);
+    for (const item of ahead) {
+      item.download = 'downloading';
+      emitTask(item);
+      scheduler.later(() => {
+        if (item.state !== 'queued') return;
+        item.download = 'ready';
+        emitTask(item);
+      }, tickMs * 4);
+    }
+  }
+
   function run(task: Task) {
     running = task;
+    prefetchAhead(task);
     const blocked = hooks.beforeRun?.(task);
     if (blocked) {
       task.error = blocked;
@@ -448,6 +473,7 @@ export function createRunner(state: MockState, tickMs = 200, hooks: RunnerHooks 
       trigger,
       state: 'queued',
       phase: null,
+      download: 'pending',
       percent: null,
       bytesDone: null,
       bytesTotal: null,

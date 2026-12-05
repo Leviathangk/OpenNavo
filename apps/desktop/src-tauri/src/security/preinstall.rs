@@ -118,10 +118,7 @@ impl Service {
         } else if self.av.ready().is_err() {
             result.av_skipped = Some(AvSkipReason::NoDatabase);
         } else {
-            let root = self
-                .data
-                .join("install-cache")
-                .join(uuid::Uuid::now_v7().to_string());
+            let root = self.install_cache_root(id)?;
             files::private_dir(&root)?;
             let mut prepared = Prepared {
                 root: root.clone(),
@@ -150,6 +147,9 @@ impl Service {
                 .env
                 .insert("HOMEBREW_API_AUTO_UPDATE_SECS".into(), "604800".into());
             request.cache_dir = Some(root.clone());
+            // This execution now writes a task-private cache, where every byte belongs to this task, so it must not
+            // count as a writer of Homebrew's shared cache (nor lose attribution because of one).
+            request.shared_cache = None;
             let mut fetch = request.clone();
             fetch.args = vec!["fetch".into(), kind.clone()];
             if kind == "--formula" {
@@ -264,8 +264,87 @@ impl Service {
             prepared.revalidate(&request.cancel)?;
             return Ok(Some(prepared));
         }
+        // A prefetch may have filled this task's private cache before scanning was turned off or became
+        // unavailable; installs then use Homebrew's own cache, so the private copy is dead weight. Cleanup never
+        // fails an install that is otherwise allowed to run.
+        let _ = self.discard_install_cache(id);
         self.save_install_scan(&result)?;
         Ok(None)
+    }
+    /// Whether an install's download goes into a task-private cache and is scanned before installation.
+    pub fn install_scan_active(&self, settings: &Settings) -> bool {
+        settings.av_scan_before_install && settings.av_consent && self.av.ready().is_ok()
+    }
+    /// A task's private download cache: prefetch and install share it, and `Prepared`/the queue remove it.
+    fn install_cache_root(&self, id: &str) -> Result<PathBuf, AppError> {
+        if uuid::Uuid::parse_str(id).is_err() {
+            return Err(AppError::new("E_INVALID_ARG", "task_id"));
+        }
+        Ok(self.data.join("install-cache").join(id))
+    }
+    /// Removes whatever was prefetched or scanned for a task that will not install from it.
+    pub fn discard_install_cache(&self, id: &str) -> Result<(), AppError> {
+        match fs::remove_dir_all(self.install_cache_root(id)?) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
+    /// Startup cleanup: install caches live only while their task runs, so nothing here outlives a restart.
+    pub fn clear_install_cache(&self) {
+        let _ = fs::remove_dir_all(self.data.join("install-cache"));
+    }
+    /// Downloads a queued cask upgrade ahead of its turn. When the pre-install scan is active the download goes into
+    /// the task-private cache `prepare_install` will scan and install from; otherwise it warms Homebrew's own cache,
+    /// so the later `brew upgrade --cask` finds the artifact without downloading it again. Failures are only a lost
+    /// head start: the install downloads whatever is missing.
+    pub fn prefetch_install(
+        &self,
+        id: &str,
+        request: &Execution,
+        mut progress: impl FnMut(&[String], &Progress),
+    ) -> Result<(), AppError> {
+        if request.args.first().map(String::as_str) != Some("upgrade")
+            || request.args.get(1).map(String::as_str) != Some("--cask")
+        {
+            return Err(AppError::new("E_INVALID_ARG", "prefetch_operation"));
+        }
+        let target = request
+            .args
+            .last()
+            .ok_or_else(|| AppError::new("E_INVALID_ARG", "prefetch_target"))?;
+        let settings = self.settings.read().map_err(poison)?.clone();
+        let mut fetch = request.clone();
+        fetch.args = vec!["fetch".into(), "--cask".into(), target.clone()];
+        // The download must not change the cask definitions the queued upgrade will install.
+        fetch
+            .env
+            .insert("HOMEBREW_NO_AUTO_UPDATE".into(), "1".into());
+        if self.install_scan_active(&settings) {
+            let root = self.install_cache_root(id)?;
+            files::private_dir(&root)?;
+            fetch
+                .env
+                .insert("HOMEBREW_CACHE".into(), root.to_string_lossy().into_owned());
+            fetch
+                .env
+                .insert("HOMEBREW_API_AUTO_UPDATE_SECS".into(), "604800".into());
+            fetch.cache_dir = Some(root);
+            // A task-private cache belongs to this task alone; it neither counts as a shared-cache writer nor can
+            // lose attribution because of one.
+            fetch.shared_cache = None;
+        }
+        let outcome = execute(fetch, &mut progress)?;
+        if outcome.canceled || request.cancel.load(Ordering::Acquire) {
+            // A canceled queued task keeps nothing: its install will not run, so nobody would reuse the cache.
+            self.discard_install_cache(id)?;
+            return Err(AppError::new("E_INTERRUPTED", "task_canceled"));
+        }
+        if outcome.code != 0 {
+            // Keep partial files: `brew fetch` resumes them when the task's own install fetches again.
+            return Err(AppError::new("E_PREFETCH", "prefetch_failed"));
+        }
+        Ok(())
     }
     #[allow(clippy::too_many_arguments)]
     fn scan_install_cache(
@@ -551,6 +630,7 @@ else:
             grace: Duration::from_millis(100),
             cache_dir: None,
             download_total: None,
+            shared_cache: None,
         };
         let id = uuid::Uuid::now_v7().to_string();
         assert!(
@@ -751,5 +831,50 @@ else:
             s.install_scan_get(&id).unwrap().unwrap().state,
             InstallScanState::Disabled
         );
+    }
+    #[test]
+    fn download_ahead_fills_the_task_cache_the_scan_reads() {
+        let (_tmp, s, _) = super::super::tests::fixture();
+        let brew = s.home.join("fake-brew");
+        fs::write(
+            &brew,
+            r#"#!/usr/bin/env python3
+import os, pathlib, sys
+root = pathlib.Path(os.environ['HOMEBREW_CACHE'])
+if sys.argv[1] == 'fetch':
+    (root / 'artifact.zip').write_text('safe')
+"#,
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&brew, fs::Permissions::from_mode(0o700)).unwrap();
+        s.settings.write().unwrap().av_consent = true;
+        super::super::tests::fake_engine(&s);
+        let request = Execution {
+            executable: brew,
+            args: vec!["upgrade".into(), "--cask".into(), "fixture".into()],
+            env: std::collections::BTreeMap::from([("PATH".into(), "/usr/bin:/bin".into())]),
+            log_path: s.home.join("task.log"),
+            op: TaskOp::Upgrade,
+            cancel: Arc::new(AtomicBool::new(false)),
+            grace: Duration::from_millis(100),
+            cache_dir: None,
+            download_total: None,
+            shared_cache: None,
+        };
+        let id = uuid::Uuid::now_v7().to_string();
+        s.prefetch_install(&id, &request, |_, _| {}).unwrap();
+        let root = s.data.join("install-cache").join(&id);
+        assert!(root.join("artifact.zip").exists());
+        // The install finds the artifact already cached, scans it, and removes the private cache when it is done.
+        let mut install = request.clone();
+        let guard = s
+            .prepare_install(&id, &mut install, |_, _| {})
+            .unwrap()
+            .unwrap();
+        assert_eq!(s.install_scan_get(&id).unwrap().unwrap().files_scanned, 1);
+        let root = guard.root.clone();
+        drop(guard);
+        assert!(!root.exists());
     }
 }

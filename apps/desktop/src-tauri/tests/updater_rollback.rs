@@ -188,6 +188,7 @@ fn task(id: &str, op: TaskOp, source: UpdateSource, finished_at: i64) -> Task {
         trigger: TaskTrigger::Manual,
         state: TaskState::Succeeded,
         phase: None,
+        download: TaskDownload::default(),
         percent: None,
         bytes_done: None,
         bytes_total: None,

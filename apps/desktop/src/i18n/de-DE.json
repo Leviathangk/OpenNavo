@@ -1379,6 +1379,11 @@
     "remaining": "Noch etwa {time}",
     "queue": "Wartet",
     "oneAtATime": "brew führt jeweils nur eine Aufgabe aus",
+    "prefetch": {
+      "waiting": "Warten auf Download",
+      "downloading": "Wird heruntergeladen",
+      "ready": "Heruntergeladen, wartet auf Installation"
+    },
     "triggers": {
       "manual": "Manuell",
       "schedule": "Automatisch",
