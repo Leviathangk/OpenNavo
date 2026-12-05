@@ -61,6 +61,8 @@ interface ItemSpec {
   note?: string;
   /** Open files a tool cache keeps (Go 1.24+ runs `go run` binaries from its build cache). */
   keptOpen?: number;
+  /** Bytes held by those open files. */
+  keptOpenBytes?: number;
   /** Hidden without Full Disk Access. */
   fda?: boolean;
   /** Measured only partly (time or entry limit): shown as "at least", never selectable (#116). */
@@ -443,7 +445,16 @@ const CATEGORIES: CategorySpec[] = [
         id: 'go',
         title: 'Go',
         tool: 'go',
-        items: [{ path: '~/Library/Caches/go-build', size: 3.6 * GB, daysAgo: 4, reason: 'tool_cache', keptOpen: 3 }]
+        items: [
+          {
+            path: '~/Library/Caches/go-build',
+            size: 3.6 * GB,
+            daysAgo: 4,
+            reason: 'tool_cache',
+            keptOpen: 3,
+            keptOpenBytes: 0.2 * GB
+          }
+        ]
       },
       {
         id: 'pods',
@@ -1151,7 +1162,8 @@ export function createCleanupMock({
             deleteMode: item.deleteMode ?? (spec.risk === 'rebuildable' || item.command ? 'delete' : deleteMode()),
             needsAdmin: Boolean(item.admin),
             note: item.note ?? null,
-            keptOpenFiles: item.keptOpen ?? 0
+            keptOpenFiles: item.keptOpen ?? 0,
+            keptOpenBytes: item.keptOpenBytes ?? 0
           }))
         });
       }

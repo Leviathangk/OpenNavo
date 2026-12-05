@@ -48,6 +48,9 @@ struct Collected {
     incomplete: Vec<SkippedLocation>,
     items: BTreeMap<String, EntryItem>,
     skipped_keys: Vec<(String, SkippedGroupReason)>,
+    /// Whole artifacts skipped as in use; their held bytes are already counted by the skipped group, so a leaf
+    /// listed below one must not count them again.
+    skipped_roots: BTreeSet<PathBuf>,
 }
 impl Collected {
     fn new(key: CleanupCategory) -> Self {
@@ -75,6 +78,7 @@ impl Collected {
             incomplete: vec![],
             items: BTreeMap::new(),
             skipped_keys: vec![],
+            skipped_roots: BTreeSet::new(),
         }
     }
     fn skip(
@@ -334,8 +338,24 @@ impl Collector<'_> {
         // Apply in the collector's order, whichever worker finished first: merged skipped rows keep the title of the
         // first location and groups keep their order from scan to scan.
         results.sort_by_key(|(index, ..)| *index);
-        for (_, result, collected) in results {
+        // A worker may have skipped a whole artifact while another listed a leaf below it; the skipped artifact
+        // already counts the leaf's held bytes.
+        let skipped_roots: BTreeSet<PathBuf> = results
+            .iter()
+            .flat_map(|(_, _, collected)| collected.skipped_roots.iter().cloned())
+            .collect();
+        for (_, result, mut collected) in results {
             result?;
+            if !skipped_roots.is_empty() {
+                for item in collected.items.values_mut() {
+                    if skipped_roots
+                        .iter()
+                        .any(|root| Path::new(&item.item.path).starts_with(root))
+                    {
+                        item.item.kept_open_bytes = 0;
+                    }
+                }
+            }
             for location in collected.incomplete {
                 self.result
                     .incomplete(Path::new(&location.path), location.reason);
@@ -410,31 +430,52 @@ impl Collector<'_> {
             (names_apply && rules::never_touch_scoped(home, p, owner.external_cache.as_deref()))
                 || protect::is_protected(&self.rules, p, owner.bundle.as_deref())
         };
-        let partial = self.result.category.key == CleanupCategory::DevCaches
-            && (reason == CleanupReason::ToolCache
-                || rules::partial_cache(reason, owner.tool_key.as_deref()));
-        let open_probe_required = rules::needs_open_probe(reason);
+        let rule = rules::in_use_rule(home, &path, reason, owner.tool_key.as_deref());
+        let partial = rule.policy == rules::InUsePolicy::KeepOpen;
         let open: Vec<_> = if partial {
-            self.activity
+            let mut open: Vec<PathBuf> = self
+                .activity
                 .as_ref()
                 .map(|a| a.open_under(&path).map(|(p, _)| p.clone()).collect())
-                .unwrap_or_default()
+                .unwrap_or_default();
+            // A single file item can be the other half of a SQLite family whose companion is the open one.
+            if let Ok(activity) = self.activity.as_ref() {
+                open.extend(activity.open_sqlite_family_paths(&path));
+            }
+            open.sort();
+            open.dedup();
+            open
         } else {
             vec![]
         };
-        let activity_reason = owner
-            .status_in(self.activity)
-            .or_else(|| match self.activity {
-                // A failed probe leaves the open list empty, so an in-use tool cache would look free.
-                Ok(activity) if open_probe_required && !activity.open_complete => {
-                    Some(SkippedGroupReason::InUse)
-                }
-                Ok(activity) if !partial && activity.in_use(&path) => {
-                    Some(SkippedGroupReason::InUse)
-                }
-                _ => None,
-            });
-        if let Some(reason) = skip.or(activity_reason.filter(|_| age_days.is_none())) {
+        let open_complete = self
+            .activity
+            .as_ref()
+            .is_ok_and(|activity| activity.open_complete);
+        // Only `Refuse` reasons consult what is running. Everything else deletes what it can: an open handle is
+        // not a reason to leave a rebuildable tree alone (macOS keeps the holder's copy until it closes the file).
+        let activity_reason = if rule.policy == rules::InUsePolicy::Ignore {
+            None
+        } else if !open_complete
+            && (rule.probe_required || rule.policy == rules::InUsePolicy::Refuse)
+        {
+            // A failed probe leaves the open list empty; an in-use tree would look free. The removal refuses a
+            // `Refuse` item in this state too, so the scan must not recommend it.
+            Some(SkippedGroupReason::InUse)
+        } else if rule.owner_holds {
+            owner.status_in(self.activity).or_else(|| {
+                (rule.policy == rules::InUsePolicy::Refuse
+                    && self.activity.as_ref().is_ok_and(|a| a.in_use(&path)))
+                .then_some(SkippedGroupReason::InUse)
+            })
+        } else if !open_complete {
+            // Which files are held is unknown. An unknown owner fails closed; a known app keeps the old
+            // fallback and can still be cleaned.
+            owner.status_in(self.activity)
+        } else {
+            None
+        };
+        if let Some(skip_reason) = skip.or(activity_reason.filter(|_| age_days.is_none())) {
             // A live cache may change while it is measured. It needs a read-only estimate,
             // not the stable snapshot required for entries that can actually be executed.
             let (bytes, incomplete) =
@@ -449,10 +490,21 @@ impl Collector<'_> {
             let processes = if skip.is_some() {
                 vec![]
             } else {
-                owner.blocking_processes(self.activity, &path, reason)
+                owner.blocking_processes(self.activity, &path, skip_reason)
             };
+            // A leaf listed below this artifact would count its held bytes twice; remember the skipped root.
+            if reason == CleanupReason::BuildArtifact
+                && matches!(
+                    skip_reason,
+                    SkippedGroupReason::Running
+                        | SkippedGroupReason::InUse
+                        | SkippedGroupReason::Busy
+                )
+            {
+                self.result.skipped_roots.insert(path.clone());
+            }
             self.result
-                .skip(&owner, title, Some(bytes), reason, processes);
+                .skip(&owner, title, Some(bytes), skip_reason, processes);
             return Ok(());
         }
         // Each item gets its own measuring budget: a shared category deadline left later items with a near-zero
@@ -532,6 +584,7 @@ impl Collector<'_> {
             size_bytes: Some(captured.bytes),
             size_complete: captured.incomplete.is_none(),
             kept_open_files: captured.kept_open_files,
+            kept_open_bytes: captured.kept_open_bytes,
             modified_at: Some(
                 if matches!(
                     reason,
@@ -1230,6 +1283,7 @@ impl Collector<'_> {
                 incomplete: None,
                 compact: false,
                 kept_open_files: 0,
+                kept_open_bytes: 0,
                 entries: 1,
             };
             // A running CLI may be reading unrelated sessions; only an open handle on this exact file should stop the
@@ -1247,6 +1301,7 @@ impl Collector<'_> {
                 size_bytes: Some(bytes),
                 size_complete: true,
                 kept_open_files: 0,
+                kept_open_bytes: 0,
                 modified_at: Some(modified_at),
                 reason: CleanupReason::AiHistoryFile,
                 restore: CleanupRestore::Irreversible,
@@ -1309,6 +1364,7 @@ impl Collector<'_> {
             size_bytes: Some(bytes),
             size_complete: complete,
             kept_open_files: 0,
+            kept_open_bytes: 0,
             modified_at,
             reason: CleanupReason::AiHistory,
             restore: CleanupRestore::Never,
@@ -1535,26 +1591,8 @@ impl Collector<'_> {
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned();
-            for (marker, name) in &leaves {
-                let covered = rules::leaf_covered(name, &artifacts);
-                // Covered by a whole folder that is about to be offered checked: listing both would count the same
-                // bytes twice. In the middle tier both are offered, and `collapse_nested` removes the overlap from
-                // the category total.
-                if covered && stale {
-                    continue;
-                }
-                let path = dir.join(name);
-                if !fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir() && !m.is_symlink()) {
-                    continue;
-                }
-                let mut owner = Owner::tool(leaf_processes(marker));
-                owner.group_key = Some(format!("project:{}", dir.display()));
-                owner.group_subtitle = Some(match dir.strip_prefix(&home) {
-                    Ok(relative) => format!("~/{}", relative.display()),
-                    Err(_) => dir.display().to_string(),
-                });
-                self.add(path, owner, title.clone(), CleanupReason::BuildLeaf, None)?;
-            }
+            // Artifacts first: a whole folder skipped as in use has to be known before its leaves are listed, so a
+            // leaf below it does not count the same held bytes twice.
             for name in &artifacts {
                 let path = dir.join(name);
                 if !fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir() && !m.is_symlink()) {
@@ -1608,6 +1646,26 @@ impl Collector<'_> {
                         SkippedGroupReason::Recent,
                     )?;
                 }
+            }
+            for (marker, name) in &leaves {
+                let covered = rules::leaf_covered(name, &artifacts);
+                // Covered by a whole folder that is about to be offered checked: listing both would count the same
+                // bytes twice. In the middle tier both are offered, and `collapse_nested` removes the overlap from
+                // the category total.
+                if covered && stale {
+                    continue;
+                }
+                let path = dir.join(name);
+                if !fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir() && !m.is_symlink()) {
+                    continue;
+                }
+                let mut owner = Owner::tool(leaf_processes(marker));
+                owner.group_key = Some(format!("project:{}", dir.display()));
+                owner.group_subtitle = Some(match dir.strip_prefix(&home) {
+                    Ok(relative) => format!("~/{}", relative.display()),
+                    Err(_) => dir.display().to_string(),
+                });
+                self.add(path, owner, title.clone(), CleanupReason::BuildLeaf, None)?;
             }
         }
         for child in children {
@@ -2230,6 +2288,7 @@ impl Engine {
                 size_bytes: Some(bytes),
                 size_complete: true,
                 kept_open_files: 0,
+                kept_open_bytes: 0,
                 modified_at: None,
                 reason: *reason,
                 restore: CleanupRestore::for_reason(*reason),
@@ -2357,6 +2416,7 @@ impl Engine {
                     size_bytes: Some(estimate.bytes),
                     size_complete: true,
                     kept_open_files: 0,
+                    kept_open_bytes: 0,
                     modified_at: None,
                     reason: CleanupReason::BrewCleanup,
                     restore: CleanupRestore::Costly,
@@ -2544,25 +2604,49 @@ impl Engine {
                 }) {
                     continue;
                 }
-                if let Some(reason) = owner.status_in(activity).or_else(|| match activity {
-                    Ok(activity) if activity.in_use(&path) => Some(SkippedGroupReason::InUse),
-                    _ => None,
-                }) {
-                    result.skip(
-                        &owner,
-                        owner.display_title(activity, &group.name),
-                        Some(captured.bytes),
-                        reason,
-                        owner.blocking_processes(activity, &path, reason),
-                    );
-                    continue;
-                }
                 let action = plan
                     .actions
                     .get(&old.id)
                     .cloned()
                     .ok_or_else(super::cached_error)?;
                 let active = matches!(&action, ItemAction::Path { bootout: Some((label, false)), .. } if engine.probe.loaded(label, false));
+                let rule = rules::in_use_rule(
+                    &engine.roots.home,
+                    &path,
+                    if active {
+                        CleanupReason::OrphanService
+                    } else {
+                        CleanupReason::Orphan
+                    },
+                    owner.tool_key.as_deref(),
+                );
+                // Leftover data of a removed app is deleted even while something still runs from it; only a
+                // background service that has to be unloaded first is held.
+                if rule.policy == rules::InUsePolicy::Refuse {
+                    // The removal refuses a refused item when the open-file probe failed, so the scan must not
+                    // recommend it in that state.
+                    let open_complete = activity.as_ref().is_ok_and(|a| a.open_complete);
+                    let held = if open_complete {
+                        owner.status_in(activity).or_else(|| match activity {
+                            Ok(activity) if activity.in_use(&path) => {
+                                Some(SkippedGroupReason::InUse)
+                            }
+                            _ => None,
+                        })
+                    } else {
+                        Some(SkippedGroupReason::InUse)
+                    };
+                    if let Some(reason) = held {
+                        result.skip(
+                            &owner,
+                            owner.display_title(activity, &group.name),
+                            Some(captured.bytes),
+                            reason,
+                            owner.blocking_processes(activity, &path, reason),
+                        );
+                        continue;
+                    }
+                }
                 let item = CleanupItem {
                     id: old.id.clone(),
                     path: old.path.clone(),
@@ -2575,6 +2659,7 @@ impl Engine {
                     size_bytes: Some(captured.bytes),
                     size_complete: captured.incomplete.is_none(),
                     kept_open_files: 0,
+                    kept_open_bytes: 0,
                     modified_at: Some(captured.modified_at),
                     reason: if active {
                         CleanupReason::OrphanService

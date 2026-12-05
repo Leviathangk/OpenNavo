@@ -24,8 +24,46 @@ pub struct Tree {
     pub incomplete: Option<SkippedLocationReason>,
     pub compact: bool,
     pub kept_open_files: u64,
+    /// Allocated bytes still held by the open files left in place, so the window can show what was not reclaimed
+    /// and why.
+    pub kept_open_bytes: u64,
     /// Entries seen, the root included: removing takes time per entry, so this weighs the item's share of progress.
     pub entries: u64,
+}
+/// Allocated bytes of the regular files under `root` that a process holds open. A SQLite family counts whole when
+/// any member is open, because removal keeps the family together.
+fn held_open_bytes(root: &Path, open: &[PathBuf]) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    let mut seen = BTreeSet::new();
+    let mut total = 0u64;
+    for path in open
+        .iter()
+        .filter(|p| p.starts_with(root) || super::rules::same_sqlite_family(p, root))
+    {
+        let mut members = vec![path.clone()];
+        if let Some(base) = super::rules::sqlite_family(path) {
+            members = ["", "-wal", "-shm", "-journal"]
+                .iter()
+                .map(|suffix| {
+                    let mut name = base.clone().into_os_string();
+                    name.push(suffix);
+                    PathBuf::from(name)
+                })
+                .collect();
+        }
+        for member in members {
+            if !seen.insert(member.clone()) {
+                continue;
+            }
+            let Ok(metadata) = fs::symlink_metadata(&member) else {
+                continue;
+            };
+            if metadata.is_file() && metadata.nlink() == 1 {
+                total = total.saturating_add(metadata.blocks().saturating_mul(512));
+            }
+        }
+    }
+    total
 }
 pub fn check(flag: &AtomicBool, deadline: Instant) -> Result<(), AppError> {
     if flag.load(Ordering::Acquire) {
@@ -44,6 +82,7 @@ pub fn capture(path: &Path, flag: &AtomicBool, deadline: Instant) -> Result<Tree
         incomplete: None,
         compact: false,
         kept_open_files: 0,
+        kept_open_bytes: 0,
         entries: 0,
     };
     let device = Snapshot::capture(path)?.device;
@@ -314,9 +353,10 @@ fn estimate_with(
         compact: false,
         kept_open_files: open
             .iter()
-            .filter(|p| p.starts_with(path))
+            .filter(|p| p.starts_with(path) || super::rules::same_sqlite_family(p, path))
             .collect::<BTreeSet<_>>()
             .len() as u64,
+        kept_open_bytes: held_open_bytes(path, open),
         entries: 1,
     };
     let metadata = fs::symlink_metadata(path)?;
@@ -327,7 +367,7 @@ fn estimate_with(
         }
     }
     if metadata.is_file() {
-        if !open.iter().any(|p| p == path) {
+        if !open.iter().any(|p| p == path) && !super::rules::sqlite_family_held(open, path) {
             use std::os::unix::fs::MetadataExt;
             result.bytes = if metadata.nlink() == 1 {
                 metadata.blocks().saturating_mul(512)
@@ -399,7 +439,9 @@ fn estimate_with(
                 continue;
             }
             result.modified_at = result.modified_at.max(entry.modified);
-            if open.iter().any(|p| child.starts_with(p)) {
+            if open.iter().any(|p| child.starts_with(p))
+                || super::rules::sqlite_family_held(open, &child)
+            {
                 continue;
             }
             if entry.kind == 1 {
@@ -466,7 +508,9 @@ fn estimate_with(
                                 continue;
                             }
                             visit.modified = visit.modified.max(entry.modified);
-                            if open.iter().any(|p| child.starts_with(p)) {
+                            if open.iter().any(|p| child.starts_with(p))
+                                || super::rules::sqlite_family_held(open, &child)
+                            {
                                 continue;
                             }
                             if entry.kind == 1 {
@@ -761,6 +805,9 @@ pub fn remove_cache(
     flag: &AtomicBool,
     protected: impl Fn(&Path) -> bool + Sync,
     open: &[PathBuf],
+    keep_open: bool,
+    newest: Option<i64>,
+    held: &AtomicU64,
     workers: usize,
     meter: &Meter,
     limit: u64,
@@ -784,6 +831,9 @@ pub fn remove_cache(
         flag,
         protected: &protected,
         open,
+        keep_open,
+        newest,
+        held,
         meter,
         bytes: AtomicU64::new(0),
         limit,
@@ -869,6 +919,11 @@ struct Removal<'a, P> {
     flag: &'a AtomicBool,
     protected: &'a P,
     open: &'a [PathBuf],
+    /// `KeepOpen`: leave the open files. Otherwise unlink them and count their bytes as held in `held`.
+    keep_open: bool,
+    /// Entries modified after this many milliseconds stay (an `Ignore` folder empties only what the scan saw).
+    newest: Option<i64>,
+    held: &'a AtomicU64,
     meter: &'a Meter,
     bytes: AtomicU64,
     /// Bytes this removal may free at most; reserved before each unlink.
@@ -920,8 +975,15 @@ impl<P: Fn(&Path) -> bool + Sync> Removal<'_, P> {
                 break;
             }
             let child = folder.path.join(&node.name);
+            let open_here = self.open.iter().any(|p| child.starts_with(p));
+            // An `Ignore` folder empties what the scan saw; an entry created or changed after it stays.
+            let newer = self.newest.is_some_and(|limit| node.modified > limit);
             if (self.protected)(&child)
-                || self.open.iter().any(|p| child.starts_with(p))
+                || newer
+                || (self.keep_open && open_here)
+                // A SQLite family with any member held stays whole: an open -wal/-shm makes deleting the base (or
+                // another companion) corrupt the store or send the writer into a loop on an unlinked file.
+                || super::rules::sqlite_family_held(self.open, &child)
                 || node.kind == 2
                 || node.device != self.device
                 || node.uid != self.uid
@@ -964,7 +1026,13 @@ impl<P: Fn(&Path) -> bool + Sync> Removal<'_, P> {
                 break;
             }
             match folder.dir.unlink(name, false) {
-                Ok(()) => self.counted(now.bytes),
+                Ok(()) => {
+                    // The name is gone but the blocks stay allocated until the holder closes the file.
+                    if open_here {
+                        self.held.fetch_add(now.bytes, Ordering::Relaxed);
+                    }
+                    self.counted(now.bytes);
+                }
                 Err(_) => {
                     self.bytes.fetch_sub(now.bytes, Ordering::AcqRel);
                     folder.keep();
@@ -1151,6 +1219,9 @@ mod removal_tests {
             flag,
             |p| p == protected_root || p == protected_child,
             &open,
+            true,
+            None,
+            &AtomicU64::new(0),
             workers,
             &meter,
             u64::MAX,
@@ -1186,6 +1257,9 @@ mod removal_tests {
             flag: &flag,
             protected: &|_: &Path| false,
             open: &[],
+            keep_open: true,
+            newest: None,
+            held: &AtomicU64::new(0),
             meter: &meter,
             bytes: AtomicU64::new(0),
             limit: u64::MAX,
@@ -1281,6 +1355,9 @@ mod removal_tests {
                 &AtomicBool::new(false),
                 |_| false,
                 &[],
+                true,
+                None,
+                &AtomicU64::new(0),
                 workers,
                 &meter,
                 limit,
@@ -1317,6 +1394,9 @@ mod removal_tests {
             &AtomicBool::new(false),
             |_| false,
             &[],
+            true,
+            None,
+            &AtomicU64::new(0),
             WORKERS,
             &meter,
             u64::MAX,
@@ -1346,6 +1426,9 @@ mod removal_tests {
                 false
             },
             &[],
+            true,
+            None,
+            &AtomicU64::new(0),
             WORKERS,
             &meter,
             u64::MAX,

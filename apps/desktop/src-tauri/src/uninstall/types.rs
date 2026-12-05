@@ -163,6 +163,10 @@ pub struct RestoreResult {
 #[serde(rename_all = "camelCase")]
 pub struct UninstallOutcome {
     pub freed_bytes: u64,
+    /// Part of `freed_bytes` that an `Ignore` removal unlinked while a process still held it open. The space
+    /// returns when that process closes the file, so it is not free yet.
+    #[serde(default)]
+    pub held_open_bytes: u64,
     pub trashed_bytes: u64,
     pub trashed: i64,
     pub deleted: i64,
@@ -191,6 +195,8 @@ impl<'de> Deserialize<'de> for UninstallOutcome {
         struct StoredOutcome {
             freed_bytes: u64,
             #[serde(default)]
+            held_open_bytes: u64,
+            #[serde(default)]
             trashed_bytes: u64,
             trashed: i64,
             deleted: i64,
@@ -202,6 +208,7 @@ impl<'de> Deserialize<'de> for UninstallOutcome {
         let stored = StoredOutcome::deserialize(deserializer)?;
         Ok(Self {
             freed_bytes: stored.freed_bytes,
+            held_open_bytes: stored.held_open_bytes,
             trashed_bytes: stored.trashed_bytes,
             trashed: stored.trashed,
             deleted: stored.deleted,

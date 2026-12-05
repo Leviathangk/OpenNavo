@@ -132,6 +132,10 @@ pub struct CleanupItem {
     /// only a lower bound, so the item is shown as "at least" and can never be selected or deleted.
     pub size_complete: bool,
     pub kept_open_files: u64,
+    /// Allocated bytes still held by those open files, so the window can say how much of the item was not
+    /// reclaimed. Older cached reports omit it.
+    #[serde(default)]
+    pub kept_open_bytes: u64,
     pub modified_at: Option<i64>,
     pub reason: CleanupReason,
     /// How the item comes back after removal: rebuilt automatically, rebuilt at a cost, or not at all.

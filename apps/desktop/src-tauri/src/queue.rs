@@ -2745,6 +2745,7 @@ else:
             run.target = None;
             run.outcome = Some(UninstallOutcome {
                 freed_bytes: 4,
+                held_open_bytes: 0,
                 trashed_bytes: 4,
                 trashed: 1,
                 deleted: 0,

@@ -45,6 +45,13 @@ const age = computed(() =>
     ? ''
     : formatRelativeTime(props.item.modifiedAt, { locale: appLocale.value })
 );
+/** Partial removals leave the open files behind; say how many and how much space they still hold. */
+const keptOpen = computed(() => {
+  if (!props.item.keptOpenFiles) return '';
+  const text = t('cleanup.item.keptOpen', { count: props.item.keptOpenFiles }, { plural: props.item.keptOpenFiles });
+  if (!props.item.keptOpenBytes) return text;
+  return `${text} · ${formatBytes(props.item.keptOpenBytes, { locale: appLocale.value })}`;
+});
 /** Only reasons that tell the user something beyond the category name get a chip. */
 const chip = computed(() => {
   switch (props.item.reason) {
@@ -173,8 +180,8 @@ const chip = computed(() => {
         {{ t('cleanup.item.partial') }}
       </div>
       <!-- Tool caches keep the few files a running process has open (a `go run` binary) and clean the rest. -->
-      <div v-if="item.keptOpenFiles" class="mt-2px truncate text-11.5px text-ink-tertiary">
-        {{ t('cleanup.item.keptOpen', { count: item.keptOpenFiles }, { plural: item.keptOpenFiles }) }}
+      <div v-if="keptOpen" class="mt-2px truncate text-11.5px text-ink-tertiary">
+        {{ keptOpen }}
       </div>
     </div>
     <span class="flex shrink-0 items-center gap-4px">

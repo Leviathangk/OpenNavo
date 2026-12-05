@@ -48,9 +48,29 @@ export const CATEGORIES: readonly CleanupCategory[] = [
 
 /** Skip reasons that mean "running right now": measured and shown, never selectable; quitting frees them. */
 export const IN_USE: readonly SkippedGroupReason[] = ['running', 'in_use', 'busy'];
-/** Space of a category held by running apps and tools. */
-export const inUseBytes = (category: CategoryReport) =>
-  category.skipped.filter(group => IN_USE.includes(group.reason)).reduce((sum, group) => sum + (group.bytes ?? 0), 0);
+/** `Cache.db`, `Cache.db-wal` and `Cache.db-shm` are one family; only one row may count their held bytes. */
+const sqliteFamily = (path: string) => {
+  const base = path.replace(/-(wal|shm|journal)$/i, '');
+  return /\.(db|sqlite|sqlite3)$/i.test(base) ? base : null;
+};
+/** Space of a category held by running apps and tools, including the files a partial removal had to leave. */
+export const inUseBytes = (category: CategoryReport) => {
+  let bytes = category.skipped
+    .filter(group => IN_USE.includes(group.reason))
+    .reduce((sum, group) => sum + (group.bytes ?? 0), 0);
+  const families = new Map<string, number>();
+  for (const item of outermostItems(category.groups.flatMap(group => group.items))) {
+    const held = item.keptOpenBytes ?? 0;
+    const family = sqliteFamily(item.path);
+    if (family) {
+      families.set(family, Math.max(families.get(family) ?? 0, held));
+    } else {
+      bytes += held;
+    }
+  }
+  for (const held of families.values()) bytes += held;
+  return bytes;
+};
 /** Expansion key of a group: Rust's group ids (bundle ids, folder keys) repeat across categories. */
 export const groupKey = (category: CleanupCategory, group: Pick<CleanupGroup, 'id'>) => `${category}/${group.id}`;
 
@@ -212,7 +232,11 @@ export const useCleanupStore = defineStore('cleanup', () => {
   const outcome = computed(() => task.value?.outcome ?? null);
   /** freedBytes counts everything removed; the Trash part frees space only once the Trash is emptied. */
   const trashedBytes = computed(() => outcome.value?.trashedBytes ?? 0);
-  const freedNow = computed(() => Math.max(0, (outcome.value?.freedBytes ?? 0) - trashedBytes.value));
+  /** Unlinked while a process still held it: the blocks return only after that process closes the file. */
+  const heldOpenBytes = computed(() => outcome.value?.heldOpenBytes ?? 0);
+  const freedNow = computed(() =>
+    Math.max(0, (outcome.value?.freedBytes ?? 0) - trashedBytes.value - heldOpenBytes.value)
+  );
 
   const itemsOf = (category: CategoryReport) => category.groups.flatMap(group => group.items);
   function stateOf(items: readonly CleanupItem[]): 'on' | 'ind' | 'off' {
@@ -531,6 +555,7 @@ export const useCleanupStore = defineStore('cleanup', () => {
     task,
     outcome,
     trashedBytes,
+    heldOpenBytes,
     freedNow,
     isChecked,
     categoryState,

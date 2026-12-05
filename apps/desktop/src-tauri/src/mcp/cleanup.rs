@@ -178,6 +178,7 @@ mod tests {
             size_bytes: Some(1024),
             size_complete: complete,
             kept_open_files: 0,
+            kept_open_bytes: 0,
             modified_at: None,
             reason,
             restore: CleanupRestore::for_reason(reason),
