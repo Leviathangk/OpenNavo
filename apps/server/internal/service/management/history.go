@@ -61,7 +61,7 @@ func historyPermission(op string) string {
 		return "content:announcement:edit"
 	case strings.Contains(op, "Glossary"):
 		return "content:glossary:edit"
-	case strings.Contains(op, "Translation") || strings.HasPrefix(op, "Retranslate"):
+	case strings.Contains(op, "Translation"):
 		return "translation:review"
 	case strings.Contains(op, "Release") || op == "UpsertReleaseNotes":
 		return "changelog:release:edit"

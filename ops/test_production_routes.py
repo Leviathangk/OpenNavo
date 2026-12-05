@@ -13,9 +13,9 @@ spec.loader.exec_module(v)
 class ProductionRouteTests(unittest.TestCase):
     def setUp(self):
         self.logins = 0
-        self.queue_status = 'machine'
+        self.translation_status = 'machine'
         self.login_code = '0000'
-        self.queue_code = '0000'
+        self.translation_code = '0000'
 
     def response(self, path, host='api.opennavo.localhost', method='GET', data=None, **kwargs):
         def envelope(value, code='0000'):
@@ -34,10 +34,12 @@ class ProductionRouteTests(unittest.TestCase):
             return envelope({'token': 'test-token'}, self.login_code)
         if path == '/admin-api/auth/getUserInfo':
             return envelope({}, '8888') if host.startswith('admin.') else (404, {}, b'')
-        if path.startswith('/admin-api/translations/queue'):
-            if path != '/admin-api/translations/queue?type=release&status=machine&locale=zh-CN':
+        if path.startswith('/admin-api/translations'):
+            if path != '/admin-api/translations?entity=release&status=machine&locale=zh-CN':
                 return envelope({}, '1000')
-            return envelope({'records': [{'type': 'release', 'status': self.queue_status, 'locale': 'zh-CN', 'translated': 'fixture'}]}, self.queue_code)
+            return envelope({'records': [{'ref': {'entity': 'release', 'id': 1},
+                                          'i18n': {'zh-CN': {'status': self.translation_status,
+                                                             'fields': {'summary': 'fixture'}}}}]}, self.translation_code)
         if path.startswith('/admin-api'):
             return envelope({'records': [{'id': 1}]})
         if path.startswith('/api/v1/config'):
@@ -54,15 +56,15 @@ class ProductionRouteTests(unittest.TestCase):
         self.assertEqual(self.logins, 1)
 
     def test_wrong_translation_status_is_rejected(self):
-        self.queue_status = 'manual'
+        self.translation_status = 'manual'
         with patch.object(v, 'http', side_effect=self.response):
             with self.assertRaisesRegex(AssertionError, 'machine.*zh-CN'):
                 v.check_routes()
 
     def test_contract_failure_is_not_retried_after_login(self):
-        self.queue_code = '1000'
+        self.translation_code = '1000'
         with patch.object(v, 'http', side_effect=self.response), patch.object(v.time, 'sleep') as sleep:
-            with self.assertRaisesRegex(AssertionError, 'translations/queue.*1000'):
+            with self.assertRaisesRegex(AssertionError, 'translations.*1000'):
                 v.verify_routes()
         self.assertEqual(self.logins, 1)
         sleep.assert_not_called()

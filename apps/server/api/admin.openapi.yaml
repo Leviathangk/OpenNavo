@@ -7325,66 +7325,6 @@ paths:
       x-permissions:
         - translation:review
       x-agent-access: false
-  /translations/queue:
-    get:
-      tags:
-        - translations
-      operationId: listTranslationQueue
-      summary: 'Translation management list'
-      parameters:
-        - name: type
-          in: query
-          required: true
-          schema:
-            type: string
-            enum:
-              - package
-              - release
-            example: package
-        - name: status
-          in: query
-          schema:
-            $ref: '#/components/schemas/TranslationStatus'
-        - $ref: '#/components/parameters/Current'
-        - $ref: '#/components/parameters/Size'
-        - $ref: '#/components/parameters/LocaleQuery'
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/TranslationQueuePageResponseResult'
-              examples:
-                en-US:
-                  $ref: '#/components/examples/TranslationQueuePageResponseResultSixLocales'
-                zh-CN:
-                  $ref: '#/components/examples/TranslationQueuePageResponseResultSixLocales'
-                ja-JP:
-                  $ref: '#/components/examples/TranslationQueuePageResponseResultSixLocales'
-                es-ES:
-                  $ref: '#/components/examples/TranslationQueuePageResponseResultSixLocales'
-                pt-BR:
-                  $ref: '#/components/examples/TranslationQueuePageResponseResultSixLocales'
-                ru-RU:
-                  $ref: '#/components/examples/TranslationQueuePageResponseResultSixLocales'
-                de-DE:
-                  $ref: '#/paths/~1translations~1queue/get/responses/200/content/application~1json/examples/en-US'
-                fr-FR:
-                  $ref: '#/paths/~1translations~1queue/get/responses/200/content/application~1json/examples/en-US'
-                it-IT:
-                  $ref: '#/paths/~1translations~1queue/get/responses/200/content/application~1json/examples/en-US'
-                zh-Hant:
-                  $ref: '#/paths/~1translations~1queue/get/responses/200/content/application~1json/examples/en-US'
-          headers:
-            Vary:
-              description: 'Includes at least Origin and Accept-Language; preserves existing Vary values.'
-              schema:
-                type: string
-              example: Origin, Accept-Language
-      x-permissions:
-        - translation:review
-      x-agent-access: false
   /translations/approve:
     post:
       tags:
@@ -19947,32 +19887,6 @@ components:
           current: 1
           size: 24
           total: 1
-    TranslationQueuePageResponseResult:
-      anyOf:
-        - $ref: '#/components/schemas/TranslationQueuePageResponse'
-        - $ref: '#/components/schemas/BusinessErrorResponse'
-      example:
-        code: '0000'
-        msg: ok
-        data:
-          records:
-            - type: package
-              id: 1
-              kind: cask
-              token: visual-studio-code
-              packageName: Visual Studio Code
-              version: null
-              rank30d: null
-              status: machine
-              original: Code editor with debugging and extensions
-              translated: デバッグと拡張機能に対応したコードエディター
-              confidence: null
-              updatedAt: 2026-09-30T08:00:00Z
-              locale: ja-JP
-              sourceLocale: en-US
-          current: 1
-          size: 24
-          total: 1
     UserInfoResponseResult:
       anyOf:
         - $ref: '#/components/schemas/UserInfoResponse'
@@ -23598,81 +23512,6 @@ components:
               - 改善多文件夹工作区的键盘导航。
         bodyMarkdown: null
       description: "The path locale selects the edited language. Omitted sourceLocale preserves the object's source language; source edits use status=source, single-language non-source corrections use manual. Explicit sourceLocale must equal the path locale to set the source language; the other five languages are not required. Saves apply immediately without review."
-    TranslationQueueItem:
-      type: object
-      required:
-        - type
-        - id
-        - kind
-        - token
-        - packageName
-        - status
-      properties:
-        type:
-          type: string
-          enum:
-            - package
-            - release
-          example: package
-        id:
-          type: integer
-          format: int64
-          description: 'packageId for type=package; releaseId for type=release'
-          example: 1
-        kind:
-          $ref: '#/components/schemas/PackageKind'
-        token:
-          type: string
-          example: visual-studio-code
-        packageName:
-          type: string
-          example: Visual Studio Code
-        version:
-          type: string
-          nullable: true
-          example: null
-        rank30d:
-          type: integer
-          nullable: true
-          example: null
-        status:
-          $ref: '#/components/schemas/TranslationStatus'
-        original:
-          type: string
-          nullable: true
-          description: "Text in the object's source language, not necessarily English."
-          example: null
-        translated:
-          type: string
-          nullable: true
-          example: null
-        confidence:
-          type: number
-          nullable: true
-          example: null
-        updatedAt:
-          type: string
-          format: date-time
-          example: 2026-09-30T08:00:00Z
-        locale:
-          $ref: '#/components/schemas/Locale'
-        sourceLocale:
-          $ref: '#/components/schemas/Locale'
-      example:
-        type: package
-        id: 1
-        kind: cask
-        token: visual-studio-code
-        packageName: Visual Studio Code
-        version: null
-        rank30d: null
-        status: machine
-        original: Code editor with debugging and extensions
-        translated: デバッグと拡張機能に対応したコードエディター
-        confidence: null
-        updatedAt: 2026-09-30T08:00:00Z
-        locale: ja-JP
-        sourceLocale: en-US
     TranslationApproveRequest:
       type: object
       required:
@@ -26703,61 +26542,6 @@ components:
               translatedAt: 2026-10-06T00:00:00Z
               title: Удобное рабочее пространство
           sourceLocale: en-US
-    TranslationQueuePageResponse:
-      type: object
-      required:
-        - code
-        - msg
-      properties:
-        code:
-          $ref: '#/components/schemas/Code'
-        msg:
-          type: string
-          example: ok
-        data:
-          type: object
-          nullable: true
-          required:
-            - records
-            - current
-            - size
-            - total
-          properties:
-            records:
-              type: array
-              items:
-                $ref: '#/components/schemas/TranslationQueueItem'
-            current:
-              type: integer
-              example: 1
-            size:
-              type: integer
-              example: 24
-            total:
-              type: integer
-              example: 1
-      example:
-        code: '0000'
-        msg: ok
-        data:
-          records:
-            - type: package
-              id: 1
-              kind: cask
-              token: visual-studio-code
-              packageName: Visual Studio Code
-              version: null
-              rank30d: null
-              status: machine
-              original: Code editor with debugging and extensions
-              translated: デバッグと拡張機能に対応したコードエディター
-              confidence: null
-              updatedAt: 2026-09-30T08:00:00Z
-              locale: ja-JP
-              sourceLocale: en-US
-          current: 1
-          size: 24
-          total: 1
     JobRunPageResponse:
       type: object
       required:
@@ -30652,32 +30436,6 @@ components:
                   Организация работы.
           webUrl: https://opennavo.example/zh/apps/visual-studio-code
           updatedAt: 2026-10-07T08:00:00Z
-    ContentRetranslate:
-      type: object
-      additionalProperties: false
-      required:
-        - ref
-      properties:
-        ref:
-          $ref: '#/components/schemas/ContentRef'
-        locales:
-          type: array
-          items:
-            $ref: '#/components/schemas/Locale'
-          example:
-            - en-US
-            - ja-JP
-          minItems: 1
-          maxItems: 5
-          uniqueItems: true
-      example:
-        ref:
-          entity: package
-          id: 1
-        locales:
-          - en-US
-          - ja-JP
-      description: 'Omitted locales retranslates every enabled target language; source language is forbidden. Missing source text or paused automatic translation returns 1006.'
     TranslationFix:
       type: object
       additionalProperties: false
@@ -39763,30 +39521,6 @@ components:
               translatedAt: 2026-10-06T00:00:00Z
               title: Удобное рабочее пространство
           sourceLocale: en-US
-    TranslationQueuePageResponseResultSixLocales:
-      summary: Six-language fields and translation status
-      value:
-        code: '0000'
-        msg: ok
-        data:
-          records:
-            - type: package
-              id: 1
-              kind: cask
-              token: visual-studio-code
-              packageName: Visual Studio Code
-              version: null
-              rank30d: null
-              status: machine
-              original: Code editor with debugging and extensions
-              translated: デバッグと拡張機能に対応したコードエディター
-              confidence: null
-              updatedAt: 2026-09-30T08:00:00Z
-              locale: ja-JP
-              sourceLocale: en-US
-          current: 1
-          size: 24
-          total: 1
     JobRunPageResponseResultSixLocales:
       summary: Six-language fields and translation status
       value:

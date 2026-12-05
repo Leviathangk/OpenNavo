@@ -17,8 +17,8 @@ defineOptions({ name: 'ChangelogReview' });
 type Item = RecordOf<'listTranslations'>;
 type LocaleStatus = Schemas['ContentLocaleState']['status'];
 
-// Translation management (07 §7.8, M9-02), replacing review: six-language state per object, retranslation of selected languages,
-// and manual corrections. AI translations take effect immediately; corrections become manual.
+// Translation management (07 §7.8, M9-02), replacing review: six-language state per object and manual corrections.
+// AI translations take effect immediately; corrections become manual.
 const ENTITIES: Schemas['ContentEntity'][] = [
   'package',
   'release',

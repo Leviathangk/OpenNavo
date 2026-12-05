@@ -1217,7 +1217,7 @@
           "content_glossary_edit": "Glosario",
           "content_announcement_edit": "Anuncio de escritorio",
           "changelog_release_edit": "Redactar notas de la versión y ocultar versiones",
-          "translation_review": "Ver el estado de las traducciones, volver a traducir y corregir traducciones",
+          "translation_review": "Ver el estado de las traducciones y corregir traducciones",
           "ops_job_view": "Ver tareas y colas",
           "ops_job_trigger": "Ejecutar tareas manualmente",
           "ops_search_view": "Ver información sobre las búsquedas",

@@ -14,9 +14,10 @@ checks = [
     ('/release/mirror', '/admin-api/mirrors', ['Download mirrors', 'Official']),
     ('/release/config', '/admin-api/app-config', ['Remote config', 'desktop.minSupportedVersion', 'web.opennavo.localhost:28180/download']),
     ('/changelog/release', '/admin-api/releases', ['Releases', '1.140.0']),
-    ('/changelog/review', '/admin-api/translations/queue', ['Translations', '1.135.0', '1.134.0', '1.133.0']),
+    ('/changelog/review', '/admin-api/translations', ['Translations']),
 ]
 assert {item[0] for item in checks} == set(ready['pages'])
+TRANSLATION_FILTERS = {'entity': 'release', 'locale': 'zh-CN', 'status': 'machine'}
 tab_record = directory / 'tab.json'
 existing = json.loads(tab_record.read_text()) if tab_record.is_file() else None
 tabs = list_tabs()
@@ -28,7 +29,7 @@ else:
     new_tab(origin + '/login')
     tab_record.write_text(json.dumps({'targetId': current_tab()['targetId']}))
 
-# Record only paths, business codes, and row counts; exclude account data, tokens, and response bodies from results.
+# Record only paths, filter params, business codes, and row counts; exclude account data, tokens, and response bodies.
 trace = r'''(() => {
   const state = window.__opennavoDrill = { api: [], errors: 0, consoleErrors: 0 };
   addEventListener('error', () => state.errors++);
@@ -36,11 +37,13 @@ trace = r'''(() => {
   const error = console.error.bind(console);
   console.error = (...args) => { state.consoleErrors++; error(...args); };
   function record(url, status, body) {
-    const path = new URL(url, location.href).pathname;
+    const parsed = new URL(url, location.href);
+    const path = parsed.pathname;
     if (!path.startsWith('/admin-api/')) return;
+    const query = path === '/admin-api/translations' ? Object.fromEntries(parsed.searchParams) : null;
     const data = body?.data;
     const records = Array.isArray(data) ? data : data?.records;
-    state.api.push({ path, status, code: body?.code ?? null, records: Array.isArray(records) ? records.length : null });
+    state.api.push({ path, query, status, code: body?.code ?? null, records: Array.isArray(records) ? records.length : null });
   }
   const open = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function(...args) {
@@ -78,6 +81,46 @@ def click_named(role, name):
     click_at_xy(sum(box[0::2]) / 4, sum(box[1::2]) / 4)
 
 
+def apply_translation_filters():
+    # The initial unfiltered list is legitimately empty; select release / zh-CN / machine before checking rows.
+    deadline = time.monotonic() + 15
+    while time.monotonic() <= deadline:
+        if js('document.querySelectorAll(".n-base-selection").length >= 3'):
+            break
+        time.sleep(0.1)
+    else:
+        raise RuntimeError('translation filters did not render')
+
+    def choose(placeholder, label):
+        opened = js(f'''(() => {{
+          const selection = [...document.querySelectorAll('.n-base-selection')]
+            .find(node => node.innerText.includes({json.dumps(placeholder)}));
+          if (!selection) return false;
+          selection.dispatchEvent(new MouseEvent('mousedown', {{bubbles: true}}));
+          selection.click();
+          return true;
+        }})()''')
+        if not opened:
+            raise RuntimeError('missing translation filter: ' + placeholder)
+        deadline = time.monotonic() + 10
+        while time.monotonic() <= deadline:
+            selected = js(f'''(() => {{
+              const option = [...document.querySelectorAll('.n-base-select-option')]
+                .find(node => node.innerText.trim() === {json.dumps(label)});
+              if (!option) return false;
+              option.click();
+              return true;
+            }})()''')
+            if selected:
+                return
+            time.sleep(0.1)
+        raise RuntimeError('missing translation filter option: ' + placeholder + '=' + label)
+
+    choose('Object type', 'Release notes')
+    choose('Language', '简体中文')
+    choose('Status', 'AI')
+
+
 click_named('textbox', 'Please enter user name')
 cdp('Input.insertText', text='verification-admin')
 click_named('textbox', 'Please enter password')
@@ -99,20 +142,61 @@ result = {'browser': 'browser-use', 'loginVerified': True, 'pages': []}
 for path, endpoint, markers in checks:
     goto_url(origin + path)
     wait_for_load()
+    baseline = 0
+    if endpoint == '/admin-api/translations':
+        # Wait for the page's initial (possibly empty) request before applying filters.
+        deadline = time.monotonic() + 15
+        while True:
+            state = js('window.__opennavoDrill')
+            if any(item['path'] == endpoint for item in state['api']):
+                break
+            if time.monotonic() > deadline:
+                raise RuntimeError('translation page did not load')
+            time.sleep(0.2)
+        apply_translation_filters()
+        filters = js('[...document.querySelectorAll(".n-base-selection")].map(node => node.innerText)')
+        for label in ('Release notes', '简体中文', 'AI'):
+            assert any(label in value for value in filters), 'translation filter not selected: ' + label
+        # Let filter-triggered requests settle, then refresh once with the final filters.
+        time.sleep(0.5)
+        baseline = len([item for item in js('window.__opennavoDrill')['api'] if item['path'] == endpoint])
+        deadline = time.monotonic() + 10
+        while not js('''(() => {
+          const button = [...document.querySelectorAll('button')]
+            .find(node => ['Refresh', '刷新'].includes(node.innerText.trim()));
+          if (!button || button.disabled) return false;
+          button.click();
+          return true;
+        })()'''):
+            if time.monotonic() > deadline:
+                raise RuntimeError('translation refresh button missing')
+            time.sleep(0.1)
     deadline = time.monotonic() + 15
     while True:
         state = js('window.__opennavoDrill')
         visible = js('document.body.innerText')
-        responses = [item for item in state['api'] if item['path'] == endpoint]
+        responses = [item for item in state['api'] if item['path'] == endpoint][baseline:]
+        if endpoint == '/admin-api/translations':
+            responses = [item for item in responses
+                         if all((item.get('query') or {}).get(key) == value
+                                for key, value in TRANSLATION_FILTERS.items())]
         if responses and all(marker in visible for marker in markers):
-            break
+            if endpoint != '/admin-api/translations':
+                break
+            rendered = js('document.querySelectorAll(".n-data-table-tbody .n-data-table-tr").length')
+            if responses[-1]['records'] and rendered > 0:
+                break
         if time.monotonic() > deadline:
             raise RuntimeError('production data missing for ' + path)
         time.sleep(0.2)
     time.sleep(0.3)
     state = js('window.__opennavoDrill')
     assert all(item['status'] == 200 and item['code'] == '0000' for item in state['api']), path
-    assert all(item['records'] and item['records'] > 0 for item in responses), path
+    if endpoint == '/admin-api/translations':
+        assert responses and responses[-1]['records'] and responses[-1]['records'] > 0, path
+        assert js('document.querySelectorAll(".n-data-table-tbody .n-data-table-tr").length') > 0, path
+    else:
+        assert all(item['records'] and item['records'] > 0 for item in responses), path
     assert state['errors'] == 0 and state['consoleErrors'] == 0, path
     screenshot = directory / ('admin_' + path.strip('/').replace('/', '_') + '.png')
     screenshot.write_bytes(base64.b64decode(cdp('Page.captureScreenshot', format='png', captureBeyondViewport=False)['data']))

@@ -44,7 +44,7 @@ func documentedPermissionPolicy() (map[string]string, map[string][]string) {
 		"content:collection:publish": "publishCollection unpublishCollection",
 		"content:feature:edit":       "listFeatures createFeature getFeature updateFeature deleteFeature",
 		"changelog:release:edit":     "updateRelease",
-		"translation:review":         "updatePackageI18n updateReleaseI18n listTranslationQueue approveTranslations",
+		"translation:review":         "updatePackageI18n updateReleaseI18n approveTranslations",
 		"ops:job:view":               "listJobRuns getJobRun listQueues",
 		"ops:job:trigger":            "triggerJob",
 		"ops:search:view":            "listTopQueries listZeroResultQueries listSynonyms",

@@ -74,7 +74,6 @@ def main():
         call('GET', f'/translations/status?entity=package&id={package_id}', agent=True)
         call('PUT', '/translations/fix', {'ref': {'entity': 'package', 'id': package_id}, 'locale': 'en-US',
                                         'fields': {'summary': 'An isolated backend verification'}}, agent=True)
-        call('POST', '/translations/retranslate', {'ref': {'entity': 'package', 'id': package_id}, 'locales': ['en-US']}, agent=True)
         versions, _ = call('GET', f'/versions?packageId={package_id}', agent=True)
         version = versions['records'][0]['versionBase']
         call('PUT', f'/packages/{package_id}/versions/{version}/notes',
