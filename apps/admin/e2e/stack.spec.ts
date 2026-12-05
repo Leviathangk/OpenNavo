@@ -219,15 +219,20 @@ test('Translation management has no batch approval; compatibility marks machine 
   const token = JSON.parse((await page.evaluate(() => localStorage.getItem('ONV_ADMIN_token'))) ?? 'null') as
     | string
     | null;
-  const queue = await adminApi<{ records: { id: number; kind: string; token: string; version: string | null }[] }>(
+  const translations = await adminApi<{ records: { ref: { id: number } }[] }>(
     token,
     'GET',
-    '/translations/queue?type=release&status=machine&locale=zh-CN&current=1&size=20'
+    '/translations?entity=release&status=machine&locale=zh-CN&current=1&size=20'
   );
-  const item = queue.records[0];
+  const item = translations.records[0];
   // After marking, text is no longer machine-translated; run make e2e-reset when machine-translation seeds are exhausted.
-  test.skip(!item?.version, 'No version with machine translation; make e2e-reset restores seeds');
-  const target = item!;
+  test.skip(!item, 'No machine-translated release; make e2e-reset restores seeds');
+  const target = await adminApi<{ id: number; kind: string; token: string; version: string | null }>(
+    token,
+    'GET',
+    `/releases/${item!.ref.id}`
+  );
+  test.skip(!target.version, 'No version with machine translation; make e2e-reset restores seeds');
 
   await adminApi(token, 'POST', '/translations/approve', { type: 'release', ids: [target.id] });
 

@@ -861,7 +861,7 @@ const pages: PageMessages = {
         content_glossary_edit: 'Glossary',
         content_announcement_edit: 'Desktop announcement',
         changelog_release_edit: 'Write release notes and hide versions',
-        translation_review: 'View translation status, retranslate and fix translations',
+        translation_review: 'View translation status and fix translations',
         ops_job_view: 'View jobs and queues',
         ops_job_trigger: 'Run jobs manually',
         ops_search_view: 'View search insights',

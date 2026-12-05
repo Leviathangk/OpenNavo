@@ -644,7 +644,7 @@ func (s *Service) execute(ctx context.Context, op string, in Input) (any, error)
 			return nil, domain.Internal(nil)
 		}
 		return s.Desktop.Mutate(ctx, op, in.ID, in.Body, in.Actor)
-	case "ListAdminReleases", "GetAdminRelease", "ListTranslationQueue":
+	case "ListAdminReleases", "GetAdminRelease":
 		return s.releaseRead(ctx, op, in)
 	case "UpdateRelease", "UpdateReleaseI18n":
 		return s.releaseWrite(ctx, op, in)

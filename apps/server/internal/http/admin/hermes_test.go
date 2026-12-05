@@ -112,6 +112,7 @@ func TestAgentRouteWhitelistCountAndForbiddenSurfaces(t *testing.T) {
 		require.NotContains(t, policies, retired)
 	}
 	require.NotContains(t, policies, "GET /dashboard/llm-usage")
+	require.NotContains(t, policies, "GET /translations/queue")
 	require.NotContains(t, policies, "POST /translations/retranslate")
 	require.Equal(t, []string{"catalog:asset:upload"}, policies["POST /assets/upload-tickets"].Permissions)
 	// Tickets are redeemed only through the public admin path; the internal entry point never accepts uploads by ticket.

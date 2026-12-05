@@ -819,7 +819,7 @@ const pages = {
         content_glossary_edit: '术语表',
         content_announcement_edit: '客户端公告',
         changelog_release_edit: '写更新说明、隐藏版本',
-        translation_review: '查看翻译状态、重新翻译、修正译文',
+        translation_review: '查看翻译状态、修正译文',
         ops_job_view: '查看任务与队列',
         ops_job_trigger: '手动触发任务',
         ops_search_view: '查看搜索洞察',

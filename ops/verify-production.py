@@ -261,15 +261,16 @@ def check_routes():
     pair = login['data']
     status, _, body = http('/admin-api/dashboard/overview', 'admin.opennavo.localhost', authorization='Bearer ' + pair['token'])
     assert status == 200 and json.loads(body)['code'] == '0000'
-    for path in ['/desktop-releases', '/mirrors', '/app-config', '/releases', '/translations/queue?type=release&status=machine&locale=zh-CN']:
+    for path in ['/desktop-releases', '/mirrors', '/app-config', '/releases', '/translations?entity=release&status=machine&locale=zh-CN']:
         status, _, body = http('/admin-api' + path, 'admin.opennavo.localhost', authorization='Bearer ' + pair['token'])
         envelope = json.loads(body)
         assert status == 200 and envelope['code'] == '0000', f'admin production endpoint: {path}: HTTP {status}, code {envelope.get("code")}'
         records = envelope['data'].get('records') if isinstance(envelope['data'], dict) else envelope['data']
         assert records, f'admin verification fixtures: {path}'
-        if path.startswith('/translations/queue'):
-            assert all(record['type'] == 'release' and record['status'] == 'machine'
-                       and record['locale'] == 'zh-CN' and record['translated']
+        if path.startswith('/translations?'):
+            assert all(record['ref']['entity'] == 'release'
+                       and record['i18n']['zh-CN']['status'] == 'machine'
+                       and record['i18n']['zh-CN']['fields'].get('summary')
                        for record in records), 'release translation fixtures must contain machine translations in zh-CN'
 
 

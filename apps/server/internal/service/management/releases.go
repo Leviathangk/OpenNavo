@@ -20,9 +20,6 @@ func (s *Service) releaseRead(ctx context.Context, op string, in Input) (any, er
 	if err != nil {
 		return nil, err
 	}
-	if op == "ListTranslationQueue" {
-		return s.translationQueue(ctx, in, current, size)
-	}
 	where, args := []string{"TRUE"}, []any{}
 	if has, ok := in.Params["haseditorial"].(bool); ok {
 		where = append(where, "EXISTS(SELECT 1 FROM releases e WHERE e.package_id=r.package_id AND e.version=r.version AND e.source='editorial' AND NOT e.hidden)=?")
@@ -48,36 +45,6 @@ func (s *Service) releaseRead(ctx context.Context, op string, in Input) (any, er
 		args = append(args, v, v)
 	}
 	return s.Store.AdminPage(ctx, store.AdminReleaseJSON, store.AdminReleaseFrom, strings.Join(where, " AND "), "r.published_at DESC NULLS LAST,r.id DESC", args, current, size)
-}
-func (s *Service) translationQueue(ctx context.Context, in Input, current, size int) (any, error) {
-	status := text(in.Params, "status")
-	args := []any{}
-	typ := text(in.Params, "type")
-	expr, from, where := "", "", "TRUE"
-	if status != "" {
-		where += " AND i.status=?"
-		args = append(args, status)
-	}
-	if locale := text(in.Params, "locale"); locale != "" {
-		where += " AND i.locale=?"
-		args = append(args, locale)
-	}
-	switch typ {
-	case "package":
-		expr = `jsonb_build_object('type','package','id',p.id,'kind',p.kind,'token',p.token,'packageName',p.name,'rank30d',p.rank_30d,'status',i.status,'locale',i.locale,'sourceLocale',i.source_locale,'original',p.desc_en,'translated',i.summary,'confidence',(SELECT confidence FROM package_categories WHERE package_id=p.id AND is_primary),'updatedAt',i.updated_at)`
-		from = "FROM package_i18n i JOIN packages p ON p.id=i.package_id"
-	case "release":
-		expr = `jsonb_build_object('type','release','id',r.id,'kind',p.kind,'token',p.token,'packageName',p.name,'version',r.version,'rank30d',p.rank_30d,'status',i.status,'locale',i.locale,'sourceLocale',i.source_locale,'original',left(r.body_markdown,400),'translated',i.summary,'updatedAt',i.updated_at)`
-		from = "FROM release_i18n i JOIN releases r ON r.id=i.release_id JOIN packages p ON p.id=r.package_id"
-		where += " AND NOT r.hidden"
-	default:
-		return nil, domain.Rejected("parameter_invalid:type")
-	}
-	order := "p.popularity DESC,i.updated_at,p.id"
-	if typ == "release" {
-		order += ",r.id"
-	}
-	return s.Store.AdminPage(ctx, expr, from, where+" AND p.removed_at IS NULL", order, args, current, size)
 }
 func (s *Service) releaseWrite(ctx context.Context, op string, in Input) (any, error) {
 	if op == "UpdateReleaseI18n" || op == "UpdateRelease" {

@@ -1,13 +1,8 @@
 import type { BodyOf, DataOf, QueryOf } from '@/typings/api/opennavo';
 import { request } from '../request';
 
-// Translation management (07 §7.8; review removed in 12).
-
-export const fetchTranslationQueue = (params: QueryOf<'listTranslationQueue'>) =>
-  request<DataOf<'listTranslationQueue'>>({ url: '/translations/queue', params });
-
 // Translation management (M9-02): per-language states and single-language correction. Hermes writes the
-// translations (S8); the admin no longer queues machine retranslation.
+// translations (S8); the admin does not queue machine retranslation.
 
 export const fetchTranslations = (params: QueryOf<'listTranslations'>) =>
   request<DataOf<'listTranslations'>>({ url: '/translations', params });

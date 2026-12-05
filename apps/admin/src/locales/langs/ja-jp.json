@@ -1217,7 +1217,7 @@
           "content_glossary_edit": "用語集",
           "content_announcement_edit": "デスクトップアプリのお知らせ",
           "changelog_release_edit": "リリースノートの作成とバージョンの非表示",
-          "translation_review": "翻訳状況の確認、再翻訳、訳文の修正",
+          "translation_review": "翻訳状況の確認と訳文の修正",
           "ops_job_view": "ジョブとキューを表示",
           "ops_job_trigger": "ジョブを手動で実行",
           "ops_search_view": "検索インサイトを表示",

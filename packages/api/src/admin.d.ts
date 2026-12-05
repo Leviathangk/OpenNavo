@@ -1358,23 +1358,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/translations/queue": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Translation management list */
-        get: operations["listTranslationQueue"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/translations/approve": {
         parameters: {
             query?: never;
@@ -7953,36 +7936,6 @@ export interface components {
          *       "code": "0000",
          *       "msg": "ok",
          *       "data": {
-         *         "records": [
-         *           {
-         *             "type": "package",
-         *             "id": 1,
-         *             "kind": "cask",
-         *             "token": "visual-studio-code",
-         *             "packageName": "Visual Studio Code",
-         *             "version": null,
-         *             "rank30d": null,
-         *             "status": "machine",
-         *             "original": "Code editor with debugging and extensions",
-         *             "translated": "デバッグと拡張機能に対応したコードエディター",
-         *             "confidence": null,
-         *             "updatedAt": "2026-09-30T08:00:00Z",
-         *             "locale": "ja-JP",
-         *             "sourceLocale": "en-US"
-         *           }
-         *         ],
-         *         "current": 1,
-         *         "size": 24,
-         *         "total": 1
-         *       }
-         *     }
-         */
-        TranslationQueuePageResponseResult: components["schemas"]["TranslationQueuePageResponse"] | components["schemas"]["BusinessErrorResponse"];
-        /**
-         * @example {
-         *       "code": "0000",
-         *       "msg": "ok",
-         *       "data": {
          *         "userId": "1",
          *         "userName": "local-admin",
          *         "roles": [
@@ -11644,63 +11597,6 @@ export interface components {
         /**
          * @example {
          *       "type": "package",
-         *       "id": 1,
-         *       "kind": "cask",
-         *       "token": "visual-studio-code",
-         *       "packageName": "Visual Studio Code",
-         *       "version": null,
-         *       "rank30d": null,
-         *       "status": "machine",
-         *       "original": "Code editor with debugging and extensions",
-         *       "translated": "デバッグと拡張機能に対応したコードエディター",
-         *       "confidence": null,
-         *       "updatedAt": "2026-09-30T08:00:00Z",
-         *       "locale": "ja-JP",
-         *       "sourceLocale": "en-US"
-         *     }
-         */
-        TranslationQueueItem: {
-            /**
-             * @example package
-             * @enum {string}
-             */
-            type: "package" | "release";
-            /**
-             * Format: int64
-             * @description packageId for type=package; releaseId for type=release
-             * @example 1
-             */
-            id: number;
-            kind: components["schemas"]["PackageKind"];
-            /** @example visual-studio-code */
-            token: string;
-            /** @example Visual Studio Code */
-            packageName: string;
-            /** @example null */
-            version?: string | null;
-            /** @example null */
-            rank30d?: number | null;
-            status: components["schemas"]["TranslationStatus"];
-            /**
-             * @description Text in the object's source language, not necessarily English.
-             * @example null
-             */
-            original?: string | null;
-            /** @example null */
-            translated?: string | null;
-            /** @example null */
-            confidence?: number | null;
-            /**
-             * Format: date-time
-             * @example 2026-09-30T08:00:00Z
-             */
-            updatedAt?: string;
-            locale?: components["schemas"]["Locale"];
-            sourceLocale?: components["schemas"]["Locale"];
-        };
-        /**
-         * @example {
-         *       "type": "package",
          *       "ids": [
          *         1
          *       ]
@@ -14545,49 +14441,6 @@ export interface components {
             /** @example ok */
             msg: string;
             data?: components["schemas"]["AdminReleaseDetail"] | null;
-        };
-        /**
-         * @example {
-         *       "code": "0000",
-         *       "msg": "ok",
-         *       "data": {
-         *         "records": [
-         *           {
-         *             "type": "package",
-         *             "id": 1,
-         *             "kind": "cask",
-         *             "token": "visual-studio-code",
-         *             "packageName": "Visual Studio Code",
-         *             "version": null,
-         *             "rank30d": null,
-         *             "status": "machine",
-         *             "original": "Code editor with debugging and extensions",
-         *             "translated": "デバッグと拡張機能に対応したコードエディター",
-         *             "confidence": null,
-         *             "updatedAt": "2026-09-30T08:00:00Z",
-         *             "locale": "ja-JP",
-         *             "sourceLocale": "en-US"
-         *           }
-         *         ],
-         *         "current": 1,
-         *         "size": 24,
-         *         "total": 1
-         *       }
-         *     }
-         */
-        TranslationQueuePageResponse: {
-            code: components["schemas"]["Code"];
-            /** @example ok */
-            msg: string;
-            data?: {
-                records: components["schemas"]["TranslationQueueItem"][];
-                /** @example 1 */
-                current: number;
-                /** @example 24 */
-                size: number;
-                /** @example 1 */
-                total: number;
-            } | null;
         };
         /**
          * @example {
@@ -17847,29 +17700,6 @@ export interface components {
          *     }
          */
         TranslationObjectResponseResult: components["schemas"]["TranslationObjectResponse"] | components["schemas"]["BusinessErrorResponse"];
-        /**
-         * @description Omitted locales retranslates every enabled target language; source language is forbidden. Missing source text or paused automatic translation returns 1006.
-         * @example {
-         *       "ref": {
-         *         "entity": "package",
-         *         "id": 1
-         *       },
-         *       "locales": [
-         *         "en-US",
-         *         "ja-JP"
-         *       ]
-         *     }
-         */
-        ContentRetranslate: {
-            ref: components["schemas"]["ContentRef"];
-            /**
-             * @example [
-             *       "en-US",
-             *       "ja-JP"
-             *     ]
-             */
-            locales?: components["schemas"]["Locale"][];
-        };
         /**
          * @description Non-source languages only. For articles, prefer articleId to resolve the current published revision. Otherwise ref.id must be article_get published.id; ambiguous IDs and unpublished revisions are rejected. Agent edits become machine with the current source hash; human edits become manual. Agent translation wording, completeness and formatting are decided by the caller; field types and storage limits still apply.
          * @example {
@@ -28567,38 +28397,6 @@ export interface operations {
         };
         responses: {
             200: components["responses"]["Empty"];
-        };
-    };
-    listTranslationQueue: {
-        parameters: {
-            query: {
-                type: "package" | "release";
-                status?: components["schemas"]["TranslationStatus"];
-                current?: components["parameters"]["Current"];
-                size?: components["parameters"]["Size"];
-                /** @description Language for list summaries, related-object names and translation lists; overrides Accept-Language and defaults to en-US. i18n maps still return all existing languages. */
-                locale?: components["parameters"]["LocaleQuery"];
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    /**
-                     * @description Includes at least Origin and Accept-Language; preserves existing Vary values.
-                     * @example Origin, Accept-Language
-                     */
-                    Vary?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TranslationQueuePageResponseResult"];
-                };
-            };
         };
     };
     approveTranslations: {

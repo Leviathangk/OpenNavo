@@ -19,9 +19,9 @@ defineOptions({ name: 'ChangelogRelease' });
 type Row = RecordOf<'listAdminReleases'>;
 type TranslationStatus = Schemas['ReleaseTranslationStatus'];
 
-// Release list (07 §7.7): package, keyword, source, translation, hidden filters; translation drawer and retranslation (translation:review),
+// Release list (07 §7.7): package, keyword, source, translation, hidden filters; translation edits (translation:review),
 // and hide/show (changelog:release:edit).
-// No translation review (12): source, machine, manual, queued, failed, plus no-text/skipped states.
+// No translation review (12): source, machine, manual, pending, failed, plus no-text/skipped states.
 const STATUSES: TranslationStatus[] = ['none', 'source', 'machine', 'manual', 'pending', 'failed', 'skipped'];
 // editorial means our authored release notes (11 §3.2), not a scraped upstream source.
 const SOURCES = ['editorial', 'github_release', 'sparkle', 'webpage', 'manual'] as const;

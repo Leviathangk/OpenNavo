@@ -668,14 +668,6 @@ func (h *Handler) ApproveTranslations(ctx context.Context, request adminapi.Appr
 	return response[adminapi.ApproveTranslations200JSONResponse](data, err)
 }
 
-func (h *Handler) ListTranslationQueue(ctx context.Context, request adminapi.ListTranslationQueueRequestObject) (adminapi.ListTranslationQueueResponseObject, error) {
-	if h.Management == nil {
-		return nil, domain.Internal(nil)
-	}
-	data, err := h.manage(ctx, "ListTranslationQueue", request)
-	return response[adminapi.ListTranslationQueue200JSONResponse](data, err)
-}
-
 func (h *Handler) GetPackageChangelogSettings(ctx context.Context, request adminapi.GetPackageChangelogSettingsRequestObject) (adminapi.GetPackageChangelogSettingsResponseObject, error) {
 	if h.Management == nil {
 		return nil, domain.Internal(nil)

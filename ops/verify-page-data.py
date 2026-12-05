@@ -20,9 +20,11 @@ def task(name):
     e2e.command(['node', 'tooling/scripts/tasks/server.mjs', 'e2e-' + name], capture=False)
 
 
-def api(path, *, locale='zh-CN', body=None, token=None, **params):
+def api(path, *, locale='zh-CN', body=None, token=None, query_params=None, **params):
     if path.startswith('/api/v1/'):
         params['locale'] = locale
+    if query_params:
+        params.update(query_params)
     query = '?' + urllib.parse.urlencode(params) if params else ''
     headers = {'Content-Type': 'application/json'}
     if token:
@@ -215,9 +217,15 @@ def verify_roles_and_feedback():
         info = api('/admin-api/auth/getUserInfo', token=login['token'])
         assert info['roles'] == [role]
         if name == 'reviewer':
-            queue = api('/admin-api/translations/queue', token=login['token'], type='release')
-            assert {row['version'] for row in queue['records'] if row['token'] == 'visual-studio-code'} == {
-                '1.135.0', '1.134.0', '1.133.0'}
+            rows = api('/admin-api/translations', token=login['token'], entity='release',
+                       status='machine', size=100, query_params={'locale': 'zh-CN'})['records']
+            versions = set()
+            for row in rows:
+                release = api('/admin-api/releases/' + str(row['ref']['id']), token=login['token'])
+                if release['token'] == 'visual-studio-code':
+                    versions.add(release['version'])
+            # Fixture data may contain more machine-translated versions; require these samples.
+            assert {'1.135.0', '1.134.0', '1.133.0'} <= versions
     feedback = api('/api/v1/feedback', body={'type': 'wrong_info', 'packageKind': 'cask',
                    'packageToken': 'visual-studio-code', 'content': '完整页面数据核对的本地 E2E 反馈样本。',
                    'contact': 'e2e@opennavo.example', 'platform': 'web', 'website': ''})

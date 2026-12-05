@@ -61,7 +61,7 @@ def logins():
         '/search/synonyms': {'super', 'admin', 'editor', 'ops'},
         '/feedback': {'super', 'admin', 'editor', 'ops'},
         '/releases': {'super', 'admin', 'editor', 'reviewer', 'ops'},
-        '/translations/queue?type=release': {'super', 'admin', 'editor', 'reviewer'},
+        '/translations?entity=release': {'super', 'admin', 'editor', 'reviewer'},
         '/desktop-releases': {'super', 'admin', 'ops'},
         '/mirrors': {'super', 'admin', 'ops'},
         '/app-config': {'super', 'admin', 'ops'},
@@ -166,12 +166,19 @@ def translations(pid):
     # Verify enqueueing only; do not start workers or fetch external pages.
     for action in ('resolve', 'fetch'):
         api(root + '/changelog/' + action, method='POST', role='ops')
-    queue = api('/admin-api/translations/queue', role='reviewer', type='release')['records']
-    sample = next(row for row in queue if row['token'] == 'visual-studio-code')
-    fields(sample, 'original', 'translated', 'rank30d', 'version', 'status')
-    rid = sample['id']
+    translations = api('/admin-api/translations', role='reviewer', entity='release', locale='zh-CN',
+                       status='machine', size=100)['records']
+    sample = release = None
+    for row in translations:
+        candidate = api('/admin-api/releases/' + str(row['ref']['id']), role='reviewer')
+        if candidate['token'] == 'visual-studio-code':
+            sample, release = row, candidate
+            break
+    assert sample and release, 'machine-translated visual-studio-code release is missing'
+    fields(sample, 'ref', 'label', 'i18n', 'updatedAt')
+    assert sample['i18n']['zh-CN']['status'] == 'machine' and sample['i18n']['zh-CN']['fields'].get('summary')
+    rid = sample['ref']['id']
     rr = '/admin-api/releases/' + str(rid)
-    release = api(rr, role='reviewer')
     fields(release, 'sourceUrl', 'bodyMarkdown', 'i18n')
     assert len(release['i18n']) == 2 and not any(i['stale'] for i in release['i18n'])
     api('/admin-api/translations/approve', method='POST', role='reviewer', body={'type': 'release', 'ids': [rid]})
@@ -181,8 +188,6 @@ def translations(pid):
     api(rr, method='PUT', role='editor', body={'hidden': True, 'title': 'E2E 标题'})
     assert api(rr, role='reviewer')['hidden']
     api(rr, method='PUT', role='editor', body={'hidden': False})
-    api(rr + '/retranslate', method='POST', role='reviewer')
-    assert api(rr, role='reviewer')['translationStatus'] == 'pending'
 
 
 def configuration():

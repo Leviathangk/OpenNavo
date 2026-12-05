@@ -166,24 +166,22 @@ func TestE2EFixturesIdempotentSearchRolesReleasesAndSnapshot(t *testing.T) {
 	// Merge legacy pending-review data into machine; manually correct the three designated fixtures and leave the other three machine translations unchanged.
 	review := &management.Service{Store: st}
 	for index, version := range []string{"1.135.0", "1.134.0", "1.133.0"} {
-		queue, err := review.Execute(ctx, "ListTranslationQueue", management.Input{Params: map[string]any{"type": "release", "status": "machine"}})
-		require.NoError(t, err)
-		pending, ok := queue.(store.AdminPage)
-		require.True(t, ok)
-		require.Len(t, pending.Records, 6-index)
-		var item struct {
+		var pending []struct {
 			ID      int64
 			Version string
 		}
-		found := false
-		for _, raw := range pending.Records {
-			require.NoError(t, json.Unmarshal(raw, &item))
-			if item.Version == version {
-				found = true
+		require.NoError(t, st.DB.Raw(`SELECT r.id,r.version FROM release_i18n i JOIN releases r ON r.id=i.release_id JOIN packages p ON p.id=r.package_id WHERE i.status='machine' AND NOT r.hidden AND p.removed_at IS NULL`).Scan(&pending).Error)
+		require.Len(t, pending, 6-index)
+		item := struct {
+			ID      int64
+			Version string
+		}{}
+		for _, candidate := range pending {
+			if candidate.Version == version {
+				item = candidate
 				break
 			}
 		}
-		require.True(t, found)
 		require.Equal(t, version, item.Version)
 		_, err = review.Execute(ctx, "ApproveTranslations", management.Input{
 			Body: map[string]any{"type": "release", "ids": []any{float64(item.ID)}}, Actor: store.AuditActor{ID: &users[0].ID},

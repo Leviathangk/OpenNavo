@@ -1380,7 +1380,7 @@ class AdminReleasePageResponse(BaseModel):
     data: Data7 | None | MISSING = MISSING
 
 
-class Data9(BaseModel):
+class Data8(BaseModel):
     records: list[JobRun]
     current: Annotated[int, Field(examples=[1])]
     size: Annotated[int, Field(examples=[24])]
@@ -1390,7 +1390,7 @@ class Data9(BaseModel):
 class JobRunPageResponse(BaseModel):
     code: Code
     msg: Annotated[str, Field(examples=['ok'])]
-    data: Data9 | None | MISSING = MISSING
+    data: Data8 | None | MISSING = MISSING
 
 
 class JobRunResponse(BaseModel):
@@ -1405,7 +1405,7 @@ class QueueStatListResponse(BaseModel):
     data: list[QueueStat] | None | MISSING = MISSING
 
 
-class Data10(BaseModel):
+class Data9(BaseModel):
     records: list[QueryStat]
     current: Annotated[int, Field(examples=[1])]
     size: Annotated[int, Field(examples=[24])]
@@ -1415,10 +1415,10 @@ class Data10(BaseModel):
 class QueryStatPageResponse(BaseModel):
     code: Code
     msg: Annotated[str, Field(examples=['ok'])]
-    data: Data10 | None | MISSING = MISSING
+    data: Data9 | None | MISSING = MISSING
 
 
-class Data11(BaseModel):
+class Data10(BaseModel):
     records: list[Synonym]
     current: Annotated[int, Field(examples=[1])]
     size: Annotated[int, Field(examples=[24])]
@@ -1428,10 +1428,10 @@ class Data11(BaseModel):
 class SynonymPageResponse(BaseModel):
     code: Code
     msg: Annotated[str, Field(examples=['ok'])]
-    data: Data11 | None | MISSING = MISSING
+    data: Data10 | None | MISSING = MISSING
 
 
-class Data12(BaseModel):
+class Data11(BaseModel):
     records: list[Feedback]
     current: Annotated[int, Field(examples=[1])]
     size: Annotated[int, Field(examples=[24])]
@@ -1441,7 +1441,7 @@ class Data12(BaseModel):
 class FeedbackPageResponse(BaseModel):
     code: Code
     msg: Annotated[str, Field(examples=['ok'])]
-    data: Data12 | None | MISSING = MISSING
+    data: Data11 | None | MISSING = MISSING
 
 
 class FeedbackResponse(BaseModel):
@@ -1450,7 +1450,7 @@ class FeedbackResponse(BaseModel):
     data: Feedback | None | MISSING = MISSING
 
 
-class Data13(BaseModel):
+class Data12(BaseModel):
     records: list[Asset]
     current: Annotated[int, Field(examples=[1])]
     size: Annotated[int, Field(examples=[24])]
@@ -1460,7 +1460,7 @@ class Data13(BaseModel):
 class AssetPageResponse(BaseModel):
     code: Code
     msg: Annotated[str, Field(examples=['ok'])]
-    data: Data13 | None | MISSING = MISSING
+    data: Data12 | None | MISSING = MISSING
 
 
 class AssetResponse(BaseModel):
@@ -1475,7 +1475,7 @@ class AppConfigListResponse(BaseModel):
     data: list[AppConfigItem] | None | MISSING = MISSING
 
 
-class Data15(BaseModel):
+class Data14(BaseModel):
     records: list[AdminUser]
     current: Annotated[int, Field(examples=[1])]
     size: Annotated[int, Field(examples=[24])]
@@ -1485,7 +1485,7 @@ class Data15(BaseModel):
 class AdminUserPageResponse(BaseModel):
     code: Code
     msg: Annotated[str, Field(examples=['ok'])]
-    data: Data15 | None | MISSING = MISSING
+    data: Data14 | None | MISSING = MISSING
 
 
 class RoleListResponse(BaseModel):
@@ -1500,7 +1500,7 @@ class PermissionListResponse(BaseModel):
     data: list[Permission] | None | MISSING = MISSING
 
 
-class Data16(BaseModel):
+class Data15(BaseModel):
     records: list[AuditLog]
     current: Annotated[int, Field(examples=[1])]
     size: Annotated[int, Field(examples=[24])]
@@ -1510,7 +1510,7 @@ class Data16(BaseModel):
 class AuditLogPageResponse(BaseModel):
     code: Code
     msg: Annotated[str, Field(examples=['ok'])]
-    data: Data16 | None | MISSING = MISSING
+    data: Data15 | None | MISSING = MISSING
 
 
 class TranslationStatus(RootModel[Literal['source', 'machine', 'manual', 'pending', 'failed']]):
@@ -2030,14 +2030,6 @@ class EditorialNotesUpdate(RootModel[EditorialNotesWrite | EditorialNotesClear])
     root: Annotated[EditorialNotesWrite | EditorialNotesClear, Field(description='Only recorded Cask versions are allowed. A full build version (0.1,49) writes or clears the notes that build owns; a base version (0.1, or any version without a build comma) writes or clears the note shared by builds without notes of their own. Neither scope changes the other, so writing the newest build never touches older builds. One editorial per scope. Omitting publishedAt preserves the existing release date; new notes have no release date unless supplied. Explicit null clears the date. Year 0001 and invalid dates are rejected; ingestion time is never used as a release date. clear=true deletes every editorial language, checks deletion allowance and saves restorable revisions; no editorial returns 1002. Historical notes remain available as fallback after clearing.', examples=[{'sourceLocale': 'zh-CN', 'summary': '改善窗口管理体验', 'sections': [{'area': '改进', 'items': ['改善窗口管理体验。']}], 'bodyMarkdown': '## 改进\n\n改善窗口管理体验。'}])]
 
 
-class ContentRetranslate(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    ref: ContentRef
-    locales: Annotated[list[Locale] | MISSING, Field(examples=[['en-US', 'ja-JP']], max_length=5, min_length=1)] = MISSING
-
-
 class TranslationFix(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -2087,7 +2079,7 @@ class GlossaryTerm(BaseModel):
     updatedAt: Annotated[AwareDatetime, Field(examples=['2026-10-07T08:00:00+00:00'])]
 
 
-class Data18(BaseModel):
+class Data17(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
@@ -2103,7 +2095,7 @@ class GlossaryResponse(BaseModel):
     )
     code: Code
     msg: Annotated[str, Field(examples=['ok'], max_length=200)]
-    data: Data18
+    data: Data17
 
 
 class GlossaryResponseResult(RootModel[GlossaryResponse | BusinessErrorResponse]):
@@ -2635,7 +2627,7 @@ class CatalogActivity(BaseModel):
     webUrl: Annotated[AnyUrl | None, Field(examples=[None])]
 
 
-class Data19(BaseModel):
+class Data18(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
@@ -2652,7 +2644,7 @@ class CatalogActivityResponse(BaseModel):
     )
     code: Code
     msg: Annotated[str, Field(examples=['ok'], max_length=200)]
-    data: Data19
+    data: Data18
 
 
 class CatalogActivityResponseResult(RootModel[CatalogActivityResponse | BusinessErrorResponse]):
@@ -2751,7 +2743,7 @@ class AgentClientResponseResult(RootModel[AgentClientResponse | BusinessErrorRes
     root: Annotated[AgentClientResponse | BusinessErrorResponse, Field(examples=[{'code': '0000', 'msg': 'ok', 'data': {'id': 1, 'userId': 6, 'name': 'Hermes · 家里电脑', 'notes': '负责人日常运营代理', 'enabled': True, 'activeTokenCount': 1, 'lastUsedAt': '2026-10-07T08:00:00+00:00', 'lastUsedIp': '192.0.2.1', 'createdAt': '2026-10-07T08:00:00+00:00', 'updatedAt': '2026-10-07T08:00:00+00:00'}}])]
 
 
-class Data20(BaseModel):
+class Data19(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
@@ -2767,7 +2759,7 @@ class AgentClientsResponse(BaseModel):
     )
     code: Code
     msg: Annotated[str, Field(examples=['ok'], max_length=200)]
-    data: Data20
+    data: Data19
 
 
 class AgentClientsResponseResult(RootModel[AgentClientsResponse | BusinessErrorResponse]):
@@ -2829,7 +2821,7 @@ class AgentTokenCreated(BaseModel):
     plaintext: Annotated[str, Field(description='Returned only once at creation. Prism contains invalid demo text, never real credentials. Lists, logs, audit and introspection never return this field.', examples=['MOCK_ONLY_NOT_A_VALID_AGENT_TOKEN'], max_length=200)]
 
 
-class Data21(BaseModel):
+class Data20(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
@@ -2845,7 +2837,7 @@ class AgentTokensResponse(BaseModel):
     )
     code: Code
     msg: Annotated[str, Field(examples=['ok'], max_length=200)]
-    data: Data21
+    data: Data20
 
 
 class AgentTokensResponseResult(RootModel[AgentTokensResponse | BusinessErrorResponse]):
@@ -2966,7 +2958,7 @@ class ContentRevision(BaseModel):
     requiredPermissions: Annotated[list[RequiredPermission], Field(examples=[['catalog:package:edit']])]
 
 
-class Data22(BaseModel):
+class Data21(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
@@ -2982,7 +2974,7 @@ class ContentRevisionsResponse(BaseModel):
     )
     code: Code
     msg: Annotated[str, Field(examples=['ok'], max_length=200)]
-    data: Data22
+    data: Data21
 
 
 class ContentRevisionsResponseResult(RootModel[ContentRevisionsResponse | BusinessErrorResponse]):
@@ -3054,7 +3046,7 @@ class TrashItem(BaseModel):
     affectedUrls: Annotated[list[AnyUrl], Field(examples=[['https://opennavo.example/zh/collections/new-mac']])]
 
 
-class Data23(BaseModel):
+class Data22(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
@@ -3070,7 +3062,7 @@ class TrashResponse(BaseModel):
     )
     code: Code
     msg: Annotated[str, Field(examples=['ok'], max_length=200)]
-    data: Data23
+    data: Data22
 
 
 class TrashResponseResult(RootModel[TrashResponse | BusinessErrorResponse]):
@@ -3113,7 +3105,7 @@ class AgentCall(BaseModel):
     createdAt: Annotated[AwareDatetime, Field(examples=['2026-10-07T08:00:00+00:00'])]
 
 
-class Data24(BaseModel):
+class Data23(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
@@ -3129,7 +3121,7 @@ class AgentCallsResponse(BaseModel):
     )
     code: Code
     msg: Annotated[str, Field(examples=['ok'], max_length=200)]
-    data: Data24
+    data: Data23
 
 
 class AgentCallsResponseResult(RootModel[AgentCallsResponse | BusinessErrorResponse]):
@@ -3175,7 +3167,7 @@ class TranslationLog(BaseModel):
     createdAt: Annotated[AwareDatetime, Field(examples=['2026-10-07T08:00:00+00:00'])]
 
 
-class Data25(BaseModel):
+class Data24(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
@@ -3191,7 +3183,7 @@ class TranslationLogsResponse(BaseModel):
     )
     code: Code
     msg: Annotated[str, Field(examples=['ok'], max_length=200)]
-    data: Data25
+    data: Data24
 
 
 class TranslationLogsResponseResult(RootModel[TranslationLogsResponse | BusinessErrorResponse]):
@@ -3240,7 +3232,7 @@ class AdminCatalogVersion(BaseModel):
     historicalReleaseId: Annotated[int | None, Field(examples=[None], ge=0)]
 
 
-class Data26(BaseModel):
+class Data25(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
@@ -3256,7 +3248,7 @@ class AdminCatalogVersionsResponse(BaseModel):
     )
     code: Code
     msg: Annotated[str, Field(examples=['ok'], max_length=200)]
-    data: Data26
+    data: Data25
 
 
 class AdminCatalogVersionsResponseResult(RootModel[AdminCatalogVersionsResponse | BusinessErrorResponse]):
@@ -3629,7 +3621,7 @@ class DeveloperPickRequest(BaseModel):
     active: bool | MISSING = MISSING
 
 
-class Data28(BaseModel):
+class Data27(BaseModel):
     packageId: int | MISSING = MISSING
     active: bool | MISSING = MISSING
 
@@ -3637,7 +3629,7 @@ class Data28(BaseModel):
 class DeveloperPickResponse(BaseModel):
     code: str
     msg: str
-    data: Data28 | None | MISSING = MISSING
+    data: Data27 | None | MISSING = MISSING
 
 
 class GetTranslationsSourceInput(BaseModel):
@@ -5529,23 +5521,6 @@ class AdminReleaseDetail(AdminRelease):
     i18n: list[ReleaseI18nView]
 
 
-class TranslationQueueItem(BaseModel):
-    type: Annotated[Literal['package', 'release'], Field(examples=['package'])]
-    id: Annotated[int, Field(description='packageId for type=package; releaseId for type=release', examples=[1])]
-    kind: PackageKind
-    token: Annotated[str, Field(examples=['visual-studio-code'])]
-    packageName: Annotated[str, Field(examples=['Visual Studio Code'])]
-    version: Annotated[str | None | MISSING, Field(examples=[None])] = MISSING
-    rank30d: Annotated[int | None | MISSING, Field(examples=[None])] = MISSING
-    status: TranslationStatus
-    original: Annotated[str | None | MISSING, Field(description="Text in the object's source language, not necessarily English.", examples=[None])] = MISSING
-    translated: Annotated[str | None | MISSING, Field(examples=[None])] = MISSING
-    confidence: Annotated[float | None | MISSING, Field(examples=[None])] = MISSING
-    updatedAt: Annotated[AwareDatetime | MISSING, Field(examples=['2026-09-30T08:00:00+00:00'])] = MISSING
-    locale: Locale | MISSING = MISSING
-    sourceLocale: Locale | MISSING = MISSING
-
-
 class DesktopRelease(BaseModel):
     revision: Annotated[int | MISSING, Field(description='Management read revision to send as X-Expected-Revision for edits.', examples=[0], ge=0)] = MISSING
     id: Annotated[int, Field(examples=[1])]
@@ -5686,20 +5661,7 @@ class AdminReleaseResponse(BaseModel):
     data: AdminReleaseDetail | None | MISSING = MISSING
 
 
-class Data8(BaseModel):
-    records: list[TranslationQueueItem]
-    current: Annotated[int, Field(examples=[1])]
-    size: Annotated[int, Field(examples=[24])]
-    total: Annotated[int, Field(examples=[1])]
-
-
-class TranslationQueuePageResponse(BaseModel):
-    code: Code
-    msg: Annotated[str, Field(examples=['ok'])]
-    data: Data8 | None | MISSING = MISSING
-
-
-class Data14(BaseModel):
+class Data13(BaseModel):
     records: list[DesktopRelease]
     current: Annotated[int, Field(examples=[1])]
     size: Annotated[int, Field(examples=[24])]
@@ -5709,7 +5671,7 @@ class Data14(BaseModel):
 class DesktopReleasePageResponse(BaseModel):
     code: Code
     msg: Annotated[str, Field(examples=['ok'])]
-    data: Data14 | None | MISSING = MISSING
+    data: Data13 | None | MISSING = MISSING
 
 
 class DesktopReleaseResponse(BaseModel):
@@ -5783,7 +5745,7 @@ class TranslationObject(BaseModel):
     updatedAt: Annotated[AwareDatetime, Field(examples=['2026-10-07T08:00:00+00:00'])]
 
 
-class Data17(BaseModel):
+class Data16(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
@@ -5799,7 +5761,7 @@ class TranslationObjectsResponse(BaseModel):
     )
     code: Code
     msg: Annotated[str, Field(examples=['ok'], max_length=200)]
-    data: Data17
+    data: Data16
 
 
 class TranslationObjectsResponseResult(RootModel[TranslationObjectsResponse | BusinessErrorResponse]):
@@ -5865,7 +5827,7 @@ class LinkPackageResponse(BaseModel):
     data: LinkPackage
 
 
-class Data27(BaseModel):
+class Data26(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
@@ -5881,7 +5843,7 @@ class LinkPackageListResponse(BaseModel):
     )
     code: str
     msg: str
-    data: Data27
+    data: Data26
 
 
 class WriteTranslationsInput(BaseModel):
@@ -6142,10 +6104,6 @@ class MirrorListResponseResult(RootModel[MirrorListResponse | BusinessErrorRespo
 
 class ScreenshotListResponseResult(RootModel[ScreenshotListResponse | BusinessErrorResponse]):
     root: Annotated[ScreenshotListResponse | BusinessErrorResponse, Field(examples=[{'code': '0000', 'msg': 'ok', 'data': [{'id': 1, 'assetId': 1, 'url': 'https://cdn.opennavo.example/icons/cask/visual-studio-code/local-256.png', 'width': None, 'height': None, 'sort': 0, 'theme': 'dark', 'i18n': {'en-US': {'caption': 'The code editor workspace', 'status': 'source', 'sourceLocale': 'en-US', 'sourceHash': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'model': None, 'translatedAt': None}, 'zh-CN': {'caption': '代码编辑工作区', 'status': 'machine', 'sourceLocale': 'en-US', 'sourceHash': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'model': 'gpt-6-luna', 'translatedAt': '2026-10-06T00:00:00+00:00'}, 'ja-JP': {'caption': 'コード編集ワークスペース', 'status': 'machine', 'sourceLocale': 'en-US', 'sourceHash': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'model': 'gpt-6-luna', 'translatedAt': '2026-10-06T00:00:00+00:00'}, 'es-ES': {'caption': 'El espacio de edición de código', 'status': 'machine', 'sourceLocale': 'en-US', 'sourceHash': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'model': 'gpt-6-luna', 'translatedAt': '2026-10-06T00:00:00+00:00'}, 'pt-BR': {'caption': 'O espaço de edição de código', 'status': 'machine', 'sourceLocale': 'en-US', 'sourceHash': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'model': 'gpt-6-luna', 'translatedAt': '2026-10-06T00:00:00+00:00'}, 'ru-RU': {'caption': 'Рабочая область редактора кода', 'status': 'machine', 'sourceLocale': 'en-US', 'sourceHash': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'model': 'gpt-6-luna', 'translatedAt': '2026-10-06T00:00:00+00:00'}}, 'sourceLocale': 'en-US'}]}])]
-
-
-class TranslationQueuePageResponseResult(RootModel[TranslationQueuePageResponse | BusinessErrorResponse]):
-    root: Annotated[TranslationQueuePageResponse | BusinessErrorResponse, Field(examples=[{'code': '0000', 'msg': 'ok', 'data': {'records': [{'type': 'package', 'id': 1, 'kind': 'cask', 'token': 'visual-studio-code', 'packageName': 'Visual Studio Code', 'version': None, 'rank30d': None, 'status': 'machine', 'original': 'Code editor with debugging and extensions', 'translated': 'デバッグと拡張機能に対応したコードエディター', 'confidence': None, 'updatedAt': '2026-09-30T08:00:00+00:00', 'locale': 'ja-JP', 'sourceLocale': 'en-US'}], 'current': 1, 'size': 24, 'total': 1}}])]
 
 
 class AssetUploadTicketResponseResult(RootModel[AssetUploadTicketResponse | BusinessErrorResponse | AgentDryRunResponse]):

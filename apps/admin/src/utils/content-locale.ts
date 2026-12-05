@@ -54,7 +54,7 @@ export function pickLocalized<T>(map: LocalizedMap<T>, ...prefer: (ContentLocale
   return undefined;
 }
 
-/** Translation status colors (12: no review; source / machine / manually corrected / queued / failed only). */
+/** Translation status colors (12: no review; source / machine / manually corrected / pending / failed). */
 export const TRANSLATION_STATUS_TAG = {
   none: 'default',
   source: 'success',

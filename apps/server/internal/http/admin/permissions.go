@@ -142,7 +142,6 @@ var Permissions = map[string]string{
 	"GET /admin-api/releases/:id":                              "catalog:package:view",
 	"PUT /admin-api/releases/:id":                              "changelog:release:edit",
 	"PUT /admin-api/releases/:id/i18n/:locale":                 "translation:review",
-	"GET /admin-api/translations/queue":                        "translation:review",
 	"POST /admin-api/translations/approve":                     "translation:review",
 	"GET /admin-api/jobs/runs":                                 "ops:job:view",
 	"GET /admin-api/jobs/runs/:id":                             "ops:job:view",
