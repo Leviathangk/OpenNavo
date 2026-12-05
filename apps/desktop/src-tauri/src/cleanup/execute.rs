@@ -647,6 +647,7 @@ impl Engine {
                 grace: Duration::from_secs(3),
                 cache_dir: None,
                 download_total: None,
+                shared_cache: None,
             },
             |_, _| {},
         )?;
@@ -1292,6 +1293,7 @@ async fn run_brew(
         grace: Duration::from_secs(3),
         cache_dir: None,
         download_total: None,
+        shared_cache: None,
     };
     let engine = engine.clone();
     let item = item.clone();

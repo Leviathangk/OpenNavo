@@ -134,6 +134,7 @@ describe('Rollback entries in history', () => {
     trigger: 'manual',
     state: code === 'E_APP_RUNNING' ? 'canceled' : 'failed',
     phase: null,
+    download: 'pending',
     percent: null,
     bytesDone: null,
     bytesTotal: null,

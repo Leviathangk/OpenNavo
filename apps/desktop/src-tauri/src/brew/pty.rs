@@ -30,6 +30,48 @@ pub struct Execution {
     pub grace: Duration,
     pub cache_dir: Option<PathBuf>,
     pub download_total: Option<u64>,
+    /// Processes writing the same shared Homebrew cache. `None` for a task-private cache, where every byte belongs
+    /// to this task; the security step clears it when it switches an execution to that private cache.
+    pub shared_cache: Option<Arc<SharedCache>>,
+}
+/// Shared-cache writers. Registration updates the start marker and the active count together, and `started` grows
+/// whenever an execution begins, so a sampling task notices an overlapping download even when it starts and ends
+/// between two samples.
+#[derive(Default)]
+pub struct SharedCache {
+    state: std::sync::Mutex<SharedCacheState>,
+}
+#[derive(Default, Clone, Copy)]
+struct SharedCacheState {
+    started: usize,
+    active: usize,
+}
+impl SharedCache {
+    /// Registers a writer; returns its start marker and whether another writer was already active.
+    fn register(&self) -> (usize, bool) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.started += 1;
+        state.active += 1;
+        (state.started, state.active > 1)
+    }
+    /// The number of writers that have ever started; it only grows, so a change means a writer appeared.
+    fn started(&self) -> usize {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).started
+    }
+}
+/// Counts a shared-cache download for as long as the process runs, however it ends.
+struct SharedDownload(Arc<SharedCache>);
+impl SharedDownload {
+    fn new(shared: &Arc<SharedCache>) -> (Self, usize, bool) {
+        let (started, overlapping) = shared.register();
+        (Self(shared.clone()), started, overlapping)
+    }
+}
+impl Drop for SharedDownload {
+    fn drop(&mut self) {
+        let mut state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.active = state.active.saturating_sub(1);
+    }
 }
 #[derive(Debug)]
 pub struct Outcome {
@@ -123,6 +165,14 @@ pub fn execute(
     mut request: Execution,
     mut callback: impl FnMut(&[String], &Progress),
 ) -> Result<Outcome, AppError> {
+    let mut shared_started = 0;
+    let mut attribution_lost = false;
+    let _shared = request.shared_cache.as_ref().map(|shared| {
+        let (guard, started, overlapping) = SharedDownload::new(shared);
+        shared_started = started;
+        attribution_lost = overlapping;
+        guard
+    });
     if request.cancel.load(Ordering::Acquire) {
         return Ok(Outcome {
             code: 130,
@@ -235,15 +285,35 @@ pub fn execute(
             }
         }
         if last_sample.elapsed() >= Duration::from_millis(500) {
+            let shared = request.shared_cache.as_ref();
+            // Any other execution that started since this one began may have written `.incomplete` files into the
+            // same cache, even if it already ended; once bytes cannot be attributed they are not for this run.
+            if shared.is_some_and(|shared| shared.started() > shared_started) {
+                attribution_lost = true;
+            }
             if let Some(cache) = &request.cache_dir {
-                let measured = incomplete_bytes(cache, spawned, &mut observed_downloads);
-                // Unobserved files may mean cache hits or downloads faster than sampling; never display unknown size as 0 B.
-                bytes = (measured > 0).then_some(measured);
-                speed = Some(
-                    ((measured.saturating_sub(last_bytes)) as f64
-                        / last_sample.elapsed().as_secs_f64()) as u64,
-                );
-                last_bytes = measured;
+                if attribution_lost {
+                    bytes = None;
+                    speed = None;
+                } else {
+                    let measured = incomplete_bytes(cache, spawned, &mut observed_downloads);
+                    // Another download may have started while the walk read the cache, and its files may be in
+                    // `measured`; check again afterwards and throw the sample away if so.
+                    if shared.is_some_and(|shared| shared.started() > shared_started) {
+                        attribution_lost = true;
+                        bytes = None;
+                        speed = None;
+                    } else {
+                        // Unobserved files may mean cache hits or downloads faster than sampling; never display unknown size as 0 B.
+                        bytes = (measured > 0).then_some(measured);
+                        speed = Some(
+                            ((measured.saturating_sub(last_bytes)) as f64
+                                / last_sample.elapsed().as_secs_f64())
+                                as u64,
+                        );
+                        last_bytes = measured;
+                    }
+                }
             }
             last_sample = Instant::now();
         }
@@ -371,6 +441,103 @@ mod tests {
     }
 
     #[test]
+    fn shared_cache_bytes_are_hidden_while_another_download_runs() {
+        // `others` counts downloads already running; `execute` adds this one to the same cache writer set.
+        let run = |others: usize| {
+            let dir = tempfile::tempdir().expect("temporary directory");
+            let cache = dir.path().join("cache");
+            let downloads_dir = cache.join("downloads");
+            std::fs::create_dir_all(&downloads_dir).expect("cache directory");
+            let partial = downloads_dir.join("app.dmg.incomplete");
+            let shared = Arc::new(SharedCache::default());
+            shared.state.lock().expect("state").active = others;
+            let request = Execution {
+                executable: PathBuf::from("/bin/sh"),
+                args: vec![
+                    "-c".into(),
+                    // The path travels as an argument, so spaces in TMPDIR cannot break the redirect.
+                    "printf x > \"$1\"; sleep 1.2".into(),
+                    "opennavo-test".into(),
+                    partial.to_string_lossy().into(),
+                ],
+                env: BTreeMap::from([("PATH".into(), "/usr/bin:/bin".into())]),
+                log_path: dir.path().join("run.log"),
+                op: TaskOp::Upgrade,
+                cancel: Arc::new(AtomicBool::new(false)),
+                grace: Duration::from_millis(100),
+                cache_dir: Some(cache),
+                download_total: Some(100),
+                shared_cache: Some(shared),
+            };
+            let mut reported = vec![];
+            execute(request, |_, progress| reported.push(progress.bytes)).unwrap();
+            reported
+        };
+        // Another process writes the same cache: the `.incomplete` files cannot be told apart, so no byte total.
+        assert!(run(1).iter().all(Option::is_none));
+        // Alone in the cache, the same download reports the bytes it measures.
+        assert!(run(0).iter().any(Option::is_some));
+    }
+
+    #[test]
+    fn a_download_that_ended_between_samples_still_blocks_attribution() {
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let cache = dir.path().join("cache");
+        let downloads_dir = cache.join("downloads");
+        std::fs::create_dir_all(&downloads_dir).expect("cache directory");
+        let partial = downloads_dir.join("app.dmg.incomplete");
+        let ready = dir.path().join("ready");
+        let go = dir.path().join("go");
+        let shared = Arc::new(SharedCache::default());
+        let request = Execution {
+            executable: PathBuf::from("/bin/sh"),
+            args: vec![
+                "-c".into(),
+                // Announce the download, wait until the test registered the overlap, then write the cache file.
+                "touch \"$2\"; while [ ! -f \"$3\" ]; do sleep 0.01; done; printf x > \"$1\"; sleep 1.2"
+                    .into(),
+                "opennavo-test".into(),
+                partial.to_string_lossy().into(),
+                ready.to_string_lossy().into(),
+                go.to_string_lossy().into(),
+            ],
+            env: BTreeMap::from([("PATH".into(), "/usr/bin:/bin".into())]),
+            log_path: dir.path().join("run.log"),
+            op: TaskOp::Upgrade,
+            cancel: Arc::new(AtomicBool::new(false)),
+            grace: Duration::from_millis(100),
+            cache_dir: Some(cache),
+            download_total: Some(100),
+            shared_cache: Some(shared.clone()),
+        };
+        let reported = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = reported.clone();
+        let worker = std::thread::spawn(move || {
+            execute(request, |_, progress| {
+                sink.lock().expect("reported").push(progress.bytes)
+            })
+            .unwrap();
+        });
+        // `execute` registers its writer before spawning, so once the child announces itself a later start is a
+        // real overlap. It ends immediately, and its bytes must still be excluded from this task.
+        let wait_start = Instant::now();
+        while !ready.exists() {
+            assert!(wait_start.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        shared.state.lock().expect("state").started += 1;
+        std::fs::write(&go, b"go").expect("release the download");
+        worker.join().expect("worker");
+        assert!(
+            reported
+                .lock()
+                .expect("reported")
+                .iter()
+                .all(Option::is_none)
+        );
+    }
+
+    #[test]
     fn homebrew7_pty_does_not_reset_downloads_while_installing() {
         use crate::model::TaskPhase;
         let dir = tempfile::tempdir().expect("temporary directory");
@@ -391,6 +558,7 @@ mod tests {
             grace: Duration::from_millis(100),
             cache_dir: Some(cache),
             download_total: Some(100),
+            shared_cache: None,
         };
         let mut previous = None;
         let mut installing_seen = false;
@@ -452,6 +620,7 @@ mod tests {
                 grace: Duration::from_millis(100),
                 cache_dir: None,
                 download_total: None,
+                shared_cache: None,
             };
             let log_path = request.log_path.clone();
             let mut lines = Vec::new();
@@ -490,6 +659,7 @@ mod tests {
             grace: Duration::from_millis(50),
             cache_dir: None,
             download_total: None,
+            shared_cache: None,
         };
         let mark = cancel.clone();
         thread::spawn(move || {
@@ -522,6 +692,7 @@ mod tests {
             grace: Duration::from_millis(50),
             cache_dir: None,
             download_total: None,
+            shared_cache: None,
         };
         let mut cancel_started = None;
         let result = execute(request, |lines, _| {

@@ -13,6 +13,8 @@ export interface OnTaskPackage {
   name: string;
   src?: string | null;
   accent?: string | null;
+  /** What this queued item is doing, e.g. downloaded and waiting to install. */
+  status?: string;
 }
 
 export interface OnTaskCardProps {
@@ -108,7 +110,10 @@ const hasStats = computed(() => Boolean(props.transferred || props.total || prop
 
     <OnLogViewer v-if="log.length && logExpanded" class="mt-12px" :lines="log" :tail="5" />
 
-    <div v-if="queue.length" class="mt-10px flex items-center gap-8px text-12px text-ink-tertiary">
+    <div
+      v-if="queue.length"
+      class="mt-10px flex flex-wrap items-center gap-x-8px gap-y-6px text-12px text-ink-tertiary"
+    >
       <span class="shrink-0">{{ messages.task.queued }}</span>
       <span
         v-for="item in queue"
@@ -124,6 +129,7 @@ const hasStats = computed(() => Boolean(props.transferred || props.total || prop
           :size="20"
         />
         {{ item.name }}
+        <span v-if="item.status" class="text-ink-tertiary">· {{ item.status }}</span>
       </span>
       <span v-if="queueNote" class="ml-auto truncate pl-12px">{{ queueNote }}</span>
     </div>

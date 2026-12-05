@@ -1,6 +1,7 @@
 mod history;
 mod native;
 mod plan;
+mod prefetch;
 use crate::{
     AppError,
     brew::{
@@ -69,6 +70,11 @@ pub struct TaskQueue {
     retry_delay: Duration,
     extra_env: Mutex<BTreeMap<String, String>>,
     installer_url: Mutex<Option<String>>,
+    /// Downloads started ahead of a queued cask upgrade (06 §6.3), keyed by task id.
+    prefetches: Mutex<HashMap<String, prefetch::Prefetch>>,
+    prefetch_wake: Notify,
+    /// Brew processes currently writing Homebrew's shared cache; pty sampling is only attributable when one runs.
+    shared_cache: Arc<crate::brew::pty::SharedCache>,
 }
 impl TaskQueue {
     pub fn new(
@@ -103,6 +109,8 @@ impl TaskQueue {
         *security.admin.write().map_err(poison)? = Some(Arc::new(
             crate::security::admin::NativeActions(uninstall_engine.clone()),
         ));
+        // Install caches exist only while their task runs; nothing here outlives a restart (including a crash).
+        security.clear_install_cache();
         Ok(Arc::new(Self {
             security,
             enqueue_gate: Mutex::new(()),
@@ -137,6 +145,9 @@ impl TaskQueue {
             retry_delay: Duration::from_secs(30),
             extra_env: Mutex::new(BTreeMap::new()),
             installer_url: Mutex::new(None),
+            prefetches: Mutex::new(HashMap::new()),
+            prefetch_wake: Notify::new(),
+            shared_cache: Arc::new(crate::brew::pty::SharedCache::default()),
         }))
     }
     pub fn set_completion(&self, hook: Completion) -> Result<(), AppError> {
@@ -150,6 +161,10 @@ impl TaskQueue {
         let queue = self.clone();
         tauri::async_runtime::spawn(async move {
             queue.run().await;
+        });
+        let prefetch = self.clone();
+        tauri::async_runtime::spawn(async move {
+            prefetch.prefetch_loop().await;
         });
     }
     pub fn settings(&self) -> Result<Settings, AppError> {
@@ -329,6 +344,7 @@ impl TaskQueue {
                 let task = existing.clone();
                 drop(tasks);
                 self.wake.notify_one();
+                self.prefetch_wake.notify_one();
                 return Ok(task);
             }
         }
@@ -351,6 +367,7 @@ impl TaskQueue {
             trigger,
             state: TaskState::Queued,
             phase: None,
+            download: TaskDownload::default(),
             percent: None,
             bytes_done: None,
             bytes_total: None,
@@ -414,6 +431,7 @@ impl TaskQueue {
         drop(tasks);
         (self.sink)(CoreEvent::Task(Box::new(task.clone())));
         self.wake.notify_one();
+        self.prefetch_wake.notify_one();
         Ok(task)
     }
     pub fn enqueue_many(
@@ -465,25 +483,60 @@ impl TaskQueue {
             .cloned()
             .collect())
     }
+    /// Whether work this queue started is still running: an executing task, or a download-ahead worker whose process
+    /// has not exited yet. The quit path waits on both so a canceled prefetch cannot outlive the app.
+    pub fn work_running(&self) -> bool {
+        let running = self
+            .tasks
+            .lock()
+            .map(|tasks| tasks.iter().any(|task| task.state == TaskState::Running))
+            .unwrap_or(false);
+        running
+            || self
+                .prefetches
+                .lock()
+                .map(|prefetches| {
+                    prefetches
+                        .values()
+                        .any(|prefetch| prefetch.gate.try_lock().is_err())
+                })
+                .unwrap_or(false)
+    }
     pub fn cancel(&self, id: &str) -> Result<(), AppError> {
         let mut tasks = self.tasks.lock().map_err(poison)?;
-        let task = tasks
-            .iter_mut()
+        let queued = tasks
+            .iter()
             .find(|t| t.id == id)
-            .ok_or_else(|| AppError::new("E_INVALID_ARG", "unknown_task"))?;
-        if task.state == TaskState::Queued {
+            .ok_or_else(|| AppError::new("E_INVALID_ARG", "unknown_task"))?
+            .state
+            == TaskState::Queued;
+        let canceled = if queued {
+            let task = tasks
+                .iter_mut()
+                .find(|t| t.id == id)
+                .ok_or_else(|| AppError::new("E_INVALID_ARG", "unknown_task"))?;
             task.state = TaskState::Canceled;
             task.finished_at = Some(chrono::Utc::now().timestamp_millis());
             self.database.save_task(task)?;
             let task = task.clone();
             tasks.retain(|item| item.id != id);
-            drop(tasks);
+            Some(task)
+        } else {
+            if let Some(control) = self.controls.lock().map_err(poison)?.get(id) {
+                control.cancel.store(true, Ordering::Release);
+                control.notify.notify_one();
+            }
+            None
+        };
+        drop(tasks);
+        if let Some(task) = canceled {
             (self.sink)(CoreEvent::Task(Box::new(task)));
-        } else if task.state == TaskState::Running
-            && let Some(control) = self.controls.lock().map_err(poison)?.get(id)
-        {
-            control.cancel.store(true, Ordering::Release);
-            control.notify.notify_one();
+        }
+        // A queued task never installs, so its download-ahead stops and whatever it cached goes away. A running
+        // task owns its cache until it stops; the prefetch only stops.
+        let running_prefetch = self.abort_prefetch(id);
+        if queued && !running_prefetch {
+            let _ = self.security.discard_install_cache(id);
         }
         Ok(())
     }
@@ -524,7 +577,13 @@ impl TaskQueue {
                 control.notify.notify_one();
             }
         }
+        if let Ok(prefetches) = self.prefetches.lock() {
+            for prefetch in prefetches.values() {
+                prefetch.cancel.store(true, Ordering::Release);
+            }
+        }
         self.wake.notify_one();
+        self.prefetch_wake.notify_one();
         self.security.shutdown();
     }
     pub fn prepare_exit(&self) -> Result<QuitRequested, AppError> {
@@ -646,6 +705,12 @@ impl TaskQueue {
         }
         task.state = TaskState::Running;
         task.phase = Some(TaskPhase::Preparing);
+        // A download-ahead belongs to the queued state; the task's own progress starts clean when it runs.
+        task.download = TaskDownload::Pending;
+        task.percent = None;
+        task.bytes_done = None;
+        task.bytes_total = None;
+        task.speed_bps = None;
         task.started_at = Some(chrono::Utc::now().timestamp_millis());
         self.controls.lock().map_err(poison)?.insert(
             task.id.clone(),
@@ -656,6 +721,7 @@ impl TaskQueue {
         );
         self.database.save_task(task)?;
         (self.sink)(CoreEvent::Task(Box::new(task.clone())));
+        self.prefetch_wake.notify_one();
         Ok(Some(task.clone()))
     }
     fn progress(
@@ -708,6 +774,163 @@ impl TaskQueue {
         .ok()?;
         Some(crate::library::display_name(item.as_ref(), &token, locale))
     }
+    /// The brew execution a task would run, with the same arguments and environment its install uses. The
+    /// download-ahead prefetches through this so a queued cask upgrade downloads into the cache its install reuses.
+    async fn brew_request(
+        &self,
+        task: &Task,
+        settings: &Settings,
+        cancel: &Arc<AtomicBool>,
+    ) -> Result<Execution, AppError> {
+        let brew = locate::locate(settings).await?;
+        let cache = locate::read(&brew, settings, crate::brew::args::ReadOp::Cache, None)
+            .await
+            .ok()
+            .map(PathBuf::from);
+        let args = if let Some(plan) = self.install_plan(task)? {
+            // Execute exactly the immutable snapshot that was reviewed, including aliases and options.
+            plan.args().to_vec()
+        } else {
+            if task.op == TaskOp::Install
+                && matches!(task.trigger, TaskTrigger::Deeplink | TaskTrigger::Mcp)
+            {
+                return Err(AppError::new(
+                    "E_CONFIRMATION_MISMATCH",
+                    "install_plan_missing",
+                ));
+            }
+            // Legacy UI tasks may lack snapshots. Upgrades/reinstalls retain the installed source and reject conflicts.
+            let catalog_cask = match &task.target {
+                Some(target) if target.kind == Kind::Cask => {
+                    let database = self.database.clone();
+                    let token = target.token.clone();
+                    crate::blocking(move || crate::catalog::get(&database, Kind::Cask, &token))
+                        .await?
+                }
+                _ => None,
+            };
+            let catalog_tap = catalog_cask.as_ref().map(|i| i.tap.clone());
+            let command_target = task
+                .target
+                .as_ref()
+                .map(|target| crate::brew::args::catalog_target(target, catalog_cask.as_ref()))
+                .transpose()?;
+            let mut tap = catalog_tap.clone().flatten();
+            if matches!(task.op, TaskOp::Upgrade | TaskOp::Reinstall)
+                && let Some(target) = &command_target
+                && target.kind == Kind::Cask
+            {
+                let json =
+                    locate::read(&brew, settings, crate::brew::args::ReadOp::Installed, None)
+                        .await?;
+                let installed: crate::brew::json::Info = serde_json::from_str(&json)?;
+                tap = verify_installed_cask_tap(
+                    &installed,
+                    &target.token,
+                    catalog_tap.as_ref().map(|tap| tap.as_deref()),
+                )?;
+            }
+            write_args_in_tap(
+                task.op,
+                command_target.as_ref(),
+                &task.options,
+                tap.as_deref(),
+            )?
+        };
+        self.execution_request(
+            task,
+            settings,
+            PathBuf::from(brew.path),
+            args,
+            brew.prefix,
+            cache,
+            cancel,
+        )
+        .await
+    }
+    /// The parts of a brew execution every operation shares: environment, logging, cancellation and download size.
+    #[allow(clippy::too_many_arguments)]
+    async fn execution_request(
+        &self,
+        task: &Task,
+        settings: &Settings,
+        executable: PathBuf,
+        args: Vec<String>,
+        prefix: String,
+        cache: Option<PathBuf>,
+        cancel: &Arc<AtomicBool>,
+    ) -> Result<Execution, AppError> {
+        if cancel.load(Ordering::Acquire) {
+            return Err(AppError::new("E_INTERRUPTED", "task_canceled"));
+        }
+        let mut env = construct(settings, &prefix, &self.askpass);
+        // sudo may ask for the password mid-task; the dialog should say what this task is doing.
+        if let Some(reason) = password_reason(task.op) {
+            let name = self
+                .dialog_name(task.target.as_ref(), settings.locale)
+                .await;
+            explain(
+                &mut env,
+                settings.locale,
+                Ask {
+                    reason,
+                    name: name.as_deref(),
+                },
+            );
+        }
+        env.extend(self.extra_env.lock().map_err(poison)?.clone());
+        #[cfg(debug_assertions)]
+        if std::env::var_os("OPENNAVO_BREW_PATH").is_some() {
+            for key in [
+                "FAKE_BREW_SCENARIO",
+                "FAKE_BREW_PREFIX",
+                "FAKE_BREW_CACHE",
+                "FAKE_BREW_JSON",
+            ] {
+                if let Ok(value) = std::env::var(key) {
+                    env.insert(key.into(), value);
+                }
+            }
+        }
+        Ok(Execution {
+            executable,
+            args,
+            env,
+            log_path: PathBuf::from(
+                task.log_path
+                    .as_ref()
+                    .ok_or_else(|| AppError::new("E_UNKNOWN", "missing_task_log"))?,
+            ),
+            op: task.op,
+            cancel: cancel.clone(),
+            grace: Duration::from_secs(5),
+            // Homebrew's shared cache can only be sampled for bytes when this execution is the only download
+            // writing to it; otherwise another task's `.incomplete` files would be reported as this task's. A
+            // pre-install scan replaces this with the task's private cache, where every byte is attributable.
+            cache_dir: if self.shared_cache_attributable() {
+                cache
+            } else {
+                None
+            },
+            // Every brew process may write Homebrew's shared cache, so all of them count; the security step clears
+            // this when it switches the execution to a task-private cache (where the bytes are always this task's).
+            shared_cache: (task.op != TaskOp::InstallHomebrew).then(|| self.shared_cache.clone()),
+            download_total: {
+                let database = self.database.clone();
+                let target = task.target.clone();
+                crate::blocking(move || match target {
+                    Some(target) => Ok(crate::catalog::get(
+                        &database,
+                        target.kind.brew_kind()?,
+                        &target.token,
+                    )?
+                    .and_then(|i| i.download_size)),
+                    None => Ok(None),
+                })
+                .await?
+            },
+        })
+    }
     async fn execute_task(
         self: &Arc<Self>,
         task: &Task,
@@ -755,8 +978,7 @@ impl TaskQueue {
         if task.options.plan_id.is_some() {
             return crate::uninstall::execute::run(self.clone(), task, cancel, notify).await;
         }
-        let mut prepared = None;
-        let (executable, args, prefix, cache) = if task.op == TaskOp::InstallHomebrew {
+        let (request, installer) = if task.op == TaskOp::InstallHomebrew {
             let sources = self
                 .installer_url
                 .lock()
@@ -789,139 +1011,37 @@ impl TaskQueue {
             )
             .await?;
             let args = vec![artifact.path.to_string_lossy().into()];
-            prepared = Some(artifact);
-            (
-                PathBuf::from("/bin/bash"),
-                args,
-                if std::env::consts::ARCH == "aarch64" {
-                    "/opt/homebrew"
-                } else {
-                    "/usr/local"
-                }
-                .to_owned(),
-                None,
-            )
-        } else {
-            let brew = locate::locate(&settings).await?;
-            let cache = locate::read(&brew, &settings, crate::brew::args::ReadOp::Cache, None)
-                .await
-                .ok()
-                .map(PathBuf::from);
-            let args = if let Some(plan) = self.install_plan(task)? {
-                // Execute exactly the immutable snapshot that was reviewed, including aliases and options.
-                plan.args().to_vec()
+            let prefix = if std::env::consts::ARCH == "aarch64" {
+                "/opt/homebrew"
             } else {
-                if task.op == TaskOp::Install
-                    && matches!(task.trigger, TaskTrigger::Deeplink | TaskTrigger::Mcp)
-                {
-                    return Err(AppError::new(
-                        "E_CONFIRMATION_MISMATCH",
-                        "install_plan_missing",
-                    ));
-                }
-                // Legacy UI tasks may lack snapshots. Upgrades/reinstalls retain the installed source and reject conflicts.
-                let catalog_cask = match &task.target {
-                    Some(target) if target.kind == Kind::Cask => {
-                        let database = self.database.clone();
-                        let token = target.token.clone();
-                        crate::blocking(move || crate::catalog::get(&database, Kind::Cask, &token))
-                            .await?
-                    }
-                    _ => None,
-                };
-                let catalog_tap = catalog_cask.as_ref().map(|i| i.tap.clone());
-                let command_target = task
-                    .target
-                    .as_ref()
-                    .map(|target| crate::brew::args::catalog_target(target, catalog_cask.as_ref()))
-                    .transpose()?;
-                let mut tap = catalog_tap.clone().flatten();
-                if matches!(task.op, TaskOp::Upgrade | TaskOp::Reinstall)
-                    && let Some(target) = &command_target
-                    && target.kind == Kind::Cask
-                {
-                    let json =
-                        locate::read(&brew, &settings, crate::brew::args::ReadOp::Installed, None)
-                            .await?;
-                    let installed: crate::brew::json::Info = serde_json::from_str(&json)?;
-                    tap = verify_installed_cask_tap(
-                        &installed,
-                        &target.token,
-                        catalog_tap.as_ref().map(|tap| tap.as_deref()),
-                    )?;
-                }
-                write_args_in_tap(
-                    task.op,
-                    command_target.as_ref(),
-                    &task.options,
-                    tap.as_deref(),
-                )?
-            };
-            (PathBuf::from(brew.path), args, brew.prefix, cache)
+                "/usr/local"
+            }
+            .to_owned();
+            let mut request = self
+                .execution_request(
+                    task,
+                    &settings,
+                    PathBuf::from("/bin/bash"),
+                    args,
+                    prefix,
+                    None,
+                    &cancel,
+                )
+                .await?;
+            request.env.insert("NONINTERACTIVE".into(), "1".into());
+            (request, Some(artifact))
+        } else {
+            (self.brew_request(task, &settings, &cancel).await?, None)
         };
+        // A queued download-ahead may still be fetching this package: let it finish so the install reuses that
+        // cache instead of downloading the same artifact again.
+        if self.await_prefetch(&task.id, &cancel, &notify).await {
+            return Err(AppError::new("E_INTERRUPTED", "task_canceled"));
+        }
+        self.release_prefetch(&task.id);
         if cancel.load(Ordering::Acquire) {
             return Err(AppError::new("E_INTERRUPTED", "task_canceled"));
         }
-        let mut env = construct(&settings, &prefix, &self.askpass);
-        if task.op == TaskOp::InstallHomebrew {
-            env.insert("NONINTERACTIVE".into(), "1".into());
-        }
-        // sudo may ask for the password mid-task; the dialog should say what this task is doing.
-        if let Some(reason) = password_reason(task.op) {
-            let name = self
-                .dialog_name(task.target.as_ref(), settings.locale)
-                .await;
-            explain(
-                &mut env,
-                settings.locale,
-                Ask {
-                    reason,
-                    name: name.as_deref(),
-                },
-            );
-        }
-        env.extend(self.extra_env.lock().map_err(poison)?.clone());
-        #[cfg(debug_assertions)]
-        if std::env::var_os("OPENNAVO_BREW_PATH").is_some() {
-            for key in [
-                "FAKE_BREW_SCENARIO",
-                "FAKE_BREW_PREFIX",
-                "FAKE_BREW_CACHE",
-                "FAKE_BREW_JSON",
-            ] {
-                if let Ok(value) = std::env::var(key) {
-                    env.insert(key.into(), value);
-                }
-            }
-        }
-        let request = Execution {
-            executable,
-            args,
-            env,
-            log_path: PathBuf::from(
-                task.log_path
-                    .as_ref()
-                    .ok_or_else(|| AppError::new("E_UNKNOWN", "missing_task_log"))?,
-            ),
-            op: task.op,
-            cancel: cancel.clone(),
-            grace: Duration::from_secs(5),
-            cache_dir: cache,
-            download_total: {
-                let database = self.database.clone();
-                let target = task.target.clone();
-                crate::blocking(move || match target {
-                    Some(target) => Ok(crate::catalog::get(
-                        &database,
-                        target.kind.brew_kind()?,
-                        &target.token,
-                    )?
-                    .and_then(|i| i.download_size)),
-                    None => Ok(None),
-                })
-                .await?
-            },
-        };
         let (request, install_scan) = {
             let security = self.security.clone();
             let queue = self.clone();
@@ -1043,7 +1163,7 @@ impl TaskQueue {
                     });
                 }
             } else {
-                drop(prepared);
+                drop(installer);
                 if result.code == 0
                     && !result.canceled
                     && !cancel.load(Ordering::Acquire)
@@ -1230,6 +1350,10 @@ impl TaskQueue {
         let task = task.clone();
         tasks.retain(|item| item.id != id);
         drop(tasks);
+        // The prefetch gate made sure any download-ahead ended before this task ran; forget it and remove a cache
+        // the install itself did not consume (it failed before scanning, or it never had one).
+        self.abort_prefetch(id);
+        let _ = self.security.discard_install_cache(id);
         (self.sink)(CoreEvent::Task(Box::new(task.clone())));
         Ok(task)
     }
@@ -2306,6 +2430,282 @@ else:
         let manual = ended.iter().find(|t| t.id == manual.id).expect("manual");
         let bundle = ended.iter().find(|t| t.id == bundle.id).expect("batch");
         assert!(bundle.started_at >= manual.finished_at);
+        queue.shutdown();
+    }
+    fn cask_update(target: &str) -> (TaskTarget, TaskOptions) {
+        (
+            TaskTarget {
+                kind: Kind::Cask.into(),
+                token: target.into(),
+            },
+            TaskOptions {
+                greedy: true,
+                ..Default::default()
+            },
+        )
+    }
+    #[tokio::test]
+    async fn queued_cask_updates_download_while_another_installs() {
+        let (_directory, queue, _) = fixture("slow");
+        crate::running_apps::tests::cache_apps(&queue.database, &["calibre", "other"]);
+        // The second cask's fetch outlasts the first cask's, so it can only become ready while the first installs.
+        queue
+            .extra_env
+            .lock()
+            .expect("environment")
+            .insert("FAKE_BREW_FETCH_DELAY_OTHER".into(), "2".into());
+        let (first_target, first_options) = cask_update("calibre");
+        let (second_target, second_options) = cask_update("other");
+        let first = queue
+            .enqueue(
+                TaskOp::Upgrade,
+                Some(first_target),
+                first_options,
+                TaskTrigger::Manual,
+            )
+            .expect("first");
+        let second = queue
+            .enqueue(
+                TaskOp::Upgrade,
+                Some(second_target),
+                second_options,
+                TaskTrigger::Manual,
+            )
+            .expect("second");
+        queue.start();
+        let overlapped = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let active = queue.active().expect("active");
+                let installing = active
+                    .iter()
+                    .any(|task| task.id == first.id && task.state == TaskState::Running)
+                    && queue
+                        .log(&first.id, None)
+                        .expect("log")
+                        .contains("FAKE_BREW_READY");
+                let ready = active
+                    .iter()
+                    .any(|task| task.id == second.id && task.download == TaskDownload::Ready);
+                if installing && ready {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        assert!(
+            overlapped.is_ok(),
+            "the second cask never downloaded during the first install"
+        );
+        // The install of the first task is still the only one running.
+        assert!(
+            queue
+                .active()
+                .expect("active")
+                .iter()
+                .any(|task| task.id == first.id && task.state == TaskState::Running)
+        );
+        queue.cancel(&first.id).expect("cancel first");
+        queue.cancel(&second.id).expect("cancel second");
+        assert_eq!(terminal(&queue, &first.id).await.state, TaskState::Canceled);
+        assert_eq!(
+            terminal(&queue, &second.id).await.state,
+            TaskState::Canceled
+        );
+        queue.shutdown();
+    }
+    #[tokio::test]
+    async fn failed_download_ahead_does_not_fail_the_update() {
+        let (_directory, queue, _) = fixture("install_ok");
+        crate::running_apps::tests::cache_apps(&queue.database, &["calibre", "other"]);
+        queue
+            .extra_env
+            .lock()
+            .expect("environment")
+            .insert("FAKE_BREW_FETCH_FAIL".into(), "1".into());
+        let (first_target, first_options) = cask_update("calibre");
+        let (second_target, second_options) = cask_update("other");
+        let first = queue
+            .enqueue(
+                TaskOp::Upgrade,
+                Some(first_target),
+                first_options,
+                TaskTrigger::Manual,
+            )
+            .expect("first");
+        let second = queue
+            .enqueue(
+                TaskOp::Upgrade,
+                Some(second_target),
+                second_options,
+                TaskTrigger::Manual,
+            )
+            .expect("second");
+        // Register both downloads before the worker can take either task, so the failure below is deterministic.
+        queue.start_prefetches();
+        let failed = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                for task in [&first, &second] {
+                    if queue
+                        .log(&task.id, None)
+                        .unwrap_or_default()
+                        .contains("[prefetch] E_PREFETCH")
+                    {
+                        return task.id.clone();
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("prefetch failure was logged");
+        queue.start();
+        for task in [&first, &second] {
+            let ended = terminal(&queue, &task.id).await;
+            assert_eq!(ended.state, TaskState::Succeeded, "{ended:?}");
+        }
+        assert!(
+            queue
+                .log(&failed, None)
+                .expect("log")
+                .contains("[prefetch] E_PREFETCH")
+        );
+        queue.shutdown();
+    }
+    #[tokio::test]
+    async fn a_single_cask_update_does_not_start_a_download_ahead() {
+        let (directory, queue, _) = fixture("install_ok");
+        let fetches = directory.path().join("fetches.log");
+        queue.extra_env.lock().expect("environment").insert(
+            "FAKE_BREW_FETCH_LOG".into(),
+            fetches.to_string_lossy().into(),
+        );
+        let (target, options) = cask_update("calibre");
+        let task = queue
+            .enqueue(TaskOp::Upgrade, Some(target), options, TaskTrigger::Manual)
+            .expect("task");
+        queue.start();
+        assert_eq!(terminal(&queue, &task.id).await.state, TaskState::Succeeded);
+        assert!(!fetches.exists(), "a single update started a fetch");
+        queue.shutdown();
+    }
+    #[tokio::test]
+    async fn download_window_never_exceeds_its_registered_tasks() {
+        let (_directory, queue, _) = fixture("install_ok");
+        crate::running_apps::tests::cache_apps(&queue.database, &["calibre", "other"]);
+        // Simulate a full window whose tasks are no longer first in the ordering, as when a manual task is queued
+        // after scheduled work: the capacity must come from the registrations, not from the ordering.
+        {
+            let mut prefetches = queue.prefetches.lock().expect("prefetches");
+            for index in 0..10 {
+                prefetches.insert(
+                    format!("held-{index}"),
+                    super::prefetch::Prefetch {
+                        cancel: Arc::new(AtomicBool::new(false)),
+                        gate: Arc::new(tokio::sync::Mutex::new(())),
+                        released: Arc::new(AtomicBool::new(false)),
+                    },
+                );
+            }
+        }
+        let (first_target, first_options) = cask_update("calibre");
+        let (second_target, second_options) = cask_update("other");
+        let first = queue
+            .enqueue(
+                TaskOp::Upgrade,
+                Some(first_target),
+                first_options,
+                TaskTrigger::Manual,
+            )
+            .expect("first");
+        let second = queue
+            .enqueue(
+                TaskOp::Upgrade,
+                Some(second_target),
+                second_options,
+                TaskTrigger::Manual,
+            )
+            .expect("second");
+        queue.start();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let prefetches = queue.prefetches.lock().expect("prefetches");
+        assert_eq!(prefetches.len(), 10);
+        assert!(!prefetches.contains_key(&first.id));
+        assert!(!prefetches.contains_key(&second.id));
+        drop(prefetches);
+        queue.shutdown();
+    }
+    #[test]
+    fn an_aborted_download_keeps_its_slot_until_its_worker_exits() {
+        let (_directory, queue, _) = fixture("install_ok");
+        let worker_gate = Arc::new(tokio::sync::Mutex::new(()));
+        let worker = worker_gate.clone().try_lock_owned().expect("worker gate");
+        {
+            let mut prefetches = queue.prefetches.lock().expect("prefetches");
+            prefetches.insert(
+                "working".into(),
+                super::prefetch::Prefetch {
+                    cancel: Arc::new(AtomicBool::new(false)),
+                    gate: worker_gate,
+                    released: Arc::new(AtomicBool::new(false)),
+                },
+            );
+            prefetches.insert(
+                "finished".into(),
+                super::prefetch::Prefetch {
+                    cancel: Arc::new(AtomicBool::new(false)),
+                    gate: Arc::new(tokio::sync::Mutex::new(())),
+                    released: Arc::new(AtomicBool::new(false)),
+                },
+            );
+        }
+        // A worker still winding down keeps its registration, so the window cannot start a replacement on top.
+        assert!(queue.abort_prefetch("working"));
+        assert!(
+            queue
+                .prefetches
+                .lock()
+                .expect("prefetches")
+                .contains_key("working")
+        );
+        // No worker holds this one any more: the slot returns immediately.
+        assert!(!queue.abort_prefetch("finished"));
+        assert!(
+            !queue
+                .prefetches
+                .lock()
+                .expect("prefetches")
+                .contains_key("finished")
+        );
+        drop(worker);
+        // Once the worker is gone the slot is handed back instead of staying taken forever.
+        assert!(!queue.abort_prefetch("working"));
+        assert!(
+            !queue
+                .prefetches
+                .lock()
+                .expect("prefetches")
+                .contains_key("working")
+        );
+        queue.shutdown();
+    }
+    #[test]
+    fn quitting_waits_for_a_winding_down_download() {
+        let (_directory, queue, _) = fixture("install_ok");
+        let gate = Arc::new(tokio::sync::Mutex::new(()));
+        let worker = gate.clone().try_lock_owned().expect("worker gate");
+        queue.prefetches.lock().expect("prefetches").insert(
+            "download".into(),
+            super::prefetch::Prefetch {
+                cancel: Arc::new(AtomicBool::new(false)),
+                gate,
+                released: Arc::new(AtomicBool::new(false)),
+            },
+        );
+        // The process has not exited yet, so quitting must keep waiting even though no task is running.
+        assert!(queue.work_running());
+        drop(worker);
+        assert!(!queue.work_running());
         queue.shutdown();
     }
     #[tokio::test]

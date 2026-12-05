@@ -558,6 +558,7 @@ if sys.argv[1] == 'fetch':
             grace: Duration::from_millis(100),
             cache_dir: None,
             download_total: None,
+            shared_cache: None,
         };
         assert_locked_at(std::slice::from_ref(&shm), 128);
         let id = uuid::Uuid::now_v7().to_string();

@@ -38,6 +38,22 @@ if len(args) == 4 and args[:2] == ['bundle', 'dump'] and args[2].startswith('--f
     Path(args[2][len('--file='):]).write_text((fixtures / 'Brewfile').read_text())
     sys.exit(0)
 scenario = os.environ.get('FAKE_BREW_SCENARIO', 'install_ok')
+if args and args[0] == 'fetch':
+    # Download-ahead goes through a separate fetch; record it and optionally make it slow or fail.
+    if os.environ.get('FAKE_BREW_FETCH_LOG'):
+        with open(os.environ['FAKE_BREW_FETCH_LOG'], 'a') as log:
+            log.write(args[-1] + '\n')
+    print('==> Fetching ' + args[-1], flush=True)
+    # Per-cask delay lets tests order one download against another task's install.
+    token = args[-1].split('/')[-1].upper().replace('-', '_')
+    delay = float(os.environ.get('FAKE_BREW_FETCH_DELAY_' + token,
+                                 os.environ.get('FAKE_BREW_FETCH_DELAY', '0')))
+    time.sleep(delay)
+    if os.environ.get('FAKE_BREW_FETCH_FAIL'):
+        print('Error: Failed to download resource', flush=True)
+        sys.exit(1)
+    print('==> Downloaded ' + args[-1], flush=True)
+    sys.exit(0)
 if scenario == 'homebrew7_upgrade':
     cache = Path(os.environ['FAKE_BREW_CACHE']) / 'downloads'
     cache.mkdir(parents=True, exist_ok=True)

@@ -1379,6 +1379,11 @@
     "remaining": "残り約 {time}",
     "queue": "キュー待ち",
     "oneAtATime": "brew は一度に 1 件のタスクしか実行できません",
+    "prefetch": {
+      "waiting": "ダウンロード待ち",
+      "downloading": "ダウンロード中",
+      "ready": "ダウンロード済み、インストール待ち"
+    },
     "triggers": {
       "manual": "手動",
       "schedule": "自動",

@@ -1379,6 +1379,11 @@
     "remaining": "剩餘約 {time}",
     "queue": "排隊中",
     "oneAtATime": "brew 一次只執行一個任務",
+    "prefetch": {
+      "waiting": "等待下載",
+      "downloading": "正在下載",
+      "ready": "已下載，等待安裝"
+    },
     "triggers": {
       "manual": "手動",
       "schedule": "自動",

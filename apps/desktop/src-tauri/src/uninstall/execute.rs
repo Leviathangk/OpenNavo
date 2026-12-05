@@ -696,6 +696,7 @@ pub async fn run(
             grace: Duration::from_secs(5),
             cache_dir: None,
             download_total: None,
+            shared_cache: None,
         };
         let q = queue.clone();
         let id = task.id.clone();

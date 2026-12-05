@@ -206,6 +206,7 @@ export function finishedTask(partial: Partial<Task> & Pick<Task, 'op' | 'state' 
     options: {},
     trigger: 'manual',
     phase: null,
+    download: 'pending',
     percent: partial.state === 'succeeded' ? 100 : null,
     bytesDone: null,
     bytesTotal: null,

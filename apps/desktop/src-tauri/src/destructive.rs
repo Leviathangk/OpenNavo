@@ -243,6 +243,7 @@ mod tests {
             trigger: crate::model::TaskTrigger::Manual,
             state: TaskState::Failed,
             phase: None,
+            download: crate::model::TaskDownload::default(),
             percent: None,
             bytes_done: None,
             bytes_total: None,
