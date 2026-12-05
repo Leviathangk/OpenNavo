@@ -562,6 +562,7 @@ pub async fn run(
     });
     let mut outcome = UninstallOutcome {
         freed_bytes: 0,
+        held_open_bytes: 0,
         trashed_bytes: 0,
         trashed: 0,
         deleted: 0,

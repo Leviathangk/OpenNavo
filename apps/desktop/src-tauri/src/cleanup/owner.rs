@@ -646,6 +646,31 @@ impl Activity {
     pub fn in_use(&self, path: &Path) -> bool {
         self.open_under(path).next().is_some()
     }
+    /// Whether this exact path is open, not a folder above it and not something below it. A process holding HOME
+    /// or `~/Library` open is not evidence that a particular log file inside it is in use.
+    pub fn open_exact(&self, path: &Path) -> bool {
+        self.open_paths
+            .binary_search_by(|(open, _)| open.as_path().cmp(path))
+            .is_ok()
+    }
+    /// Whether any process holds another member of this path's SQLite family open (the database or a companion).
+    pub fn open_sqlite_family(&self, path: &Path) -> bool {
+        !self.open_sqlite_family_paths(path).is_empty()
+    }
+    /// Every open path that belongs to this path's SQLite family, including companions outside `path` when the
+    /// item is a single file.
+    pub fn open_sqlite_family_paths(&self, path: &Path) -> Vec<PathBuf> {
+        let Some(base) = super::rules::sqlite_family(path) else {
+            return vec![];
+        };
+        self.open_paths
+            .iter()
+            .filter(|(open, _)| {
+                super::rules::sqlite_family(open).as_deref() == Some(base.as_path())
+            })
+            .map(|(open, _)| open.clone())
+            .collect()
+    }
     /// Open files at or below `path`. Paths sort component by component, so they follow `path` in one run.
     pub fn open_under<'a>(
         &'a self,

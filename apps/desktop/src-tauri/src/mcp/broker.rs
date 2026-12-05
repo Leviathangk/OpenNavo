@@ -1902,6 +1902,7 @@ mod tests {
             size_bytes: Some(2048),
             size_complete: true,
             kept_open_files: 0,
+            kept_open_bytes: 0,
             modified_at: None,
             reason: CleanupReason::CacheDir,
             restore: crate::cleanup::types::CleanupRestore::Auto,

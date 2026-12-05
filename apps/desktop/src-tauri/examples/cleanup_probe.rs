@@ -202,6 +202,7 @@ mod tests {
             size_bytes: Some(10),
             size_complete: true,
             kept_open_files: 0,
+            kept_open_bytes: 0,
             modified_at: None,
             reason: CleanupReason::DeviceSupport,
             restore: CleanupRestore::for_reason(CleanupReason::DeviceSupport),

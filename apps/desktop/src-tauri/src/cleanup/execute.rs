@@ -94,6 +94,7 @@ pub async fn run(
     let ids = prune_nested(&entry, ids);
     let mut outcome = UninstallOutcome {
         freed_bytes: 0,
+        held_open_bytes: 0,
         trashed_bytes: 0,
         trashed: 0,
         deleted: 0,
@@ -184,6 +185,17 @@ pub async fn run(
         })
         .await?;
         match result {
+            Ok(Act::DeletedHeld(bytes, held)) => {
+                outcome.deleted += 1;
+                outcome.freed_bytes = outcome.freed_bytes.saturating_add(bytes);
+                outcome.held_open_bytes = outcome.held_open_bytes.saturating_add(held);
+                removed.push(id.clone());
+                report.line(format!(
+                    "deleted {} ({bytes} bytes, {held} held open by a running process; shown {} bytes)",
+                    display(&item),
+                    item.item.size_bytes.unwrap_or(0)
+                ));
+            }
             Ok(Act::Deleted(bytes)) => {
                 outcome.deleted += 1;
                 outcome.freed_bytes = outcome.freed_bytes.saturating_add(bytes);
@@ -361,20 +373,38 @@ impl Engine {
             if std::fs::symlink_metadata(path).is_err() {
                 continue;
             }
-            // The removal keeps files that are open somewhere; measuring them here would report a size the removal
-            // can never reach and stop the whole run with nothing removed (#117).
+            // Measure with the same in-use rule the removal will apply. `KeepOpen` and `Refuse` leave open files
+            // in place (a refused item frees nothing), so they stay out of the size; `Ignore` deletes them, so
+            // they count here too. Excluding a file the removal will delete would let the freed bytes pass the
+            // shown limit unnoticed (#117).
+            let rule = rules::in_use_rule(
+                &self.uninstall.roots.home,
+                path,
+                item.item.reason,
+                item.owner.tool_key.as_deref(),
+            );
             let reading = activities.get(self);
-            let open: Vec<_> = reading
-                .as_ref()
-                .as_ref()
-                .ok()
-                .map(|activity| {
-                    activity
-                        .open_under(path)
-                        .map(|(open, _)| open.clone())
-                        .collect()
-                })
-                .unwrap_or_default();
+            let open: Vec<_> = if rule.policy == rules::InUsePolicy::Ignore {
+                vec![]
+            } else {
+                let mut open: Vec<_> = reading
+                    .as_ref()
+                    .as_ref()
+                    .ok()
+                    .map(|activity| {
+                        activity
+                            .open_under(path)
+                            .map(|(open, _)| open.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if let Ok(activity) = reading.as_ref().as_ref() {
+                    open.extend(activity.open_sqlite_family_paths(path));
+                }
+                open.sort();
+                open.dedup();
+                open
+            };
             let now = match tree::estimate(
                 path,
                 flag,
@@ -429,6 +459,15 @@ impl Engine {
 }
 fn display(item: &EntryItem) -> &str {
     item.item.command.as_deref().unwrap_or(&item.item.path)
+}
+/// Allocated bytes of a regular single-link file right now; zero when it cannot be read or is not one.
+fn fresh_file_bytes(path: &Path) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(path)
+        .ok()
+        .filter(|metadata| metadata.is_file() && metadata.nlink() == 1)
+        .map(|metadata| metadata.blocks().saturating_mul(512))
+        .unwrap_or(0)
 }
 fn skip(
     report: &mut Report,
@@ -541,6 +580,9 @@ impl Report {
 }
 pub enum Act {
     Deleted(u64),
+    /// Unlinked while a process still held the file: `bytes` were removed, and `held` of them stay allocated until
+    /// that process closes the file.
+    DeletedHeld(u64, u64),
     Trashed,
     Skipped(SkippedItemReason),
 }
@@ -623,26 +665,34 @@ impl Engine {
         item: &EntryItem,
         snapshot: &uninstall::rules::Snapshot,
         flag: &AtomicBool,
-        partial: bool,
+        policy: rules::InUsePolicy,
         activity: &Result<Activity, AppError>,
         meter: &tree::Meter,
         budget: u64,
     ) -> Result<Act, AppError> {
         let path = Path::new(&item.item.path);
-        if let Some(reason) = item.owner.status_in(activity) {
-            return Ok(Act::Skipped(if reason == SkippedGroupReason::Running {
-                SkippedItemReason::Running
-            } else {
-                SkippedItemReason::InUse
-            }));
-        }
-        if !partial && activity.as_ref().is_ok_and(|a| a.in_use(path)) {
-            return Ok(Act::Skipped(SkippedItemReason::InUse));
-        }
-        let open: Vec<_> = activity
-            .as_ref()
-            .map(|a| a.open_under(path).map(|(p, _)| p.clone()).collect())
-            .unwrap_or_default();
+        let partial = policy == rules::InUsePolicy::KeepOpen;
+        // `KeepOpen` leaves the held files; `Ignore` unlinks them but records their bytes as held. `Refuse` was
+        // already checked for open files and deletes everything it was allowed to.
+        let open: Vec<_> = if policy == rules::InUsePolicy::Refuse {
+            vec![]
+        } else {
+            let mut open: Vec<_> = activity
+                .as_ref()
+                .map(|a| a.open_under(path).map(|(p, _)| p.clone()).collect())
+                .unwrap_or_default();
+            if let Ok(activity) = activity.as_ref() {
+                open.extend(activity.open_sqlite_family_paths(path));
+            }
+            open.sort();
+            open.dedup();
+            open
+        };
+        // An `Ignore` folder empties what the scan saw; entries added inside a subfolder after it stay.
+        let newest = (policy == rules::InUsePolicy::Ignore)
+            .then(|| item.tree.as_ref().map(|tree| tree.modified_at))
+            .flatten();
+        let held = std::sync::atomic::AtomicU64::new(0);
         let protected = self.protected_list()?;
         // Same rule as the scan: inside generated trees, names deep in the tree say nothing about user secrets, so
         // only the user's own protection rules apply below the root.
@@ -661,14 +711,22 @@ impl Engine {
                     || protect::is_protected(&protected, p, item.owner.bundle.as_deref())
             },
             &open,
+            partial,
+            newest,
+            &held,
             tree::parallel_workers(item.tree.as_ref().is_some_and(|tree| tree.compact)),
             meter,
             budget,
         )?;
-        if bytes == 0 && !open.is_empty() {
+        if bytes == 0 && partial && !open.is_empty() {
             return Ok(Act::Skipped(SkippedItemReason::InUse));
         }
-        Ok(Act::Deleted(bytes))
+        let held = held.load(std::sync::atomic::Ordering::Acquire);
+        Ok(if held > 0 {
+            Act::DeletedHeld(bytes, held)
+        } else {
+            Act::Deleted(bytes)
+        })
     }
     pub fn act(
         &self,
@@ -709,27 +767,69 @@ impl Engine {
         }
         let reading = activities.get(self);
         let activity = &*reading;
-        if let Some(reason) = item.owner.status_in(activity) {
+        let rule = rules::in_use_rule(
+            &self.uninstall.roots.home,
+            path,
+            item.item.reason,
+            item.owner.tool_key.as_deref(),
+        );
+        let partial = rule.policy == rules::InUsePolicy::KeepOpen;
+        let open_complete = activity
+            .as_ref()
+            .is_ok_and(|activity| activity.open_complete);
+        // Only the file itself being open may relax the change check below. A process holding an ancestor folder
+        // (HOME, `~/Library`) says nothing about this file being written, and a folder holding a file open says
+        // nothing about files created in it after the scan.
+        let held_file = item.item.kind == CleanupItemKind::File
+            && activity
+                .as_ref()
+                .is_ok_and(|activity| activity.open_exact(path));
+        // `Refuse` is the only policy that lets a running owner or an open handle stop the item. `KeepOpen` keeps
+        // the held files and removes the rest; `Ignore` unlinks even when held, and macOS frees the space once the
+        // holder closes the file.
+        if rule.policy == rules::InUsePolicy::Ignore {
+            // Single files and whole moves to the Trash: neither the owner running nor a failed probe holds them.
+        } else if rule.policy == rules::InUsePolicy::Refuse {
+            if let Some(reason) = item.owner.status_in(activity) {
+                return Ok(Act::Skipped(if reason == SkippedGroupReason::Running {
+                    SkippedItemReason::Running
+                } else {
+                    SkippedItemReason::InUse
+                }));
+            }
+            if !open_complete
+                || activity
+                    .as_ref()
+                    .is_ok_and(|activity| activity.in_use(path))
+            {
+                return Ok(Act::Skipped(SkippedItemReason::InUse));
+            }
+        } else if rule.probe_required && !open_complete {
+            // An empty open list would let files in use be deleted.
+            return Ok(Act::Skipped(SkippedItemReason::InUse));
+        } else if rule.owner_holds
+            && let Some(reason) = item.owner.status_in(activity)
+        {
+            return Ok(Act::Skipped(if reason == SkippedGroupReason::Running {
+                SkippedItemReason::Running
+            } else {
+                SkippedItemReason::InUse
+            }));
+        } else if !open_complete && let Some(reason) = item.owner.status_in(activity) {
+            // Which files are held is unknown: an unknown owner fails closed, a known app keeps the old fallback.
             return Ok(Act::Skipped(if reason == SkippedGroupReason::Running {
                 SkippedItemReason::Running
             } else {
                 SkippedItemReason::InUse
             }));
         }
-        let partial = rules::partial_cache(item.item.reason, item.owner.tool_key.as_deref());
-        // The scan refuses a tool cache when the open-file probe failed; the probe can also fail between the scan
-        // and this removal, and an empty list would then let files in use be deleted.
-        if rules::needs_open_probe(item.item.reason)
-            && !activity
-                .as_ref()
-                .is_ok_and(|activity| activity.open_complete)
-        {
-            return Ok(Act::Skipped(SkippedItemReason::InUse));
-        }
-        if !partial
-            && activity
-                .as_ref()
-                .is_ok_and(|activity| activity.in_use(path))
+        // A single file cannot be removed partially: `KeepOpen` means it stays while it is held. A SQLite family
+        // counts as held when any member is open, even if this item is a sibling of the open one.
+        if partial
+            && item.item.kind == CleanupItemKind::File
+            && activity.as_ref().is_ok_and(|activity| {
+                activity.open_exact(path) || activity.open_sqlite_family(path)
+            })
         {
             return Ok(Act::Skipped(SkippedItemReason::InUse));
         }
@@ -783,6 +883,30 @@ impl Engine {
                 Ok(Act::Skipped(SkippedItemReason::Changed))
             };
         }
+        // Last mile for a refused item: a browser can open its cache file between the first probe and the removal.
+        // Re-read now, before either removal path, and let a held file or a failed probe stop it.
+        if rule.policy == rules::InUsePolicy::Refuse {
+            activities.forget();
+            let final_reading = activities.get(self);
+            if let Some(reason) = item.owner.status_in(&final_reading) {
+                return Ok(Act::Skipped(if reason == SkippedGroupReason::Running {
+                    SkippedItemReason::Running
+                } else {
+                    SkippedItemReason::InUse
+                }));
+            }
+            if !final_reading
+                .as_ref()
+                .as_ref()
+                .is_ok_and(|activity| activity.open_complete)
+                || final_reading
+                    .as_ref()
+                    .as_ref()
+                    .is_ok_and(|activity| activity.in_use(path))
+            {
+                return Ok(Act::Skipped(SkippedItemReason::InUse));
+            }
+        }
         if (before.compact || partial)
             && matches!(
                 item.item.reason,
@@ -793,6 +917,8 @@ impl Engine {
                     | CleanupReason::DeviceSupport
                     | CleanupReason::DeviceSupportLatest
                     | CleanupReason::BuildArtifact
+                    | CleanupReason::BuildLeaf
+                    | CleanupReason::AiCache
                     | CleanupReason::TempFile
                     | CleanupReason::Trash
             )
@@ -807,13 +933,16 @@ impl Engine {
             && item.item.kind == CleanupItemKind::Dir
         {
             let snapshot = before.snapshots.get(path).ok_or_else(super::cached_error)?;
+            // A large `Ignore` folder keeps only its root snapshot. Its modification time still says whether
+            // entries were added or removed after the scan, and those new entries must not be swept away.
+            if rule.policy == rules::InUsePolicy::Ignore && !snapshot.matches(path) {
+                return Ok(Act::Skipped(SkippedItemReason::Changed));
+            }
             if partial && !before.compact {
                 for (p, expected) in &before.snapshots {
-                    // Open here, below or above: that part stays and may change.
-                    if activity
-                        .as_ref()
-                        .is_ok_and(|a| a.in_use(p) || a.open_at_or_above(p))
-                    {
+                    // Open here or below: that part stays and may change. An open ancestor folder (HOME) does not
+                    // make this entry changeable, or every cache below it would skip the check.
+                    if activity.as_ref().is_ok_and(|a| a.in_use(p)) {
                         continue;
                     }
                     let unchanged = if expected.kind == 1 {
@@ -827,7 +956,7 @@ impl Engine {
                     }
                 }
             }
-            return self.delete_cache(item, snapshot, flag, partial, activity, meter, budget);
+            return self.delete_cache(item, snapshot, flag, rule.policy, activity, meter, budget);
         }
         // Moving an installer, a backup or an archive to the Trash is one rename of its root, and a wrong pick can be
         // put back. A large one is not walked again: its root identity is checked below, and a protection rule on
@@ -851,14 +980,17 @@ impl Engine {
                 Err(error) => return Err(error),
             }
         };
-        if if partial && before.kept_open_files > 0 {
+        let changed = if partial && before.kept_open_files > 0 {
             !before
                 .snapshots
                 .iter()
                 .all(|(p, s)| current.snapshots.get(p) == Some(s))
         } else {
             current.snapshots != before.snapshots
-        } {
+        };
+        // An `Ignore` item that is open may grow while its writer runs; it is still the same object, checked by
+        // identity above, so unlink it and let the writer keep its copy until it closes the file.
+        if changed && !(rule.policy == rules::InUsePolicy::Ignore && held_file) {
             return Ok(Act::Skipped(SkippedItemReason::Changed));
         }
         let protected = self.protected_list()?;
@@ -900,30 +1032,106 @@ impl Engine {
             // What the service ran is looked at again, not as it was before unloading.
             activities.forget();
         }
-        let reading = activities.get(self);
-        if flag.load(Ordering::Acquire) || item.owner.status_in(&reading).is_some() {
+        // The snapshot capture above can take a while. A `Refuse` item and a single-file `KeepOpen` item (a
+        // database whose companion may be opened) read the process table once more right before the removal.
+        let reading = if rule.policy == rules::InUsePolicy::Refuse
+            || (partial && item.item.kind == CleanupItemKind::File)
+        {
+            activities.forget();
+            activities.get(self)
+        } else {
+            activities.get(self)
+        };
+        let reading_open_complete = reading
+            .as_ref()
+            .as_ref()
+            .is_ok_and(|activity| activity.open_complete);
+        if flag.load(Ordering::Acquire)
+            || (rule.policy == rules::InUsePolicy::Refuse
+                && (item.owner.status_in(&reading).is_some()
+                    || !reading_open_complete
+                    || reading
+                        .as_ref()
+                        .as_ref()
+                        .is_ok_and(|activity| activity.in_use(path))))
+        {
             return Ok(Act::Skipped(SkippedItemReason::InUse));
         }
-        if !snapshot.matches(path) {
+        // The exact object the scan measured must still be at this path. A rotated log (renamed away, new file
+        // created in its place) is a different inode and must not be removed.
+        if !same_identity(path, root_snapshot) {
+            return Ok(Act::Skipped(SkippedItemReason::Changed));
+        }
+        if !(snapshot.matches(path) || rule.policy == rules::InUsePolicy::Ignore && held_file) {
             return Ok(Act::Skipped(SkippedItemReason::Changed));
         }
         if *empty_only && std::fs::read_dir(path)?.next().is_some() {
+            return Ok(Act::Skipped(SkippedItemReason::InUse));
+        }
+        // A single file cannot be removed partially: `KeepOpen` keeps it while it or a member of its SQLite
+        // family is held, fresh reading included.
+        if partial
+            && item.item.kind == CleanupItemKind::File
+            && reading.as_ref().as_ref().is_ok_and(|activity| {
+                activity.open_exact(path) || activity.open_sqlite_family(path)
+            })
+        {
+            return Ok(Act::Skipped(SkippedItemReason::InUse));
+        }
+        // A whole folder cannot be moved to the Trash in pieces: a `KeepOpen` folder is refused while anything
+        // below it is held (or while the probe is inconclusive), instead of moving files meant to stay at their path.
+        if item.item.delete_mode != DeleteMode::Delete
+            && partial
+            && (!reading_open_complete
+                || reading.as_ref().as_ref().is_ok_and(|activity| {
+                    activity.in_use(path)
+                        || item.item.kind == CleanupItemKind::File
+                            && activity.open_sqlite_family(path)
+                }))
+        {
             return Ok(Act::Skipped(SkippedItemReason::InUse));
         }
         if item.item.delete_mode == DeleteMode::Delete {
             // Directories go through the descriptor-based remover: no symlink traversal, identity checks on every
             // entry, and read-only directories we own (Go's module cache) can still be emptied.
             if snapshot.kind == 1 && !*empty_only {
-                return self.delete_cache(item, snapshot, flag, partial, &reading, meter, budget);
+                return self.delete_cache(
+                    item,
+                    snapshot,
+                    flag,
+                    rule.policy,
+                    &reading,
+                    meter,
+                    budget,
+                );
             }
-            if current.bytes > budget {
+            // A single file can grow between the capture above and the unlink; measure it once more so an open log
+            // cannot pass the item limit on the size it had a moment ago.
+            let bytes = current.bytes.max(fresh_file_bytes(path));
+            if bytes > budget {
                 return Err(oversize(format!(
                     "{} measures {} bytes, limit {budget}",
-                    item.item.path, current.bytes
+                    item.item.path, bytes
                 )));
             }
             uninstall::execute::remove(path, *empty_only)?;
-            return Ok(Act::Deleted(current.bytes));
+            // The name is gone, but an `Ignore` file a process still holds keeps its blocks allocated until that
+            // process closes it, so it is not free space yet.
+            let held = if rule.policy == rules::InUsePolicy::Ignore
+                && reading
+                    .as_ref()
+                    .as_ref()
+                    .is_ok_and(|activity| activity.open_exact(path))
+            {
+                bytes
+            } else {
+                0
+            };
+            return Ok(if held > 0 {
+                Act::DeletedHeld(bytes, held)
+            } else {
+                Act::Deleted(bytes)
+            });
         }
         let root = self.uninstall.trash_root()?;
         let plan_item = PlanItem {
@@ -1168,6 +1376,7 @@ mod prune_tests {
                 size_bytes: Some(10),
                 size_complete: true,
                 kept_open_files: 0,
+                kept_open_bytes: 0,
                 modified_at: None,
                 reason: CleanupReason::CacheDir,
                 restore: CleanupRestore::Auto,

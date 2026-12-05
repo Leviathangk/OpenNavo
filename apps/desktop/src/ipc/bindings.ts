@@ -812,6 +812,11 @@ export type CleanupItem = {
 	 */
 	sizeComplete: boolean,
 	keptOpenFiles: number,
+	/**
+	 *  Allocated bytes still held by those open files, so the window can say how much of the item was not
+	 *  reclaimed. Older cached reports omit it.
+	 */
+	keptOpenBytes?: number,
 	modifiedAt: number | null,
 	reason: CleanupReason,
 	/**
@@ -2536,6 +2541,11 @@ export type UninstallChoice = {
 
 export type UninstallOutcome = {
 	freedBytes: number,
+	/**
+	 *  Part of `freed_bytes` that an `Ignore` removal unlinked while a process still held it open. The space
+	 *  returns when that process closes the file, so it is not free yet.
+	 */
+	heldOpenBytes?: number,
 	trashedBytes: number,
 	trashed: number,
 	deleted: number,

@@ -135,6 +135,7 @@ fn c21_kept_open_files_is_a_required_numeric_output_field() {
         size_bytes: Some(100),
         size_complete: true,
         kept_open_files: 2,
+        kept_open_bytes: 8192,
         modified_at: None,
         reason: CleanupReason::ToolCache,
         restore: CleanupRestore::Auto,
@@ -145,6 +146,7 @@ fn c21_kept_open_files_is_a_required_numeric_output_field() {
     };
     let json = serde_json::to_value(item).unwrap();
     assert_eq!(json["keptOpenFiles"], 2);
+    assert_eq!(json["keptOpenBytes"], 8192);
     // The restore cost is part of the contract too: a tool cache comes back for free.
     assert_eq!(json["restore"], "auto");
 }

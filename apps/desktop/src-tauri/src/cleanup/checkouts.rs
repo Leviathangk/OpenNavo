@@ -314,6 +314,7 @@ impl Collector<'_> {
                 incomplete,
                 compact: false,
                 kept_open_files: 0,
+                kept_open_bytes: 0,
                 entries: 1,
             });
         self.ensure_checkout_group(&owner, &group_title);
@@ -325,6 +326,7 @@ impl Collector<'_> {
             size_bytes: Some(bytes),
             size_complete: incomplete.is_none(),
             kept_open_files: 0,
+            kept_open_bytes: 0,
             modified_at,
             reason,
             restore: match reason {

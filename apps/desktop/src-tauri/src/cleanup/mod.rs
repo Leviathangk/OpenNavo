@@ -8,6 +8,7 @@ mod progress;
 mod protect;
 pub mod rules;
 mod tree;
+pub use tree::Meter;
 mod walk;
 use crate::{
     AppError,
@@ -578,6 +579,7 @@ mod expiry_tests {
                     size_bytes: Some(10),
                     size_complete: true,
                     kept_open_files: 0,
+                    kept_open_bytes: 0,
                     modified_at: None,
                     reason,
                     restore,
@@ -835,6 +837,7 @@ mod disjoint_tests {
             size_bytes: Some(bytes),
             size_complete: true,
             kept_open_files: 0,
+            kept_open_bytes: 0,
             modified_at: None,
             reason: CleanupReason::CacheDir,
             restore: CleanupRestore::Auto,

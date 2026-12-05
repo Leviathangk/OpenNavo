@@ -859,6 +859,111 @@ pub fn ai_history_file_group(home: &Path, path: &Path) -> Option<(&'static str, 
     Some((rule.title, bucket))
 }
 
+/// What a cleanup item does about files another process holds open, or an app that is running.
+///
+/// macOS lets a process keep using a file after it is unlinked, and the space returns when that process closes it.
+/// Mole (github.com/tw93/Mole) and the other tools in this space therefore delete first and refuse only where a
+/// partial removal corrupts or breaks the owner: an open SQLite database, an in-flight download, a browser or
+/// Electron profile that is live, a backup that is being written. `tests/cleanup_engine.rs` covers each policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InUsePolicy {
+    /// Delete regardless of open handles; the holder keeps its copy until it closes the file.
+    Ignore,
+    /// Keep the files a process holds open (and their folders) and remove the rest.
+    KeepOpen,
+    /// Never touch the item while its owner runs or anything below it is open.
+    Refuse,
+}
+
+/// The in-use rule for one cleanup reason.
+#[derive(Debug, Clone, Copy)]
+pub struct InUseRule {
+    pub policy: InUsePolicy,
+    /// The owning app or tool running holds the item even when no file is open (a compiler mid-build, a browser
+    /// profile, a helper that writes without keeping the cache file open).
+    pub owner_holds: bool,
+    /// A failed open-file probe holds the item: an empty list would make an in-use tree look free.
+    pub probe_required: bool,
+}
+
+impl InUseRule {
+    pub fn of(reason: CleanupReason) -> Self {
+        use CleanupReason::*;
+        use InUsePolicy::*;
+        let (policy, owner_holds, probe_required) = match reason {
+            // Rebuildable trees: drop what nobody holds, keep the rest. A long-running service may keep a
+            // handful of files open; those stay and everything else goes.
+            CacheDir | AiCache => (KeepOpen, false, false),
+            // Build leaves belong to a project the build tool writes while it runs (`target/tmp` is where a
+            // running `cargo test` writes): wait for cargo/rustc/node before touching them.
+            BuildLeaf => (KeepOpen, true, true),
+            // DeviceSupport holds the debug symbols active builds and device debugging use; Mole keeps every
+            // version while any Xcode tooling runs.
+            DeviceSupport | DeviceSupportLatest => (Refuse, true, false),
+            // Developer caches are written by a tool that may be mid-build. Keep the tool's own files, and
+            // wait while it is actively compiling/installing, as before.
+            ToolCache | ToolDownloadCache => (KeepOpen, true, true),
+            // A partial removal breaks the owner or loses data.
+            BrowserCache | BuildArtifact | DeviceBackup | LocalModel | OrphanService
+            | ToolCommand | BrewCleanup | DockerImages | DockerBuildCache | DockerContainers
+            | AiHistory | Worktree | DuplicateCheckout | OrphanWorktree => (Refuse, true, true),
+            // Single files and whole moves to the Trash: unlink or rename is safe while the file is open.
+            LogFile | TempFile | Orphan | Installer | InstallerInstalled | Trash | XcodeArchive
+            | LargeFile | AiHistoryFile => (Ignore, false, false),
+        };
+        Self {
+            policy,
+            owner_holds,
+            probe_required,
+        }
+    }
+}
+
+/// The policy for one candidate. Electron profile caches and app container caches stay whole while their owner
+/// runs: Chromium keeps internal state beside the cache files it is not holding open, and Mole learned the same
+/// lesson the hard way (incidents I-20, I-39). Browser builds for tests are also refused: removing part of a
+/// running browser would crash it (Mole I-39).
+pub fn in_use_rule(
+    home: &Path,
+    path: &Path,
+    reason: CleanupReason,
+    tool: Option<&str>,
+) -> InUseRule {
+    let mut rule = InUseRule::of(reason);
+    if matches!(
+        reason,
+        CleanupReason::ToolCache | CleanupReason::ToolDownloadCache
+    ) && !partial_cache(reason, tool)
+    {
+        rule.policy = InUsePolicy::Refuse;
+        rule.owner_holds = true;
+    }
+    if reason == CleanupReason::CacheDir
+        && (is_electron_profile_leaf(home, path) || is_container_cache(home, path))
+    {
+        rule.policy = InUsePolicy::Refuse;
+        rule.owner_holds = true;
+    }
+    rule
+}
+
+/// `<Application Support>/<app>/<Cache|Code Cache|GPUCache|...>`: the leaves the Electron collector lists.
+fn is_electron_profile_leaf(home: &Path, path: &Path) -> bool {
+    let Ok(relative) = path.strip_prefix(home.join("Library/Application Support")) else {
+        return false;
+    };
+    relative.components().next_back().is_some_and(|leaf| {
+        let leaf = leaf.as_os_str().to_string_lossy();
+        ELECTRON_LEAVES.contains(&leaf.as_ref())
+            || matches!(leaf.as_ref(), "CachedData" | "CachedExtensionVSIXs")
+    })
+}
+
+/// `<Containers>/<bundle>/Data/Library/Caches`: the container's own cache root.
+fn is_container_cache(home: &Path, path: &Path) -> bool {
+    path.starts_with(home.join("Library/Containers")) && path.ends_with("Data/Library/Caches")
+}
+
 /// Caches where a file held open by a running process can simply stay while the rest is removed (a `go run` binary
 /// in go-build, the module cache lock). Browser builds for tests are excluded: removing part of a running browser
 /// would crash it, so any open file holds the whole folder.
@@ -871,14 +976,37 @@ pub fn partial_cache(reason: CleanupReason, tool: Option<&str>) -> bool {
         _ => false,
     }
 }
-/// Tool caches rely on the open-file list: partial caches keep the files a running process uses, and browser test
-/// caches refuse the whole folder when any file is open. A failed probe leaves the list empty, so an in-use cache
-/// would look free: never offer or remove one in that state.
-pub fn needs_open_probe(reason: CleanupReason) -> bool {
-    matches!(
-        reason,
-        CleanupReason::ToolCache | CleanupReason::ToolDownloadCache
-    )
+
+/// A SQLite database or one of its companions. Deleting a member of the family while another is open is the one
+/// cache case that reliably corrupts data or sends the writer into a loop on an unlinked file, so the whole family
+/// stays while any member is held (Mole's `_mole_sqlite_database_in_use`). The returned path keeps its parent: two
+/// databases called `Cache.db` in different folders are not the same family.
+pub fn sqlite_family(path: &Path) -> Option<std::path::PathBuf> {
+    let name = path.file_name()?.to_str()?;
+    let base = ["-wal", "-shm", "-journal"]
+        .iter()
+        .find_map(|suffix| name.strip_suffix(suffix))
+        .unwrap_or(name);
+    let lower = base.to_ascii_lowercase();
+    (lower.ends_with(".db") || lower.ends_with(".sqlite") || lower.ends_with(".sqlite3"))
+        .then(|| path.with_file_name(base))
+}
+
+/// Whether any process holding an open path belongs to the SQLite family of `path`.
+pub fn sqlite_family_held(open: &[std::path::PathBuf], path: &Path) -> bool {
+    let Some(base) = sqlite_family(path) else {
+        return false;
+    };
+    open.iter()
+        .any(|open| sqlite_family(open).as_deref() == Some(base.as_path()))
+}
+
+/// Whether two paths are members of the same SQLite family.
+pub fn same_sqlite_family(left: &Path, right: &Path) -> bool {
+    match (sqlite_family(left), sqlite_family(right)) {
+        (Some(left), Some(right)) => left == right,
+        _ => false,
+    }
 }
 pub const APPLE_CACHE_ALLOWLIST: &[&str] = &["com.apple.Safari", "com.apple.dt.Xcode"];
 pub const DEVICE_PLATFORMS: &[&str] = &["iOS", "watchOS", "tvOS", "xrOS", "visionOS", "macOS"];
@@ -1367,5 +1495,117 @@ mod tests {
         assert!(leaf_covered("node_modules/.cache", &artifacts));
         assert!(!leaf_covered(".pytest_cache", &artifacts));
         assert!(!leaf_covered("target2/debug", &artifacts));
+    }
+
+    #[test]
+    fn in_use_policies_follow_the_sector_default() {
+        use InUsePolicy::*;
+        for (reason, expected) in [
+            // Rebuildable trees are emptied except for the files a process holds.
+            (CleanupReason::CacheDir, KeepOpen),
+            (CleanupReason::ToolCache, KeepOpen),
+            (CleanupReason::ToolDownloadCache, KeepOpen),
+            (CleanupReason::BuildLeaf, KeepOpen),
+            (CleanupReason::AiCache, KeepOpen),
+            // Logs, temp files and whole moves unlink/rename safely while the owner runs.
+            (CleanupReason::LogFile, Ignore),
+            (CleanupReason::TempFile, Ignore),
+            (CleanupReason::Installer, Ignore),
+            (CleanupReason::Trash, Ignore),
+            (CleanupReason::LargeFile, Ignore),
+            (CleanupReason::XcodeArchive, Ignore),
+            // A partial removal breaks the owner or loses data.
+            (CleanupReason::BrowserCache, Refuse),
+            (CleanupReason::BuildArtifact, Refuse),
+            (CleanupReason::DeviceBackup, Refuse),
+            (CleanupReason::LocalModel, Refuse),
+            (CleanupReason::DeviceSupport, Refuse),
+            (CleanupReason::OrphanService, Refuse),
+        ] {
+            assert_eq!(InUseRule::of(reason).policy, expected, "{reason:?}");
+        }
+    }
+
+    #[test]
+    fn electron_and_container_caches_stay_whole_but_a_plain_cache_is_partial() {
+        let home = Path::new("/Users/x");
+        let plain = home.join("Library/Caches/com.example.app");
+        let electron = home.join("Library/Application Support/Slack/GPUCache");
+        let container = home.join("Library/Containers/com.example.app/Data/Library/Caches");
+        assert_eq!(
+            in_use_rule(home, &plain, CleanupReason::CacheDir, None).policy,
+            InUsePolicy::KeepOpen
+        );
+        for path in [&electron, &container] {
+            let rule = in_use_rule(home, path, CleanupReason::CacheDir, None);
+            assert_eq!(rule.policy, InUsePolicy::Refuse, "{path:?}");
+            assert!(rule.owner_holds);
+        }
+    }
+
+    #[test]
+    fn browser_test_downloads_are_refused_while_other_tool_caches_are_partial() {
+        let path = Path::new("/Users/x/Library/Caches/ms-playwright");
+        for tool in [Some("Playwright"), Some("Cypress"), Some("Puppeteer")] {
+            assert_eq!(
+                in_use_rule(
+                    Path::new("/Users/x"),
+                    path,
+                    CleanupReason::ToolDownloadCache,
+                    tool
+                )
+                .policy,
+                InUsePolicy::Refuse,
+                "{tool:?}"
+            );
+        }
+        assert_eq!(
+            in_use_rule(
+                Path::new("/Users/x"),
+                path,
+                CleanupReason::ToolDownloadCache,
+                Some("Go"),
+            )
+            .policy,
+            InUsePolicy::KeepOpen
+        );
+    }
+
+    #[test]
+    fn a_sqlite_family_is_held_when_any_companion_is_open() {
+        use std::path::PathBuf;
+        let base = PathBuf::from("/c/Cache.db");
+        for open in [
+            "/c/Cache.db",
+            "/c/Cache.db-wal",
+            "/c/Cache.db-shm",
+            "/c/Cache.db-journal",
+        ] {
+            assert!(sqlite_family_held(&[PathBuf::from(open)], &base), "{open}");
+            assert!(
+                sqlite_family_held(std::slice::from_ref(&base), Path::new(open)),
+                "{open}"
+            );
+        }
+        assert!(!sqlite_family_held(&[PathBuf::from("/c/notes.log")], &base));
+        assert!(!sqlite_family_held(
+            std::slice::from_ref(&base),
+            Path::new("/c/not-a-database")
+        ));
+        // Same file name in another folder is a different family.
+        let elsewhere = Path::new("/other/Cache.db");
+        assert!(sqlite_family_held(
+            &[PathBuf::from("/other/Cache.db-wal")],
+            elsewhere
+        ));
+        assert!(!sqlite_family_held(
+            &[PathBuf::from("/other/Cache.db")],
+            &base
+        ));
+        assert!(!sqlite_family_held(std::slice::from_ref(&base), elsewhere));
+        assert!(!sqlite_family_held(
+            &[PathBuf::from("/other/Cache.db-wal")],
+            &base
+        ));
     }
 }

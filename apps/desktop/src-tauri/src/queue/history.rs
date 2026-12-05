@@ -104,6 +104,7 @@ mod tests {
             target_name: None,
             outcome: Some(UninstallOutcome {
                 freed_bytes: 0,
+                held_open_bytes: 0,
                 trashed_bytes: 0,
                 trashed: 0,
                 deleted: 0,

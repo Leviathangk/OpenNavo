@@ -15,7 +15,7 @@ import { commands } from '@/ipc/client';
 import { startLocalState, usePermissionsStore, useSettingsStore } from '@/stores';
 import { usePermissionGateStore } from '@/stores/permissionGate';
 import { useTasksStore } from '@/stores/tasks';
-import { groupKey, useCleanupStore } from '@/stores/cleanup';
+import { groupKey, inUseBytes, useCleanupStore } from '@/stores/cleanup';
 import { useToasts } from '@/composables/useToasts';
 import { mockMatchMedia, setup } from './helpers';
 
@@ -158,8 +158,9 @@ describe('Skips and permissions', () => {
     expect(chrome.reason).toBe('running');
     expect(chrome.bytes).toBeGreaterThan(0);
     expect(store.entries.some(item => item.group.title === 'Google Chrome')).toBe(false);
-    // Full Disk Access also exposes caches held by running apps inside protected containers.
-    expect(store.inUse).toBe(2_620_000_000);
+    // Full Disk Access also exposes caches held by running apps inside protected containers, plus the 200 MB a
+    // partially removed Go cache keeps open.
+    expect(store.inUse).toBe(2_820_000_000);
     // Personal files (backups, archives) are listed but never counted as reclaimable.
     expect(store.totals.reclaimable).toBe(
       store.entries
@@ -483,9 +484,11 @@ describe('Scan coverage (C2)', () => {
     await scanned();
     const go = entry('Library/Caches/go-build')!;
     expect(go.item.keptOpenFiles).toBe(3);
+    expect(go.item.keptOpenBytes).toBeGreaterThan(0);
     const category = unfold('dev_caches');
     const wrapper = mount(CleanupCategoryCard, { props: { category }, global: { plugins: [pinia, i18n] } });
     expect(wrapper.text()).toContain('保留 3 个正在使用的文件');
+    expect(wrapper.text()).toContain('200 MB');
   });
 });
 
@@ -996,5 +999,39 @@ describe('AI caches and generated leaves (P0)', () => {
     const wholeChip = wrapper.findAll('[title]').find(node => node.text() === '全量重编译');
     expect(wholeChip?.attributes('title')).toContain('重新编译全部内容');
     wrapper.unmount();
+  });
+});
+
+describe('In-use accounting', () => {
+  const item = (path: string, held: number): CleanupItem => ({
+    id: path,
+    path,
+    kind: 'file',
+    command: null,
+    sizeBytes: 0,
+    sizeComplete: true,
+    keptOpenFiles: 1,
+    keptOpenBytes: held,
+    modifiedAt: null,
+    reason: 'cache_dir',
+    restore: 'auto',
+    selected: true,
+    deleteMode: 'delete',
+    needsAdmin: false,
+    note: null
+  });
+  const category = (items: CleanupItem[]): CategoryReport => ({
+    key: 'app_caches',
+    risk: 'rebuildable',
+    bytes: 0,
+    complete: true,
+    groups: [{ id: 'g', title: 'g', subtitle: null, appId: null, bundleId: null, items }],
+    skipped: []
+  });
+
+  it('Counts a split SQLite family once, and still counts a companion listed alone', () => {
+    const family = 128 * 1024;
+    expect(inUseBytes(category([item('/c/Cache.db', family), item('/c/Cache.db-wal', family)]))).toBe(family);
+    expect(inUseBytes(category([item('/c/Cache.db-wal', 64 * 1024)]))).toBe(64 * 1024);
   });
 });

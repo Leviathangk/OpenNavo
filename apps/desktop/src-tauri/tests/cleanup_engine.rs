@@ -2,8 +2,8 @@
 use opennavo_desktop_lib::{
     AppError,
     cleanup::{
-        Engine as CleanupEngine,
-        owner::{CommandProcess, ProcessProbe},
+        Engine as CleanupEngine, Meter,
+        owner::{Activities, CommandProcess, ProcessProbe},
     },
     db::Database,
     events::CoreEvent,
@@ -51,6 +51,9 @@ impl AppControl for Apps {
 struct Processes {
     paths: Mutex<Vec<PathBuf>>,
     open: Mutex<Vec<PathBuf>>,
+    /// Paths that appear open once this many open-file probes have run, so a test can model a file that a process
+    /// opens after the scan.
+    late_open: Mutex<Vec<(usize, PathBuf)>>,
     commands: Mutex<Vec<(PathBuf, Option<Vec<String>>)>>,
     table: Mutex<Vec<CommandProcess>>,
     openers: Mutex<Vec<(PathBuf, Option<i32>)>>,
@@ -97,12 +100,20 @@ impl ProcessProbe for Processes {
         Ok(self.open.lock().unwrap().clone())
     }
     fn open_files(&self) -> Result<Vec<(PathBuf, Option<i32>)>, AppError> {
-        self.open_reads.fetch_add(1, Ordering::AcqRel);
+        let reads = self.open_reads.fetch_add(1, Ordering::AcqRel) + 1;
         if self.open_error.load(Ordering::Acquire) {
             return Err(AppError::new("E_TIMEOUT", "fake_open_probe"));
         }
         let mut files: Vec<_> = self.open_paths()?.into_iter().map(|p| (p, None)).collect();
         files.extend(self.openers.lock().unwrap().clone());
+        files.extend(
+            self.late_open
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(from, _)| reads >= *from)
+                .map(|(_, path)| (path.clone(), None)),
+        );
         Ok(files)
     }
     fn user_cache_dir(&self) -> Result<Option<PathBuf>, AppError> {
@@ -300,6 +311,22 @@ impl Fixture {
     }
     async fn execute(&self, report: &CleanupReport, ids: Vec<String>) -> Task {
         let task = self.run(report, ids);
+        self.wait(task).await
+    }
+    /// The result page's "retry through the Trash" path: every item is moved, never deleted directly.
+    async fn execute_retry(&self, report: &CleanupReport, ids: Vec<String>) -> Task {
+        let retry = self
+            .engine
+            .prepare_trash_retry(&report.report_id, &ids)
+            .unwrap();
+        let (digest, _) = self.engine.confirm_plan(&retry, &ids).unwrap();
+        let task = self
+            .engine
+            .enqueue_confirmed(&self.queue, &retry, ids, &digest)
+            .unwrap();
+        self.wait(task).await
+    }
+    async fn wait(&self, task: Task) -> Task {
         self.queue.start();
         tokio::time::timeout(Duration::from_secs(10), async {
             loop {
@@ -1304,7 +1331,7 @@ async fn device_support_running_xcode_and_protection_rules_exclude_versions() {
 }
 
 #[tokio::test]
-async fn npm_logs_keep_recent_files_and_skip_active_npm() {
+async fn npm_logs_keep_recent_files_and_list_old_ones_while_npm_runs() {
     let f = Fixture::new();
     let old = f.file(".npm/_logs/old.log");
     age(&old, 8);
@@ -1319,8 +1346,12 @@ async fn npm_logs_keep_recent_files_and_skip_active_npm() {
         "node",
         &["node", "/opt/npm-cli.js", "--token=secret"],
     )];
+    // A log being written is still unlinkable: the writer keeps its descriptor and the space returns when it
+    // closes the file, so the row stays selectable (Mole deletes logs the same way).
     let report = f.scan(&[CleanupCategory::Logs]).await;
-    assert_eq!(report.categories[0].skipped[0].processes, ["node"]);
+    assert!(report.categories[0].skipped.is_empty());
+    assert_eq!(items(&report).len(), 1);
+    assert_eq!(items(&report)[0].path, old.to_string_lossy());
     assert!(recent.exists());
     let protected = f
         .engine
@@ -1980,7 +2011,7 @@ async fn tool_argv_is_checked_again_when_a_queued_cleanup_executes() {
 }
 
 #[tokio::test]
-async fn unknown_running_apps_use_outer_app_name_and_merge_container_caches() {
+async fn unknown_running_apps_keep_container_caches_but_offer_the_plain_cache() {
     let f = Fixture::new();
     let id = "com.logi.cp-dev-mgr";
     let a = f.file(&format!("Library/Caches/{id}/data"));
@@ -1993,13 +2024,19 @@ async fn unknown_running_apps_use_outer_app_name_and_merge_container_caches() {
             .join("Helpers/Logi Options+.app/Contents/Helpers/Agent.app/Contents/MacOS/agent"),
     });
     let report = f.scan(&[CleanupCategory::AppCaches]).await;
-    assert!(items(&report).is_empty());
+    // The plain cache is cleanable while its app runs; the container cache stays whole (Mole's container guard).
+    assert_eq!(items(&report).len(), 1);
+    assert_eq!(
+        items(&report)[0].path,
+        a.parent().unwrap().to_string_lossy()
+    );
     assert_eq!(report.categories[0].skipped.len(), 1);
     let skipped = &report.categories[0].skipped[0];
     assert_eq!(skipped.title, "Logi Options+");
     assert_eq!(skipped.app_id, None);
     assert_eq!(skipped.reason, SkippedGroupReason::Running);
-    assert_eq!(skipped.bytes, Some(allocated(&a) + allocated(&b)));
+    assert_eq!(skipped.bytes, Some(allocated(&b)));
+    assert!(b.exists());
 }
 #[tokio::test]
 async fn leftovers_review_old_high_confidence_active_service_and_shared_trash_restore_purge() {
@@ -2352,13 +2389,19 @@ async fn unknown_cache_uses_open_files_and_probe_failure_keeps_known_apps_action
     assert_eq!(items(&report).len(), 2);
     f.processes.open.lock().unwrap().push(unknown.clone());
     let report = f.scan(&[CleanupCategory::AppCaches]).await;
-    assert_eq!(items(&report).len(), 1);
-    assert_eq!(
-        report.categories[0].skipped[0].reason,
-        SkippedGroupReason::InUse
-    );
+    // The open file is kept and the rest of the unknown cache is still offered.
+    assert_eq!(items(&report).len(), 2);
+    let unknown_item = items(&report)
+        .into_iter()
+        .find(|item| item.path.ends_with("vendor-cache"))
+        .unwrap();
+    assert_eq!(unknown_item.kept_open_files, 1);
+    assert_eq!(unknown_item.size_bytes, Some(0));
+    assert!(report.categories[0].skipped.is_empty());
     f.processes.open_error.store(true, Ordering::Release);
     let report = f.scan(&[CleanupCategory::AppCaches]).await;
+    // A failed probe cannot tell which files are held: the unknown owner fails closed, the known app stays
+    // actionable.
     assert_eq!(items(&report).len(), 1);
     assert!(items(&report)[0].path.contains("org.example.known"));
     assert_eq!(report.categories[0].skipped[0].title, "vendor-cache");
@@ -2395,6 +2438,10 @@ async fn tool_cache_keeps_open_files_and_rechecks_newly_open_files_at_execution(
         let item = items(&report)[0];
         assert_eq!(item.kept_open_files, 1);
         assert_eq!(
+            item.kept_open_bytes,
+            fs::metadata(&active).unwrap().blocks() * 512
+        );
+        assert_eq!(
             item.size_bytes,
             Some(
                 fs::metadata(&later).unwrap().blocks() * 512
@@ -2413,6 +2460,483 @@ async fn tool_cache_keeps_open_files_and_rechecks_newly_open_files_at_execution(
         assert!(later.exists());
         assert!(!free.exists());
     }
+}
+
+#[tokio::test]
+async fn open_sqlite_family_stays_whole_while_the_rest_of_the_cache_is_removed() {
+    let f = Fixture::new();
+    let base = f.file("Library/Caches/go-build/00/Cache.db");
+    let wal = f.file("Library/Caches/go-build/00/Cache.db-wal");
+    let shm = f.file("Library/Caches/go-build/00/Cache.db-shm");
+    let free = f.file("Library/Caches/go-build/01/free");
+    // Only one member of the family is held open; deleting the others would corrupt the store.
+    f.processes.open.lock().unwrap().push(wal.clone());
+    let report = f.scan(&[CleanupCategory::DevCaches]).await;
+    assert_eq!(items(&report).len(), 1);
+    // The whole family is reported as held, not just the member lsof named.
+    assert_eq!(
+        items(&report)[0].kept_open_bytes,
+        allocated(&base) + allocated(&wal) + allocated(&shm)
+    );
+    let task = f.execute(&report, vec![items(&report)[0].id.clone()]).await;
+    assert_eq!(task.outcome.unwrap().deleted, 1);
+    assert!(base.exists());
+    assert!(wal.exists());
+    assert!(shm.exists());
+    assert!(!free.exists());
+}
+
+#[tokio::test]
+async fn an_open_log_is_removed_even_when_its_writer_grew_it_after_the_scan() {
+    let f = Fixture::new();
+    let log = f.file(".npm/_logs/old.log");
+    age(&log, 8);
+    *f.processes.table.lock().unwrap() =
+        vec![command(100, 1, "node", &["node", "/opt/npm-cli.js"])];
+    f.processes.open.lock().unwrap().push(log.clone());
+    let report = f.scan(&[CleanupCategory::Logs]).await;
+    let id = items(&report)[0].id.clone();
+    // The writer appends between the scan and the confirmation; the object is unchanged.
+    fs::write(&log, [9u8; 200_000]).unwrap();
+    let size = allocated(&log);
+    let task = f.execute(&report, vec![id]).await;
+    let log_text = fs::read_to_string(task.log_path.clone().unwrap()).unwrap();
+    // The preflight must count the open file as well: `Ignore` deletes it, so excluding it from the estimate
+    // would let the run free much more than it showed.
+    let measured: u64 = log_text
+        .split("bytes shown, ")
+        .nth(1)
+        .unwrap()
+        .split(" bytes measured again")
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(measured >= 100_000, "{log_text}");
+    let outcome = task.outcome.unwrap();
+    assert_eq!(outcome.deleted, 1);
+    // The name is gone but the writer still holds the blocks: report them as held, not as free space.
+    assert_eq!(outcome.held_open_bytes, size);
+    assert_eq!(outcome.freed_bytes, size);
+    assert!(!log.exists());
+}
+
+#[tokio::test]
+async fn an_open_ancestor_does_not_let_a_changed_log_be_deleted() {
+    let f = Fixture::new();
+    let log = f.file(".npm/_logs/old.log");
+    age(&log, 8);
+    // A process holding HOME open says nothing about the log inside it.
+    f.processes.open.lock().unwrap().push(f.home.clone());
+    let report = f.scan(&[CleanupCategory::Logs]).await;
+    let id = items(&report)[0].id.clone();
+    fs::write(&log, [9u8; 200_000]).unwrap();
+    let task = f.execute(&report, vec![id]).await;
+    assert_eq!(
+        task.outcome.unwrap().skipped[0].reason,
+        SkippedItemReason::Changed
+    );
+    assert!(log.exists());
+}
+
+#[tokio::test]
+async fn a_file_opened_at_either_last_probe_stops_a_browser_cache() {
+    // The pre-capture probe and the post-capture probe both exist; a file opened by either must stop the removal.
+    for offset in [2, 3] {
+        let f = Fixture::new();
+        f.app("Chrome", "com.google.Chrome");
+        let cache = f.file("Library/Caches/Google/Chrome/Default/Cache/data");
+        let report = f.scan(&[CleanupCategory::BrowserCaches]).await;
+        assert_eq!(items(&report).len(), 1);
+        let reads = f.processes.open_reads.load(Ordering::Acquire);
+        f.processes
+            .late_open
+            .lock()
+            .unwrap()
+            .push((reads + offset, cache.clone()));
+        let task = f.execute(&report, vec![items(&report)[0].id.clone()]).await;
+        assert_eq!(
+            task.outcome.unwrap().skipped[0].reason,
+            SkippedItemReason::InUse,
+            "probe offset {offset}"
+        );
+        assert!(cache.exists());
+    }
+}
+
+#[tokio::test]
+async fn a_rotated_log_is_not_deleted() {
+    let f = Fixture::new();
+    let log = f.file(".npm/_logs/old.log");
+    age(&log, 8);
+    f.processes.open.lock().unwrap().push(log.clone());
+    let report = f.scan(&[CleanupCategory::Logs]).await;
+    let id = items(&report)[0].id.clone();
+    // Rotate after the scan: the old inode is renamed away and a new file takes the same path.
+    fs::rename(&log, log.with_extension("rotated")).unwrap();
+    fs::write(&log, [3u8; 1024]).unwrap();
+    let task = f.execute(&report, vec![id]).await;
+    assert_eq!(
+        task.outcome.unwrap().skipped[0].reason,
+        SkippedItemReason::Changed
+    );
+    assert!(log.exists());
+}
+
+#[tokio::test]
+async fn a_log_grown_past_the_item_limit_is_not_removed() {
+    let f = Fixture::new();
+    let log = f.file(".npm/_logs/old.log");
+    age(&log, 8);
+    let report = f.scan(&[CleanupCategory::Logs]).await;
+    let id = items(&report)[0].id.clone();
+    f.processes.open.lock().unwrap().push(log.clone());
+    // The writer grew the file after the scan; the removal measures it again and refuses the oversize item.
+    fs::write(&log, [9u8; 64 * 1024]).unwrap();
+    let entry = f.engine.cached(&report.report_id, 0).unwrap();
+    let Err(error) = f.engine.act(
+        "task",
+        &entry.items[&id],
+        &AtomicBool::new(false),
+        &Activities::default(),
+        &Meter::default(),
+        1024,
+    ) else {
+        panic!("an open log grown past the item limit must be refused");
+    };
+    assert_eq!(error.code, "E_CLEANUP_OVERSIZE");
+    assert!(log.exists());
+}
+
+#[tokio::test]
+async fn an_open_home_does_not_skip_the_cache_change_check() {
+    let f = Fixture::new();
+    let data = f.file("Library/Caches/go-build/00/data");
+    f.processes.open.lock().unwrap().push(f.home.clone());
+    let report = f.scan(&[CleanupCategory::DevCaches]).await;
+    let id = items(&report)[0].id.clone();
+    fs::write(&data, [9u8; 4096]).unwrap();
+    let task = f.execute(&report, vec![id]).await;
+    assert_eq!(
+        task.outcome.unwrap().skipped[0].reason,
+        SkippedItemReason::Changed
+    );
+    assert!(data.exists());
+}
+
+#[tokio::test]
+async fn an_open_trash_folder_does_not_allow_new_files_to_be_removed() {
+    let f = Fixture::new();
+    let data = f.file(".Trash/old/data");
+    let folder = data.parent().unwrap().to_path_buf();
+    f.processes.open.lock().unwrap().push(folder.clone());
+    let report = f.scan(&[CleanupCategory::Trash]).await;
+    let id = items(&report)[0].id.clone();
+    let added = folder.join("new");
+    fs::write(&added, [1u8; 32]).unwrap();
+    let task = f.execute(&report, vec![id]).await;
+    assert_eq!(
+        task.outcome.unwrap().skipped[0].reason,
+        SkippedItemReason::Changed
+    );
+    assert!(added.exists());
+}
+
+#[tokio::test]
+async fn a_split_sqlite_family_is_held_when_its_companion_is_open() {
+    let f = Fixture::new();
+    let base = f.file("Library/Caches/Cache.db");
+    let wal = f.file("Library/Caches/Cache.db-wal");
+    f.processes.open.lock().unwrap().push(wal.clone());
+    let report = f.scan(&[CleanupCategory::AppCaches]).await;
+    let base_item = items(&report)
+        .into_iter()
+        .find(|item| item.path == base.to_string_lossy())
+        .expect("database listed on its own");
+    let wal_item = items(&report)
+        .into_iter()
+        .find(|item| item.path == wal.to_string_lossy())
+        .expect("wal listed on its own");
+    // The open WAL holds the family: the database itself is kept, not offered as deletable.
+    assert_eq!(base_item.kept_open_files, 1);
+    let family = allocated(&base) + allocated(&wal);
+    assert_eq!(base_item.kept_open_bytes, family);
+    // The companion row points at the same bytes as the database row; the window counts the family once.
+    assert_eq!(wal_item.kept_open_bytes, family);
+    let task = f.execute(&report, vec![base_item.id.clone()]).await;
+    assert_eq!(
+        task.outcome.unwrap().skipped[0].reason,
+        SkippedItemReason::InUse
+    );
+    assert!(base.exists());
+}
+
+#[tokio::test]
+async fn a_wal_opened_during_execution_keeps_the_database() {
+    let f = Fixture::new();
+    let base = f.file("Library/Caches/Cache.db");
+    let wal = f.file("Library/Caches/Cache.db-wal");
+    let report = f.scan(&[CleanupCategory::AppCaches]).await;
+    let id = items(&report)
+        .into_iter()
+        .find(|item| item.path == base.to_string_lossy())
+        .unwrap()
+        .id
+        .clone();
+    let reads = f.processes.open_reads.load(Ordering::Acquire);
+    // Nothing is open during the scan and the first probe; the WAL opens just before the removal reads again.
+    f.processes
+        .late_open
+        .lock()
+        .unwrap()
+        .push((reads + 2, wal.clone()));
+    let task = f.execute(&report, vec![id.clone()]).await;
+    assert_eq!(
+        task.outcome.unwrap().skipped[0].reason,
+        SkippedItemReason::InUse
+    );
+    assert!(base.exists());
+    // The Trash retry path must hold it too, not move the database away from its open companion.
+    let task = f.execute_retry(&report, vec![id]).await;
+    assert_eq!(
+        task.outcome.unwrap().skipped[0].reason,
+        SkippedItemReason::InUse
+    );
+    assert!(base.exists());
+}
+
+#[tokio::test]
+async fn a_trash_retry_does_not_move_a_cache_that_is_in_use() {
+    let f = Fixture::new();
+    let active = f.file("Library/Caches/go-build/00/active");
+    let free = f.file("Library/Caches/go-build/01/free");
+    f.processes.open.lock().unwrap().push(active.clone());
+    let report = f.scan(&[CleanupCategory::DevCaches]).await;
+    let id = items(&report)[0].id.clone();
+    let task = f.execute_retry(&report, vec![id]).await;
+    assert_eq!(
+        task.outcome.unwrap().skipped[0].reason,
+        SkippedItemReason::InUse
+    );
+    assert!(active.exists());
+    assert!(free.exists());
+}
+
+#[tokio::test]
+async fn a_failed_open_probe_does_not_skip_a_log_at_execution() {
+    let f = Fixture::new();
+    let log = f.file(".npm/_logs/old.log");
+    age(&log, 8);
+    *f.processes.table.lock().unwrap() =
+        vec![command(100, 1, "node", &["node", "/opt/npm-cli.js"])];
+    f.processes.open_error.store(true, Ordering::Release);
+    let report = f.scan(&[CleanupCategory::Logs]).await;
+    assert_eq!(items(&report).len(), 1);
+    let task = f.execute(&report, vec![items(&report)[0].id.clone()]).await;
+    assert_eq!(task.outcome.unwrap().deleted, 1);
+    assert!(!log.exists());
+}
+
+#[tokio::test]
+async fn a_failed_probe_does_not_recommend_an_electron_cache() {
+    let f = Fixture::new();
+    f.app("ElectronTest", "org.example.electron");
+    f.file("Library/Application Support/ElectronTest/Preferences");
+    f.file("Library/Application Support/ElectronTest/GPUCache/data");
+    f.processes.open_error.store(true, Ordering::Release);
+    let report = f.scan(&[CleanupCategory::AppCaches]).await;
+    assert!(items(&report).is_empty());
+    assert!(
+        report.categories[0]
+            .skipped
+            .iter()
+            .any(|skipped| skipped.reason == SkippedGroupReason::InUse)
+    );
+}
+
+#[tokio::test]
+async fn a_failed_probe_does_not_recommend_an_orphan_service() {
+    let f = Fixture::new();
+    f.probe.loaded.store(true, Ordering::Release);
+    let data = f.file("Library/Application Support/org.example.orphan/data");
+    age(&data, 40);
+    age(data.parent().unwrap(), 40);
+    let service = f.home.join("Library/LaunchAgents/org.example.orphan.plist");
+    let dict = plist::Dictionary::from_iter([
+        ("Label", plist::Value::String("org.example.orphan".into())),
+        (
+            "Program",
+            plist::Value::String(
+                f.home
+                    .join("Applications/Deleted.app/Contents/MacOS/gone")
+                    .to_string_lossy()
+                    .into(),
+            ),
+        ),
+    ]);
+    plist::Value::Dictionary(dict)
+        .to_file_xml(&service)
+        .unwrap();
+    let system = f
+        .engine
+        .uninstall
+        .roots
+        .system_library
+        .join("LaunchDaemons/org.example.orphan.plist");
+    fs::create_dir_all(system.parent().unwrap()).unwrap();
+    fs::copy(&service, &system).unwrap();
+    f.processes.open_error.store(true, Ordering::Release);
+    let report = f.scan(&[CleanupCategory::Leftovers]).await;
+    assert!(
+        items(&report)
+            .iter()
+            .all(|item| item.reason != CleanupReason::OrphanService)
+    );
+    assert!(
+        report.categories[0]
+            .skipped
+            .iter()
+            .any(|skipped| skipped.reason == SkippedGroupReason::InUse)
+    );
+}
+
+#[tokio::test]
+async fn a_large_temp_folder_holds_when_new_files_appear_after_the_scan() {
+    let f = Fixture::new();
+    let root = f.home.parent().unwrap().join("T2");
+    *f.processes.user_temp.lock().unwrap() = Some(root.clone());
+    let folder = root.join("old-profile");
+    fs::create_dir_all(&folder).unwrap();
+    for i in 0..300 {
+        let file = folder.join(format!("f{i}"));
+        fs::write(&file, b"x").unwrap();
+        age(&file, 10);
+    }
+    age(&folder, 10);
+    let report = f.scan(&[CleanupCategory::Temp]).await;
+    let id = items(&report)[0].id.clone();
+    // A large folder keeps only its root snapshot; a new entry after the scan must still hold the whole removal.
+    fs::write(folder.join("new-entry"), b"new").unwrap();
+    let task = f.execute(&report, vec![id]).await;
+    assert_eq!(
+        task.outcome.unwrap().skipped[0].reason,
+        SkippedItemReason::Changed
+    );
+    assert!(folder.join("new-entry").exists());
+}
+
+#[tokio::test]
+async fn a_large_temp_folder_keeps_files_added_inside_a_subfolder() {
+    let f = Fixture::new();
+    let root = f.home.parent().unwrap().join("T3");
+    *f.processes.user_temp.lock().unwrap() = Some(root.clone());
+    let folder = root.join("old-profile");
+    let sub = folder.join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    for i in 0..300 {
+        let file = folder.join(format!("f{i}"));
+        fs::write(&file, b"x").unwrap();
+        age(&file, 10);
+    }
+    fs::write(sub.join("existing"), b"x").unwrap();
+    age(&sub.join("existing"), 10);
+    age(&sub, 10);
+    age(&folder, 10);
+    let report = f.scan(&[CleanupCategory::Temp]).await;
+    let id = items(&report)[0].id.clone();
+    // Creating a file in a subfolder does not change the root's mtime; the removal must still keep it.
+    fs::write(sub.join("new"), b"new").unwrap();
+    let task = f.execute(&report, vec![id]).await;
+    assert_eq!(task.outcome.unwrap().deleted, 1);
+    assert!(sub.join("new").exists());
+    assert!(sub.join("existing").exists());
+}
+
+#[tokio::test]
+async fn a_running_cargo_holds_build_leaves() {
+    let f = Fixture::new();
+    let marker = f.file("code/mid-app/Cargo.toml");
+    let leaf = f.file("code/mid-app/target/tmp/data");
+    age_up_to(&leaf, &f.home.join("code/mid-app"), 10);
+    age(&marker, 10);
+    f.processes
+        .paths
+        .lock()
+        .unwrap()
+        .push("/synthetic/bin/cargo".into());
+    let report = f.scan(&[CleanupCategory::ProjectArtifacts]).await;
+    assert!(
+        items(&report)
+            .iter()
+            .all(|item| !item.path.ends_with("target/tmp"))
+    );
+    assert!(report.categories[0].skipped.iter().any(|skipped| {
+        skipped.reason == SkippedGroupReason::Running
+            && skipped.processes.iter().any(|process| process == "cargo")
+    }));
+}
+
+#[tokio::test]
+async fn a_failed_final_probe_does_not_trash_an_in_use_cache() {
+    let f = Fixture::new();
+    f.app("Known", "org.example.known");
+    let active = f.file("Library/Caches/org.example.known/active");
+    f.processes.open.lock().unwrap().push(active.clone());
+    let report = f.scan(&[CleanupCategory::AppCaches]).await;
+    let id = items(&report)[0].id.clone();
+    // The retry's final probe fails; the empty result must not be read as "nothing is held".
+    f.processes.open_error.store(true, Ordering::Release);
+    let task = f.execute_retry(&report, vec![id]).await;
+    assert_eq!(
+        task.outcome.unwrap().skipped[0].reason,
+        SkippedItemReason::InUse
+    );
+    assert!(active.exists());
+}
+
+#[tokio::test]
+async fn a_held_file_in_a_removed_folder_is_reported_as_held() {
+    let f = Fixture::new();
+    let held = f.file(".Trash/old/held");
+    let free = f.file(".Trash/old/free");
+    f.processes.open.lock().unwrap().push(held.clone());
+    let report = f.scan(&[CleanupCategory::Trash]).await;
+    let id = items(&report)[0].id.clone();
+    let held_bytes = allocated(&held);
+    let free_bytes = allocated(&free);
+    let task = f.execute(&report, vec![id]).await;
+    let outcome = task.outcome.unwrap();
+    assert_eq!(outcome.freed_bytes, held_bytes + free_bytes);
+    assert_eq!(outcome.held_open_bytes, held_bytes);
+    assert!(!held.exists());
+    assert!(!free.exists());
+}
+
+#[tokio::test]
+async fn a_held_project_artifact_does_not_count_its_leaf_bytes_twice() {
+    let f = Fixture::new();
+    let marker = f.file("code/mid-app/Cargo.toml");
+    let data = f.file("code/mid-app/target/debug/incremental/data");
+    age_up_to(&data, &f.home.join("code/mid-app"), 10);
+    age(&marker, 10);
+    f.processes.open.lock().unwrap().push(data.clone());
+    let report = f.scan(&[CleanupCategory::ProjectArtifacts]).await;
+    let category = &report.categories[0];
+    // The whole target is held, so it is skipped as in use.
+    assert!(
+        category.skipped.iter().any(
+            |skipped| skipped.title == "mid-app" && skipped.reason == SkippedGroupReason::InUse
+        ),
+        "{:?}",
+        category.skipped
+    );
+    // The leaf is still listed for the parts that are free, but its held bytes are already in the skipped target.
+    let leaf = items(&report)
+        .into_iter()
+        .find(|item| item.path.ends_with("target/debug/incremental"))
+        .expect("leaf listed");
+    assert_eq!(leaf.kept_open_files, 1);
+    assert_eq!(leaf.kept_open_bytes, 0);
 }
 
 #[tokio::test]
