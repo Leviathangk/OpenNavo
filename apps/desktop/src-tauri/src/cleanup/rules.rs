@@ -267,6 +267,15 @@ pub const TOOLS: &[ToolRule] = &[
         arguments: None,
     },
     ToolRule {
+        path: "Library/Containers/com.apple.CoreDevice.CoreDeviceService/Data/Library/Caches/AppInstallationBinaryDeltas",
+        title: "CoreDevice",
+        evidence: "Apple CoreDevice binary delta cache; regenerated when an app is installed on a device.",
+        // CoreDeviceService is a launchd daemon that is always running, so naming it here would hide the cache
+        // forever. The cache is removed partially: files an install currently holds open stay behind.
+        processes: &[],
+        arguments: None,
+    },
+    ToolRule {
         path: ".npm/_cacache",
         title: "npm",
         evidence: "npm content-addressable cache; documented by npm.",
@@ -861,6 +870,15 @@ pub fn partial_cache(reason: CleanupReason, tool: Option<&str>) -> bool {
         }
         _ => false,
     }
+}
+/// Tool caches rely on the open-file list: partial caches keep the files a running process uses, and browser test
+/// caches refuse the whole folder when any file is open. A failed probe leaves the list empty, so an in-use cache
+/// would look free: never offer or remove one in that state.
+pub fn needs_open_probe(reason: CleanupReason) -> bool {
+    matches!(
+        reason,
+        CleanupReason::ToolCache | CleanupReason::ToolDownloadCache
+    )
 }
 pub const APPLE_CACHE_ALLOWLIST: &[&str] = &["com.apple.Safari", "com.apple.dt.Xcode"];
 pub const DEVICE_PLATFORMS: &[&str] = &["iOS", "watchOS", "tvOS", "xrOS", "visionOS", "macOS"];

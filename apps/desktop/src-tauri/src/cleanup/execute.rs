@@ -717,6 +717,15 @@ impl Engine {
             }));
         }
         let partial = rules::partial_cache(item.item.reason, item.owner.tool_key.as_deref());
+        // The scan refuses a tool cache when the open-file probe failed; the probe can also fail between the scan
+        // and this removal, and an empty list would then let files in use be deleted.
+        if rules::needs_open_probe(item.item.reason)
+            && !activity
+                .as_ref()
+                .is_ok_and(|activity| activity.open_complete)
+        {
+            return Ok(Act::Skipped(SkippedItemReason::InUse));
+        }
         if !partial
             && activity
                 .as_ref()
