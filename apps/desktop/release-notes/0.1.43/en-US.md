@@ -1,0 +1,5 @@
+## New
+
+- **iPhone Manager** is a new workspace for iPhones and local backups. It shows storage, battery health and a read-only security posture; creates encrypted full or incremental backups in a folder you choose, refuses to fall back to the internal disk when the selected external drive is unmounted, verifies backup integrity, and lets you browse and extract backup files.
+- iPhone Manager archives photos and videos incrementally with SHA-256 verification, exports messages, call history, voicemail and notes from encrypted backups to CSV, offline HTML or local PDF, and adds cleanup tools that copy files to a recoverable folder or archive them with verification before anything is removed. Personal photos are left on the phone with a phone-side deletion checklist instead.
+- Connect over USB or Wi-Fi, or browse saved backups in Offline Backup mode. Manage installed apps, file-sharing folders and experimental .m4r ringtones; Settings adds backup, photo archive and recovery folders, and the developer drawer offers local diagnostics and USB port forwarding. Live device features use the libimobiledevice helper tools installed on your Mac and name any missing tool.
