@@ -17,6 +17,7 @@ declare module 'vue-router' {
       | 'cleanup'
       | 'webapps'
       | 'monitor'
+      | 'iphone'
       | 'security'
       | 'firewall'
       | 'settings';
@@ -194,6 +195,12 @@ export const routes: RouteRecordRaw[] = [
     meta: { nav: 'monitor' }
   },
   {
+    path: '/iphone/:tab(overview|cleanup|backups|photos|messages|apps)?',
+    name: 'iphone',
+    component: () => import('@/pages/IphonePage.vue'),
+    meta: { nav: 'iphone' }
+  },
+  {
     // Security (store/security plan §6): tabs live in the route so notifications can link to one.
     path: '/security/:tab(scan|startup|protection|quarantine)?',
     name: 'security',
@@ -219,7 +226,7 @@ export const routes: RouteRecordRaw[] = [
     redirect: '/updates'
   },
   {
-    path: '/settings/:section(general|mirrors|homebrew|appstore|cleanup|monitor|security|mcp|privacy|about)?',
+    path: '/settings/:section(general|mirrors|homebrew|appstore|cleanup|monitor|iphone|security|mcp|privacy|about)?',
     name: 'settings',
     component: () => import('@/pages/SettingsPage.vue'),
     meta: { nav: 'settings' }

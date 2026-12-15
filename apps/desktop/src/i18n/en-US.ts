@@ -47,6 +47,8 @@ const messages: MessageSchema = {
     cleanup: 'Clean Up',
     cleanupBadge: '{count} broken background item still loads | {count} broken background items still load',
     monitor: 'Monitor',
+    iphone: 'iPhone Manager',
+    iphoneTrustBadge: 'Tap Trust on your iPhone',
     security: 'Scan for Viruses',
     securityBadge: '{count} item needs attention | {count} items need attention',
     webapps: 'Web Apps',
@@ -951,6 +953,7 @@ const messages: MessageSchema = {
       about: 'About',
       cleanup: 'Clean Up',
       monitor: 'System Monitor',
+      iphone: 'iPhone Manager',
       security: 'Security',
       mcp: 'Local MCP'
     },
@@ -1541,7 +1544,12 @@ const messages: MessageSchema = {
     E_FW_BLOCKLIST_FORMAT: 'No usable domains or IPs were found in the file',
     E_FW_BLOCKLIST_TOO_LARGE: 'The block list is too large: at most 50 MB and 1,000,000 entries',
     E_FW_BLOCKLIST_LIMIT: 'Block list limit reached: at most 32 lists and 256 MB in total',
-    E_FW_BLOCKLIST_FILE: 'The file can’t be found or read'
+    E_FW_BLOCKLIST_FILE: 'The file can’t be found or read',
+    E_IPHONE_BACKUP_PASSWORD: 'Backup password is required or incorrect. Check the passcode and try again',
+    E_IPHONE_PROTOCOL: 'Could not communicate with the iPhone. Unlock the device, check the cable, and try again',
+    E_IPHONE_VOLUME_UNMOUNTED:
+      'The selected external drive is not mounted, so nothing was written to your Mac’s internal disk',
+    E_UNSUPPORTED: 'This action is not supported on the current device or system version'
   },
   installConfirm: {
     title: 'Adopt the existing {name}?',
@@ -3666,6 +3674,512 @@ const messages: MessageSchema = {
     claimHint:
       'Select your app, then tell us what to update. Every change is reviewed by an editor before it goes live.',
     proofPlaceholder: 'Domain, repository or note (optional)'
+  },
+  iphone: {
+    title: 'iPhone Manager',
+    common: {
+      cancel: 'Cancel',
+      close: 'Close',
+      loading: 'Reading device details…',
+      notProbed: 'Not probed',
+      iosVersion: 'iOS {version}',
+      percentValue: '{value}%',
+      loadFailedTitle: 'Couldn’t load device details',
+      loadFailedDescription:
+        'The device connection was interrupted or failed to respond. Retry or switch to Offline Backup mode.'
+    },
+    connection: {
+      usb: 'USB Wired',
+      wifi: 'Wi-Fi',
+      offline: 'Offline Backup',
+      offline_backup: 'Offline Backup'
+    },
+    header: {
+      switchDevice: 'Switch device or offline backup',
+      noDevice: 'No device connected',
+      offlineBadge: 'Offline Backups',
+      offlineBackupMode: 'Browse local / external backups offline',
+      disableWifiSync: 'Turn off Wi-Fi sync for this device',
+      enableWifiSync: 'Turn on Wi-Fi sync for this device',
+      openSettings: 'iPhone Manager Settings',
+      refresh: 'Refresh',
+      deviceSubtitle: '{model} · iOS {ios} · {connection}',
+      offlineSubtitle: 'Read-only offline snapshot: {device}',
+      emptySubtitle: 'Connect an iPhone via USB or pick an existing backup folder in Settings'
+    },
+    tabs: {
+      overview: 'Overview & Health',
+      cleanup: 'Cleanup',
+      backups: 'Backups & Explorer',
+      photos: 'Photos & 4K Video',
+      messages: 'Messages & Export',
+      apps: 'Apps & Files'
+    },
+    banners: {
+      usb2Slow:
+        'This cable negotiated USB 2.0 (480 Mbps). {model} supports USB 3 (10 Gbps); switching to a high-speed cable significantly speeds up backups and 4K video transfers.',
+      offlineMode:
+        'Offline backup mode: explore snapshots and export messages freely. Live health, cleanup, and photo archiving require a connected device.',
+      returnToDevice: 'Return to connected device'
+    },
+    trust: {
+      title: 'Trust this Mac on {device}',
+      description: 'Unlock your iPhone, tap Trust in the prompt, enter your passcode, then click Retry below.',
+      retry: 'Trusted, reconnect'
+    },
+    passcodeLocked: {
+      title: 'Unlock “{device}” to continue',
+      description: 'Enter your passcode on the iPhone, then click Refresh to access device and backup information.'
+    },
+    disconnected: {
+      title: '“{device}” is disconnected',
+      description:
+        'Reconnect the USB cable or verify Wi-Fi sync on the same network, or switch to Offline Backup mode to browse existing snapshots.'
+    },
+    empty: {
+      title: 'No iPhone or local backups found',
+      description:
+        'Connect an iPhone or iPad via USB, or configure an external backup drive folder in Settings to browse offline.'
+    },
+    overview: {
+      storageCardTitle: 'Available Storage',
+      availableSuffix: 'free',
+      usedOfTotal: 'Used {used} of {total}',
+      directReclaimable: '{size} directly reclaimable',
+      openCleanup: 'Open Cleanup',
+      batteryCardTitle: 'True Battery Health',
+      batteryCycles: '{count} cycles',
+      batteryMah: 'Nominal {nominal} mAh / Design {design} mAh',
+      batteryUnavailable: 'Connect device to inspect true battery capacity',
+      batteryPowerTemp: '{watts} W · {temp} °C',
+      batteryLevelOnly: 'Charge level {level}%',
+      recordToday: 'Record today',
+      batteryRecordUnavailable: 'Detailed battery cycle and capacity telemetry is unavailable on this connection',
+      backupCardTitle: 'Latest Encrypted Backup',
+      repoOnline: 'Drive online',
+      repoOffline: 'Drive not mounted',
+      neverBackedUp: 'Never backed up',
+      repoFree: '{size} free on repo',
+      backupNow: 'Incremental Backup',
+      storageBreakdownTitle: 'Storage Distribution',
+      storageBreakdownHint: 'Read live from the device; System Data is shown for reference only',
+      storageNotProbed: 'Device storage not probed yet (requires live ideviceinfo readout)',
+      systemDataChip: 'System Data {size}',
+      storageKeys: {
+        photos: 'Photos & Videos',
+        apps: 'Apps & Data',
+        media: 'Local Media & Shared Files',
+        system_data: 'System Data & OS Cache'
+      },
+      systemDataHonestNote:
+        'iOS does not allow Mac tools to directly purge System Data; only a verified encrypted backup-and-restore workflow can be considered.',
+      viewDetails: 'Details',
+      batteryTrendTitle: 'Battery Health Trend',
+      batteryTrendPoints: '{count} local readings recorded',
+      batteryPointTooltip: '{date}: {percent}% ({cycles} cycles)',
+      batteryChipModel: '{chip} · iOS {ios}',
+      batteryDesignNote: 'Nominal {nominal} / Design {design} mAh',
+      posture: {
+        title: 'Device Security Posture (Read-Only)',
+        subtitle: 'Inspects profiles, root certificates, and local backup indicators without changing iOS settings',
+        readOnlyBadge: 'Read-only check',
+        noneFound: 'None detected',
+        matchedCount: '{count} matched',
+        enabled: 'Enabled',
+        offOrNeutral: 'Off / Normal',
+        notProbed: 'Not probed',
+        stix2Neutral: 'Unmatched · does not prove clean',
+        basedOnBackup: 'from backup {time}',
+        footerNote:
+          'iOS requires removing profiles and trusted certificates directly on iPhone (Settings → General → VPN & Device Management). Configure Wi-Fi syncing in macOS Finder under your iPhone’s General settings.',
+        items: {
+          mdm_profiles: {
+            title: 'Configuration & MDM Profiles',
+            hint: 'Checks for unknown enterprise or remote management profiles'
+          },
+          root_certs: {
+            title: 'User-Trusted Root Certificates',
+            hint: 'Checks whether custom HTTPS interception root certificates are enabled'
+          },
+          developer_mode: {
+            title: 'Developer Mode',
+            hint: 'Keep off for daily use to minimize sideloading exposure'
+          },
+          stix2_indicators: {
+            title: 'Local STIX2 Indicator Check',
+            hint: 'Offline check against public indicators in your latest backup; no match does not guarantee a clean device'
+          }
+        }
+      }
+    },
+    cleanup: {
+      summary: {
+        directTitle: 'Directly Reclaimable from Mac',
+        excludesNote: 'Excludes personal photos, private app caches, and System Data',
+        selectedTitle: '{count} categories selected',
+        breakdown: 'Direct release {direct} · Copy / archive {archive}',
+        recommendedOnly: 'Safe recommended only',
+        clearSelection: 'Clear selection',
+        rescan: 'Rescan'
+      },
+      icloudBanner: {
+        title: 'iCloud Photos is enabled',
+        body: 'Apple blocks Mac USB tools from deleting photos while iCloud Photos is on. Media is archived with SHA-256 verification plus a phone-side deletion checklist. Tip: turn on Optimize iPhone Storage in iOS Settings → Photos.'
+      },
+      icloudUnknownBanner:
+        'iCloud Photos status could not be probed; for safety, media defaults to verified archive-only without deleting phone originals.',
+      boundaryNotice:
+        'Capability boundary: iOS sandboxing only lets Mac copy/archive crash logs and clean File Sharing documents. Private App Store caches and System Data cannot be force-deleted over USB.',
+      resultBanner: {
+        summary: 'Released {released} on device and copied/archived {archived} to Mac.',
+        archivedOnly: 'Safely copied/archived {archived} to Mac (device storage unchanged).',
+        nothingChanged: 'No device space was freed and no new files were archived.',
+        recoveryPath: 'Sandbox recovery folder (kept 30 days): {path}',
+        withChecklist: 'Phone-side deletion checklist saved to: {path}',
+        errorsHeading: '{count} item(s) could not be completed:'
+      },
+      undo30Days: 'Copied to recovery first · 30-day undo',
+      inAppPath: 'Clear inside app: {path}',
+      categoryEmpty: 'Nothing to process in this category right now.',
+      notScannedBadge: 'Not scanned yet',
+      notScannedHint:
+        'Crash logs are skipped on background startup to avoid USB copies; click Rescan to probe on demand.',
+      unavailableBadge: 'Unavailable',
+      unavailableHint: 'Unable to scan this category right now: {reason}',
+      risks: {
+        safe_direct: 'Safe (recommended)',
+        undoable: 'Backup-first (unchecked by default)',
+        archive_only: 'Archive-only (unchecked by default)',
+        in_app_guide: 'Read-only guide (no checkbox)'
+      },
+      kindLabels: {
+        release: 'Direct release',
+        archive: 'Copy / archive to Mac',
+        guide: 'In-app manual step'
+      },
+      categories: {
+        logs: {
+          title: 'System Crash & Diagnostic Logs',
+          description:
+            'Copies .ips and Jetsam crash logs to your Mac recovery folder via idevicecrashreport -k (copied/archived only; not counted as device space freed). Only this item is checked by default.'
+        },
+        sandbox: {
+          title: 'App File Sharing Large Files',
+          description:
+            'Personal media/documents inside File Sharing apps (e.g., Infuse, VLC). Unchecked by default; copied to recovery folder first for 30-day undo.'
+        },
+        media: {
+          title: '4K Videos, Bursts & Old Screenshots Archive',
+          description:
+            'Exports large videos and old screenshots to your external drive with SHA-256 verification without deleting phone originals; generates a phone-side checklist.'
+        },
+        bloated: {
+          title: 'Cache-Heavy Apps (Read-Only Guide)',
+          description:
+            'Due to iOS sandboxing, OpenNavo never uninstalls your apps or touches private chat databases; follow the in-app path below.'
+        }
+      },
+      systemData: {
+        title: '“System Data” is using {size}',
+        titleUnknown: '“System Data” usage not probed',
+        highRiskBadge: 'High-risk · Experimental',
+        excludedBadge: 'Excluded from reclaimable total',
+        description:
+          'System Data cannot be one-click cleared and no GB reduction is guaranteed. Only attempt a backup-erase-restore flow after verifying a full encrypted backup.',
+        openWizard: 'View 5-step safety wizard',
+        wizardTitle: 'High-Risk 5-Step System Data Wizard',
+        wizardDisclaimer:
+          'Warning: this workflow requires manually erasing your iPhone and makes zero promise about exact space saved. Only proceed after verifying your encrypted backup.',
+        phoneSideStep: 'Manual step on iPhone',
+        startStep1: 'Start Step 1: Full Encrypted Backup',
+        steps: {
+          s1: {
+            title: 'Create a full encrypted backup on your external drive and verify integrity (SHA-1)',
+            body: 'Keep Encrypted Backup enabled to preserve Health data, Keychain, and Wi-Fi passwords, and confirm 0 corrupted files.'
+          },
+          s2: {
+            title: 'Verify iCloud sync and temporarily turn off Find My iPhone',
+            body: 'Ensure independent apps (such as WeChat) have their own backup ready, and verify your Apple Account and backup passcodes.'
+          },
+          s3: {
+            title: 'Run Erase All Content and Settings on iPhone',
+            body: 'OpenNavo never erases your phone automatically. Confirm manually in iPhone Settings → General → Transfer or Reset iPhone.'
+          },
+          s4: {
+            title: 'Reconnect to Mac and restore from the verified encrypted backup',
+            body: 'Choose Restore from Mac on the Hello screen and keep the USB cable connected until setup completes.'
+          },
+          s5: {
+            title: 'Verify restored app data and free space',
+            body: 'iOS re-indexes over the next 24 hours; actual space reduction varies by iOS version and cache makeup.'
+          }
+        }
+      },
+      footer: {
+        selected: '{count} categories selected ({size})',
+        note: 'Direct device release {direct} · Copied/archived to Mac {archive}',
+        nothing: 'Select at least one cleanup or archive category',
+        execute: 'Run Selected ({size})'
+      },
+      confirm: {
+        title: 'Run selected iPhone cleanup actions?',
+        bodySafe:
+          'Only copies crash logs or archives selected media to your drive. No personal photos or apps will be deleted.',
+        bodyWithSandbox:
+          'Includes personal File Sharing files: OpenNavo copies and verifies them into {recoveryDir} first before removing from device (30-day undo).',
+        confirmButton: 'Confirm & Run'
+      }
+    },
+    backups: {
+      defaultRepo: 'External Backup Repository',
+      encryptedOn: 'Encrypted by default (Health & Keychain)',
+      encryptedOff: 'Unencrypted backup',
+      repoSpace: '{free} free of {total}',
+      toggleEncryptOn: 'Encryption On',
+      toggleEncryptOff: 'Enable Encryption',
+      fullBackup: 'Full Backup',
+      incrementalBackup: 'Incremental Backup',
+      mountGuardWarning: 'External volume {path} is not mounted. Writes are blocked to protect your Mac internal disk.',
+      finderFdaHint:
+        'Grant Full Disk Access to also read Finder’s default backups (~/Library/Application Support/MobileSync/Backup).',
+      enableFda: 'Grant Access',
+      snapshotsHeader: 'Snapshots ({count})',
+      source: {
+        opennavo: 'OpenNavo SSD',
+        finder: 'Finder Local',
+        external: 'Imported'
+      },
+      locked: 'Passcode needed',
+      unlocked: 'Unlocked',
+      verified: 'Verified',
+      explorerTitle: '{device} · Manifest.db Domain Explorer',
+      explorerFallback: 'Manifest.db Domain Explorer',
+      verifySha256: 'Verify Integrity (SHA-1)',
+      searchPlaceholder: 'Search domains or paths (e.g. sms.db, WhatsApp)',
+      passcodePlaceholder: 'Backup passcode (if locked)',
+      unlockAction: 'Unlock',
+      verifySummary: 'Verified {checked} files: {missing} missing, {corrupted} corrupted ({time})',
+      verifySummaryPartial:
+        'Checked {checked} files ({digest} SHA-1 digest-verified, {sizeOnly} size-only, {unverifiable} without manifest digest, {time}) — full integrity could not be confirmed',
+      fileCount: '{count} files',
+      extract: 'Extract',
+      noDomainsTitle: 'No matching backup domains',
+      noDomainsBody: 'Try a different keyword or enter the encrypted backup passcode to unlock.',
+      emptyTitle: 'No backup snapshots yet',
+      emptyBody:
+        'Connect your iPhone to store encrypted backups directly on an external drive instead of filling your Mac.'
+    },
+    photos: {
+      archiveSummaryTitle: 'Incremental External Photo Archive',
+      unarchivedBadge: '{count} new ({size})',
+      icloudOnlySkipped: '{count} iCloud-only (auto-skipped · 0KB guard)',
+      destLayout: 'Destination: {dir}/YYYY/YYYY-MM (monthly folders + SQLite resume index)',
+      selectAllUnarchived: 'Select all unarchived',
+      icloudGuard:
+        'iCloud Photos is enabled: OpenNavo only archives and SHA-256 verifies photos without deleting originals, then writes a phone-side deletion checklist.',
+      lastExportSummary: 'Archived {exported} items ({size}); skipped {skippedCloud} iCloud-only placeholders.',
+      failedSummary: '{count} item(s) failed to archive: {files}',
+      exportModeLabel: 'Export format',
+      modes: {
+        keepOriginals: 'Keep Originals (HEIC / ProRAW / MOV)',
+        convertJpg: 'Convert to JPG'
+      },
+      filters: {
+        all: 'All',
+        unarchived: 'Unarchived',
+        video: 'Videos',
+        pro_raw: 'ProRAW',
+        live_photo: 'Live Photos',
+        icloud_only: 'iCloud Only'
+      },
+      status: {
+        archived: 'Archived',
+        unarchived: 'New',
+        icloudOnly: 'iCloud Only'
+      },
+      kinds: {
+        photo: 'Photo',
+        live_photo: 'Live Photo',
+        video: 'Video',
+        pro_raw: 'ProRAW',
+        screenshot: 'Screenshot'
+      },
+      icloudOnlyTooltip:
+        'Only a 0KB cloud placeholder exists on this iPhone. Download the original in iOS Photos first.',
+      zeroKbGuard: '0 KB (iCloud only)',
+      loadFailedTitle: 'Unable to read device photos',
+      retryLoad: 'Retry',
+      footer: {
+        selected: '{count} items selected ({size})',
+        allUnarchived: 'Ready to archive all {count} new items ({size})',
+        archiveOnlyHint: 'Archive & SHA-256 verify only; never deletes photos on iPhone',
+        archiveSelected: 'Archive Selected',
+        archiveAllNew: 'Archive All New'
+      }
+    },
+    messages: {
+      backupSourceBanner:
+        'Snapshot source: records below are read-only from the {date} ({time}) backup snapshot, not live device data.',
+      backupAndRefresh: 'Backup & Refresh',
+      exportSuccess: 'Exported {count} records to {path}',
+      sources: {
+        imessage: 'iMessage / SMS ({count})',
+        whatsapp: 'WhatsApp ({count})',
+        calls: 'Call History ({count})',
+        voicemail: 'Voicemail ({count})',
+        notes: 'Notes ({count})'
+      },
+      threadsHeader: 'Conversations ({count})',
+      messageCount: '{count} messages',
+      attachmentCount: '{count} attachments',
+      exportCsv: 'Export CSV',
+      exportHtml: 'Offline HTML',
+      exportPdf: 'Bubble PDF',
+      noThreadsTitle: 'No conversations in this source',
+      noThreadsBody: 'Ensure the selected snapshot is encrypted and includes this app’s data.',
+      selectThreadTitle: 'Select a conversation',
+      selectThreadBody: 'Preview messages and attachments, then export to CSV, offline HTML, or local PDF.',
+      callsTitle: 'Call History (from backup snapshot)',
+      callDirection: {
+        incoming: 'Incoming',
+        outgoing: 'Outgoing',
+        missed: 'Missed'
+      },
+      durationMinSec: '{min}m {sec}s',
+      durationSec: '{sec}s',
+      voicemailTitle: 'Voicemail (.m4a audio index)',
+      notesTitle: 'Notes (read-only extract)',
+      noRecords: 'No records found in this snapshot',
+      emptySnapshotTitle: 'No backup snapshot available',
+      emptySnapshotBody:
+        'iOS messages and call logs are read from encrypted local backups. Create a backup in Backups & Explorer first.',
+      unlockTitle: 'Encrypted snapshot “{device}”',
+      unlockBody:
+        'Enter the backup passcode to read iMessage, WhatsApp, calls, and notes locally. The passcode stays in memory for this session only.',
+      unlockAction: 'Unlock & Load',
+      threadLoadFailed: 'Failed to load thread messages',
+      sourceReadFailedTitle: 'Unable to read this backup source (database or WAL file may be missing or unreadable)',
+      sourceErrorCount: 'Error',
+      pdfModal: {
+        title: 'Export Conversation to Local PDF',
+        honestNote:
+          'Note: the generated PDF includes device name, backup timestamp, and source SHA-256 digest for personal records. It reflects the backup snapshot only and is not a forensic certification.',
+        metaLine: '{count} messages in thread · Backup date {date}',
+        includeHeader: 'Include backup source and SHA-256 digest in header',
+        confirmExport: 'Generate PDF'
+      }
+    },
+    apps: {
+      subTabs: {
+        apps: 'Installed Apps',
+        files: 'File Sharing',
+        ringtone: 'Ringtone Studio (Experimental)'
+      },
+      noReinstallNotice:
+        'Apple code signing prevents Mac tools from reinstalling App Store apps. Confirm before uninstalling (re-downloads must happen in the iPhone App Store); use Backups to extract app data read-only.',
+      fileSharingBadge: 'File Sharing',
+      cacheHint: 'Clear inside app: {hint}',
+      binarySize: 'App binary {size}',
+      exportBackupData: 'Extract from Backup',
+      uninstall: 'Uninstall',
+      emptyApps: 'No user-installed apps detected',
+      uninstallConfirm: {
+        title: 'Uninstall “{name}” from iPhone?',
+        body: 'This removes the app and its local device data. OpenNavo cannot reinstall App Store apps from Mac—you will need to re-download it from the App Store on iPhone.',
+        confirm: 'Confirm Uninstall'
+      },
+      ipa: {
+        title: 'Signed / Developer .ipa Preflight',
+        subtitle:
+          'Inspects Info.plist and provisioning metadata (TeamName, UDID, expiration) locally; does not perform cryptographic CMS signature verification',
+        pathPlaceholder: 'Local .ipa file path',
+        preflightAction: 'Run Preflight',
+        signerLine: 'Signer: {signer} · Size {size}',
+        unsigned: 'Unsigned',
+        valid: 'Metadata checks passed (CMS unverified)',
+        invalid: 'Provisioning issue or expired'
+      },
+      files: {
+        appsHeader: 'File Sharing Apps',
+        noSharedApps: 'No File Sharing apps found on this device',
+        containerHeader: 'Documents Container (house_arrest)',
+        emptyContainer: 'This app’s shared folder is empty',
+        loadFailedTitle: 'Couldn’t load shared folder'
+      },
+      ringtone: {
+        experimentalBadge: 'Experimental',
+        experimentalDisclaimer:
+          'Experimental: newer iOS versions restrict third-party direct writes to system tones. OpenNavo builds a standard .m4r with macOS afconvert; if direct sync fails, it keeps the .m4r locally with a 2-step GarageBand fallback guide.',
+        sourceLabel: 'Source audio path (MP3 / M4A / WAV)',
+        nameLabel: 'Ringtone name',
+        durationLabel: 'Trim length: {seconds}s (iOS max 30s)',
+        buildAction: 'Build .m4r Ringtone',
+        waveformLabel: 'Trim preview',
+        maxDuration: 'Max 30s',
+        afconvertNote: 'Uses macOS /usr/bin/afconvert locally to encode AAC with zero uploads.',
+        resultTitle: 'Ringtone built: {name}',
+        garagebandFallback:
+          'Direct tone write is unavailable on this iOS version: your .m4r was saved locally above. AirDrop it to iPhone and export as Ringtone via GarageBand.'
+      }
+    },
+    devDrawer: {
+      title: 'Developer Diagnostics & Protocol Log',
+      protocolLogTitle: 'Transparent Protocol Commands',
+      protocolLogEmpty: 'No protocol commands run yet',
+      syslogTitle: 'Local Helper & Protocol Diagnostics',
+      syslogHint:
+        'Records local OpenNavo helper and protocol diagnostics in memory (max 500 entries; not a live iOS syslog_relay stream)',
+      syslogEmpty: 'No local diagnostic entries yet',
+      clear: 'Clear',
+      portForwardTitle: 'USB TCP Port Forwards (iproxy)',
+      removeForward: 'Remove port forward',
+      forwardLabelPlaceholder: 'Label (e.g. WebKit Inspector)',
+      localPortPlaceholder: 'Mac port',
+      devicePortPlaceholder: 'iPhone port',
+      addForward: 'Add Port Forward'
+    },
+    settings: {
+      backupRoot: 'Backup storage folder',
+      backupRootDefault: 'Default: external SSD or app data folder (external SSD recommended)',
+      photoExportDir: 'Incremental photo archive folder',
+      photoExportDirDefault: 'Default: external drive or ~/Pictures/OpenNavo-iPhone',
+      recoveryDir: 'Cleanup recovery folder (30-day undo)',
+      recoveryDirDefault: 'Default: OpenNavo-Recovery on the backup volume',
+      chooseFolder: 'Choose Folder',
+      resetDefault: 'Reset Default',
+      encryptedBackup: 'Encrypt backups by default',
+      encryptedBackupHint: 'Preserves Health data, Keychain, and Wi-Fi passwords with local decryption support'
+    },
+    toasts: {
+      wifiEnabled: 'Wi-Fi sync enabled for this device',
+      wifiDisabled: 'Wi-Fi sync disabled for this device',
+      batteryRecorded: 'Today’s battery health reading saved',
+      backupCompleted: 'Encrypted backup completed',
+      unencryptedBackupCompleted: 'Local backup completed',
+      cleanupCompleted: 'iPhone cleanup completed',
+      cleanupPartial: 'iPhone cleanup finished with errors',
+      verifyPassed: 'Backup integrity verification (SHA-1) passed',
+      verifyUnverifiable: 'Backup lacks full manifest digests; integrity could not be confirmed',
+      verifyIssues: 'Backup verification found missing or corrupted files',
+      domainExtracted: 'Extracted {count} backup files read-only',
+      photosArchived: 'Archived {count} photos/videos incrementally',
+      photosPartial: 'Archived {exported} items, with {failed} failed',
+      messagesExported: 'Conversation export completed',
+      appUninstalled: 'App uninstalled from device',
+      ringtoneBuilt: 'Built .m4r ringtone file'
+    },
+    errors: {
+      toolMissing: 'Missing required local tool ({tool}). Install the libimobiledevice helper tools first',
+      notFound: 'The requested backup, file, or device resource wasn’t found',
+      targetConflict: 'A file already exists at the destination, so nothing was overwritten',
+      backupInProgress: 'A backup is already running for this device or target folder',
+      fullDiskAccess: 'Reading Finder / iTunes backups requires Full Disk Access',
+      checksumMismatch: 'File integrity check failed, so the operation stopped',
+      encryptionNotEnabled:
+        'Encrypted backups aren’t enabled on this iPhone yet. Set a backup password in Finder first',
+      encryptionActive:
+        'Encrypted backups are enabled on this iPhone. Run an encrypted backup or disable encryption in Finder first'
+    }
   }
 };
 

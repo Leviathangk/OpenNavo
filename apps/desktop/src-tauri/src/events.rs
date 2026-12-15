@@ -88,6 +88,7 @@ pub enum CoreEvent {
     DownloadVerified(crate::security::DownloadVerdict),
 
     AppStore(crate::appstore::AppStoreChange),
+    IphoneProgress(crate::iphone::IphoneProgress),
     CleanupScan(CleanupProgress),
     CleanupChanged(CleanupSummary),
     LocalApps(LocalAppsChanged),
@@ -129,6 +130,7 @@ pub fn sink(app: tauri::AppHandle) -> EventSink {
             CoreEvent::DownloadVerified(data) => DownloadVerifiedEvent(data).emit(&app),
 
             CoreEvent::AppStore(data) => AppStoreEvent(data).emit(&app),
+            CoreEvent::IphoneProgress(data) => IphoneProgressEvent(data).emit(&app),
             CoreEvent::CleanupScan(data) => CleanupScanEvent(data).emit(&app),
             CoreEvent::CleanupChanged(data) => CleanupChangedEvent(data).emit(&app),
             CoreEvent::LocalApps(data) => LocalAppsEvent(data).emit(&app),
@@ -282,3 +284,8 @@ pub struct AppSignaturesChangedEvent(pub crate::security::AppSignaturesChanged);
 #[serde(transparent)]
 #[tauri_specta(event_name = "paste:blocked")]
 pub struct PasteBlockedEvent(pub crate::security::PasteBlocked);
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type, tauri_specta::Event)]
+#[serde(transparent)]
+#[tauri_specta(event_name = "iphone:progress")]
+pub struct IphoneProgressEvent(pub crate::iphone::IphoneProgress);

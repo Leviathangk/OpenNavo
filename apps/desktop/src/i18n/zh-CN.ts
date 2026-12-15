@@ -44,6 +44,8 @@ export default {
     cleanup: '清理电脑',
     cleanupBadge: '{count} 个失效的后台项目仍在加载',
     monitor: '电脑监控',
+    iphone: 'iPhone 管家',
+    iphoneTrustBadge: '请在 iPhone 上点按“信任”',
     security: '扫描病毒',
     securityBadge: '{count} 项需要处理',
     webapps: '网页应用',
@@ -926,6 +928,7 @@ export default {
       about: '关于',
       cleanup: '清理',
       monitor: '电脑监控',
+      iphone: 'iPhone 管家',
       security: '安全防护',
       mcp: '本地 MCP'
     },
@@ -1503,7 +1506,11 @@ export default {
     E_FW_BLOCKLIST_FORMAT: '没有在文件里找到可用的域名或 IP',
     E_FW_BLOCKLIST_TOO_LARGE: '屏蔽列表太大了，最多 50 MB、100 万条',
     E_FW_BLOCKLIST_LIMIT: '屏蔽列表已经到上限：最多 32 个，合计不超过 256 MB',
-    E_FW_BLOCKLIST_FILE: '找不到这个文件，或者没有权限读取'
+    E_FW_BLOCKLIST_FILE: '找不到这个文件，或者没有权限读取',
+    E_IPHONE_BACKUP_PASSWORD: '需要输入正确的备份加密密码，请核对后重试',
+    E_IPHONE_PROTOCOL: '与 iPhone 通信失败，请解锁设备、检查数据线连接后重试',
+    E_IPHONE_VOLUME_UNMOUNTED: '指定的外置硬盘未挂载，已阻止写入以保护 Mac 内置磁盘',
+    E_UNSUPPORTED: '当前设备或系统版本不支持这项操作'
   },
   installConfirm: {
     title: '接管现有 {name}？',
@@ -3547,5 +3554,493 @@ export default {
     kindLocation: '位置',
     claimHint: '先选择你的 App，再勾选要更新的内容。所有修改都会经过编辑审核后才会生效。',
     proofPlaceholder: '域名、仓库或说明（可选）'
+  },
+  iphone: {
+    title: 'iPhone 管家',
+    common: {
+      cancel: '取消',
+      close: '关闭',
+      loading: '正在读取设备信息…',
+      notProbed: '未探测',
+      iosVersion: 'iOS {version}',
+      percentValue: '{value}%',
+      loadFailedTitle: '未能加载设备信息',
+      loadFailedDescription: '连接中断或读取设备数据时出错，请重试或切换到离线备份模式。'
+    },
+    connection: {
+      usb: 'USB 有线',
+      wifi: 'Wi-Fi 无线',
+      offline: '离线备份',
+      offline_backup: '离线备份'
+    },
+    header: {
+      switchDevice: '切换设备或离线备份',
+      noDevice: '未连接设备',
+      offlineBadge: '离线备份浏览',
+      offlineBackupMode: '离线浏览本地 / 外置盘备份',
+      disableWifiSync: '关闭此设备的 Wi-Fi 同步',
+      enableWifiSync: '开启此设备的 Wi-Fi 同步',
+      openSettings: 'iPhone 管家设置',
+      refresh: '刷新',
+      deviceSubtitle: '{model} · iOS {ios} · {connection}',
+      offlineSubtitle: '离线只读浏览备份快照：{device}',
+      emptySubtitle: '通过 USB 数据线连接 iPhone，或在设置中指定已有备份目录'
+    },
+    tabs: {
+      overview: '概览与健康',
+      cleanup: '手机清理',
+      backups: '备份与拆包',
+      photos: '照片与大视频',
+      messages: '信息与记录导出',
+      apps: '应用与文件'
+    },
+    banners: {
+      usb2Slow:
+        '检测到当前数据线仅协商为 USB 2.0（480 Mbps），{model} 支持 USB 3（10 Gbps），建议更换高速数据线以缩短备份与大视频导出耗时。',
+      offlineMode: '当前处于离线备份模式：可直接拆包备份与导出聊天记录；实时设备体检、清理与照片归档需连接设备。',
+      returnToDevice: '返回已连接设备'
+    },
+    trust: {
+      title: '请在 {device} 上信任这台 Mac',
+      description: '解锁 iPhone → 在弹窗中点按“信任” → 输入锁屏密码，然后点击下方重试。',
+      retry: '已信任，重新连接'
+    },
+    passcodeLocked: {
+      title: '请先解锁“{device}”',
+      description: '在 iPhone 上输入锁屏密码后点击刷新，即可读取设备与备份信息。'
+    },
+    disconnected: {
+      title: '“{device}”已断开连接',
+      description: '请重新连接 USB 数据线或确认同一局域网下的 Wi-Fi 同步可用，也可以切换到离线备份模式浏览历史快照。'
+    },
+    empty: {
+      title: '未检测到 iPhone 或本地备份',
+      description: '使用 USB 数据线连接你的 iPhone 或 iPad，或者前往设置指定外置硬盘上的已有备份目录即可离线浏览。'
+    },
+    overview: {
+      storageCardTitle: '设备可用空间',
+      availableSuffix: '可用',
+      usedOfTotal: '已用 {used} / 总计 {total}',
+      directReclaimable: '可直接释放 {size}',
+      openCleanup: '前往清理',
+      batteryCardTitle: '电池真实健康度',
+      batteryCycles: '{count} 次循环',
+      batteryMah: '实际满充 {nominal} mAh / 设计 {design} mAh',
+      batteryUnavailable: '连接后可读取真实电池健康数据',
+      batteryPowerTemp: '{watts} W · {temp} °C',
+      batteryLevelOnly: '当前电量 {level}%',
+      recordToday: '记录今日读数',
+      batteryRecordUnavailable: '当前连接未提供详细电池循环与容量读数，暂不可记录',
+      backupCardTitle: '最近加密备份',
+      repoOnline: '外置盘在线',
+      repoOffline: '外置盘未挂载',
+      neverBackedUp: '尚未备份',
+      repoFree: '仓库剩余 {size}',
+      backupNow: '立即增量备份',
+      storageBreakdownTitle: '存储空间分布',
+      storageBreakdownHint: '数据实时读取自设备，系统数据仅作参考展示',
+      storageNotProbed: '暂未探测到设备存储容量（需要连接后通过 ideviceinfo 读取）',
+      systemDataChip: '系统数据 {size}',
+      storageKeys: {
+        photos: '照片与视频',
+        apps: '应用与数据',
+        media: '本地媒体与共享文件',
+        system_data: '系统数据与系统缓存'
+      },
+      systemDataHonestNote: 'iOS 不允许外部工具直接删除系统数据；仅可在完整加密备份后按需评估高风险重置流程。',
+      viewDetails: '查看说明',
+      batteryTrendTitle: '电池健康度趋势',
+      batteryTrendPoints: '已记录 {count} 次本机实测点',
+      batteryPointTooltip: '{date}：{percent}%（{cycles} 次循环）',
+      batteryChipModel: '{chip} · iOS {ios}',
+      batteryDesignNote: '满充 {nominal} / 设计 {design} mAh',
+      posture: {
+        title: '设备安全状态（只读检查）',
+        subtitle: '仅读取配置描述文件、根证书与本地备份指标，不修改 iOS 系统配置',
+        readOnlyBadge: '只读核验',
+        noneFound: '未发现异常项',
+        matchedCount: '发现 {count} 项匹配',
+        enabled: '已开启',
+        offOrNeutral: '未开启 / 正常',
+        notProbed: '未探测',
+        stix2Neutral: '未匹配 · 不代表绝对安全',
+        basedOnBackup: '基于 {time} 的备份',
+        footerNote:
+          '受 iOS 限制，描述文件与受信任证书需在 iPhone 的“设置 → 通用 → VPN 与设备管理”中手动移除；Wi-Fi 同步需在 macOS 访达（Finder）的设备通用设置中开关。',
+        items: {
+          mdm_profiles: {
+            title: '描述文件与企业 MDM',
+            hint: '检查是否安装未知远程管理或企业描述文件'
+          },
+          root_certs: {
+            title: '用户受信任根证书',
+            hint: '检查是否手动启用了额外的 HTTPS 拦截根证书'
+          },
+          developer_mode: {
+            title: '开发者模式',
+            hint: '普通用户建议保持关闭以降低侧载暴露面'
+          },
+          stix2_indicators: {
+            title: '本地 STIX2 威胁指标比对',
+            hint: '离线扫描最近备份中的公开指标；未命中不等于设备绝对干净'
+          }
+        }
+      }
+    },
+    cleanup: {
+      summary: {
+        directTitle: 'Mac 可直接释放',
+        excludesNote: '不包含个人照片、微信私密缓存与系统数据',
+        selectedTitle: '已勾选 {count} 类',
+        breakdown: '直接释放 {direct} · 复制/归档 {archive}',
+        recommendedOnly: '仅选推荐项',
+        clearSelection: '清空勾选',
+        rescan: '重新扫描'
+      },
+      icloudBanner: {
+        title: '已检测到开启 iCloud 照片',
+        body: '开启 iCloud 照片时，Apple 禁止 Mac 通过 USB 删除手机原图。照片类仅执行校验归档并生成手机端删除清单；建议在 iPhone“设置 → 照片”开启“优化 iPhone 存储空间”。'
+      },
+      icloudUnknownBanner: '暂未探测到 iCloud 照片开关状态，为保障原图安全，媒体项默认仅执行校验归档、不删除手机原图。',
+      boundaryNotice:
+        '能力边界透明说明：iOS 沙盒仅允许 Mac 复制归档崩溃日志，以及清理开启“文件共享”的 App 共享文件；App Store 私密缓存与系统数据无法跨沙盒强删。',
+      resultBanner: {
+        summary: '本次已直接释放设备空间 {released}，已复制/归档至 Mac {archived}。',
+        archivedOnly: '本次已安全复制/归档至 Mac {archived}（未修改设备空间）。',
+        nothingChanged: '本次未释放设备空间，也未归档新文件。',
+        recoveryPath: '沙盒文件恢复目录（保留 30 天）：{path}',
+        withChecklist: '已生成手机端待删清单：{path}',
+        errorsHeading: '有 {count} 项未完成或失败：'
+      },
+      undo30Days: '先备份到恢复区 · 30 天可撤回',
+      inAppPath: 'App 内清理路径：{path}',
+      categoryEmpty: '该分类当前没有可处理项目。',
+      notScannedBadge: '待按需扫描',
+      notScannedHint: '为避免启动时阻塞 USB，默认未拉取崩溃日志；点击“重新扫描”可按需检测。',
+      unavailableBadge: '暂不可用',
+      unavailableHint: '当前无法扫描该分类：{reason}',
+      risks: {
+        safe_direct: '安全低风险（默认推荐）',
+        undoable: '先备份后清理（默认不勾）',
+        archive_only: '仅归档不删原图（默认不勾）',
+        in_app_guide: '只读指引（不可勾选）'
+      },
+      kindLabels: {
+        release: '可直接释放',
+        archive: '复制/归档至 Mac',
+        guide: 'App 内手动清理'
+      },
+      categories: {
+        logs: {
+          title: '系统崩溃与诊断日志',
+          description:
+            '通过 idevicecrashreport -k 复制 .ips / Jetsam 崩溃诊断日志归档至 Mac 恢复目录（仅复制留档，不计入设备已释放空间）。默认仅勾选此项。'
+        },
+        sandbox: {
+          title: 'App 文件共享目录大文件',
+          description:
+            '属于你的本地视频/文档（如 Infuse、VLC）。默认不勾选；勾选执行时会先完整拷贝至恢复区，30 天内随时可找回。'
+        },
+        media: {
+          title: '4K 大视频与连拍 / 旧截图归档',
+          description: '仅将大视频与截图归档到外置硬盘并校验 SHA-256，绝不擅自删除手机照片；完成后生成手机端删除清单。'
+        },
+        bloated: {
+          title: '缓存膨胀应用（只读指引）',
+          description:
+            '受 iOS 沙盒限制，OpenNavo 不会替你卸载 App，也不触碰私密聊天数据库，仅展示占用与 App 内清理入口。'
+        }
+      },
+      systemData: {
+        title: '“系统数据”占用了 {size}',
+        titleUnknown: '“系统数据”占用暂未探测',
+        highRiskBadge: '高风险 · 实验性',
+        excludedBadge: '不计入可清理总量',
+        description:
+          '“系统数据”无法一键清理且缩减幅度无保证。若确实需要尝试缩减，必须先在 Mac 完成完整加密备份并校验通过，再在手机端手动抹掉后恢复。',
+        openWizard: '查看 5 步安全向导',
+        wizardTitle: '缩减“系统数据”高风险 5 步向导',
+        wizardDisclaimer:
+          '风险提示：该流程需要在手机端执行“抹掉所有内容和设置”，耗时较长且不承诺具体释放的 GB 数值，请务必确认加密备份已通过校验后再操作。',
+        phoneSideStep: '需在 iPhone 上手动操作',
+        startStep1: '开始第 1 步：创建完整加密备份',
+        steps: {
+          s1: {
+            title: '在 Mac 外置盘创建完整加密备份并完成完整性校验（SHA-1）',
+            body: '务必开启“加密备份”以保留健康数据、钥匙串与 Wi-Fi 密码，并等待校验 0 损坏后再进入下一步。'
+          },
+          s2: {
+            title: '核对 iCloud 同步状态并临时关闭“查找我的 iPhone”',
+            body: '确保微信等独立应用已完成自身迁移备份，并记牢 Apple 账户密码与备份密码。'
+          },
+          s3: {
+            title: '在 iPhone 执行“还原 → 抹掉所有内容和设置”',
+            body: 'OpenNavo 不会自动触发抹机。请在手机“设置 → 通用 → 传输或还原 iPhone”手动确认。'
+          },
+          s4: {
+            title: '连接 Mac 从刚校验通过的加密备份恢复',
+            body: '在 Hello 引导界面选择“从 Mac 恢复”，不要拔掉数据线直至重启完成。'
+          },
+          s5: {
+            title: '核对恢复后的应用数据与剩余空间',
+            body: '恢复后 24 小时内系统会重建索引，最终缩减效果因 iOS 版本与缓存构成而异。'
+          }
+        }
+      },
+      footer: {
+        selected: '已选择 {count} 类，共 {size}',
+        note: '其中设备直接释放 {direct}，仅复制/归档至 Mac {archive}',
+        nothing: '请至少勾选一个清理或归档分类',
+        execute: '执行处理（{size}）'
+      },
+      confirm: {
+        title: '确认执行 iPhone 清理操作？',
+        bodySafe: '将仅复制系统崩溃日志留档或将勾选的媒体归档至外置盘，不会删除你的个人照片或应用。',
+        bodyWithSandbox:
+          '已包含“App 文件共享目录”中的个人文件：OpenNavo 会先完整备份到 {recoveryDir} 并校验后再从设备移除，30 天内可找回。',
+        confirmButton: '确认执行'
+      }
+    },
+    backups: {
+      defaultRepo: '外置备份仓库',
+      encryptedOn: '默认加密备份（含健康与密码）',
+      encryptedOff: '未加密备份',
+      repoSpace: '剩余 {free} / 总计 {total}',
+      toggleEncryptOn: '已开启加密',
+      toggleEncryptOff: '开启加密',
+      fullBackup: '完整备份',
+      incrementalBackup: '增量备份',
+      mountGuardWarning: '外置备份盘 {path} 当前未挂载，已拦截写入以防止误写进 Mac 系统盘。',
+      finderFdaHint:
+        '如需同时读取 Finder 默认备份目录（~/Library/Application Support/MobileSync/Backup），需授予完全磁盘访问权限。',
+      enableFda: '前往授权',
+      snapshotsHeader: '备份快照（{count}）',
+      source: {
+        opennavo: 'OpenNavo 外置盘',
+        finder: 'Finder 本地',
+        external: '外部导入'
+      },
+      locked: '需密码解锁',
+      unlocked: '已解锁',
+      verified: '已校验',
+      explorerTitle: '{device} · Manifest.db 备份拆包浏览器',
+      explorerFallback: 'Manifest.db 备份拆包浏览器',
+      verifySha256: '完整性校验（SHA-1）',
+      searchPlaceholder: '搜索域名称或文件路径（如 sms.db / WhatsApp）',
+      passcodePlaceholder: '输入加密备份密码（如需）',
+      unlockAction: '解锁备份',
+      verifySummary: '已校验 {checked} 个文件：缺失 {missing}，损坏 {corrupted}（{time}）',
+      verifySummaryPartial:
+        '已检查 {checked} 个文件（{digest} 项通过 SHA-1 摘要校验，{sizeOnly} 项仅核对大小，{unverifiable} 项无摘要无法校验，{time}）— 无法确认完整无损',
+      fileCount: '{count} 个文件',
+      extract: '只读提取',
+      noDomainsTitle: '未匹配到备份域',
+      noDomainsBody: '尝试更换关键词，或输入正确的加密备份密码后重新加载。',
+      emptyTitle: '暂无备份快照',
+      emptyBody: '连接 iPhone 即可将加密备份直接存至外置硬盘，告别 Mac 内置硬盘爆满。'
+    },
+    photos: {
+      archiveSummaryTitle: '外置盘增量相册归档',
+      unarchivedBadge: '{count} 项待归档（{size}）',
+      icloudOnlySkipped: '{count} 项仅在 iCloud（自动跳过防 0KB）',
+      destLayout: '目标目录：{dir}/YYYY/YYYY-MM（按拍摄月分目录 + SQLite 断点续传）',
+      selectAllUnarchived: '全选未归档项',
+      icloudGuard:
+        '已开启 iCloud 照片：本次归档严格只导出不删除原图，完成 SHA-256 校验后会生成手机端待删清单，防止误删云端同步照片。',
+      lastExportSummary: '已归档 {exported} 项（{size}），自动跳过 {skippedCloud} 项仅云端占位文件。',
+      failedSummary: '另有 {count} 项归档失败：{files}',
+      exportModeLabel: '导出格式',
+      modes: {
+        keepOriginals: '保留原片（HEIC / ProRAW / MOV）',
+        convertJpg: '转换为兼容 JPG'
+      },
+      filters: {
+        all: '全部',
+        unarchived: '未归档',
+        video: '视频',
+        pro_raw: 'ProRAW',
+        live_photo: '实况照片',
+        icloud_only: '仅在 iCloud'
+      },
+      status: {
+        archived: '已归档',
+        unarchived: '待归档',
+        icloudOnly: '仅云端 · 跳过'
+      },
+      kinds: {
+        photo: '照片',
+        live_photo: '实况',
+        video: '视频',
+        pro_raw: 'ProRAW',
+        screenshot: '屏幕截图'
+      },
+      icloudOnlyTooltip: '该文件在手机本地仅存 0KB 缩略图，请先在 iPhone 相册下载原片后再归档。',
+      zeroKbGuard: '0 KB（仅云端）',
+      loadFailedTitle: '无法读取设备照片',
+      retryLoad: '重试读取',
+      footer: {
+        selected: '已选择 {count} 项（{size}）',
+        allUnarchived: '准备增量归档全部 {count} 项新照片/视频（{size}）',
+        archiveOnlyHint: '仅导出并校验 SHA-256，不会自动删除手机中的照片',
+        archiveSelected: '归档已选项目',
+        archiveAllNew: '一键增量归档全部新项'
+      }
+    },
+    messages: {
+      backupSourceBanner: '数据来源说明：当前记录只读解析自 {date}（{time}）的本地备份快照，而非实时手机数据。',
+      backupAndRefresh: '立即备份并刷新',
+      exportSuccess: '已导出 {count} 条记录至 {path}',
+      sources: {
+        imessage: 'iMessage / 短信（{count}）',
+        whatsapp: 'WhatsApp（{count}）',
+        calls: '通话记录（{count}）',
+        voicemail: '语音信箱（{count}）',
+        notes: '备忘录（{count}）'
+      },
+      threadsHeader: '会话列表（{count}）',
+      messageCount: '{count} 条消息',
+      attachmentCount: '{count} 个附件',
+      exportCsv: '导出 CSV',
+      exportHtml: '离线 HTML',
+      exportPdf: '气泡 PDF',
+      noThreadsTitle: '该来源暂无会话',
+      noThreadsBody: '请确认所选备份已开启加密并包含对应应用数据。',
+      selectThreadTitle: '选择左侧会话查看详情',
+      selectThreadBody: '支持预览消息气泡与附件，并导出为 CSV、离线 HTML 或纯本地 PDF。',
+      callsTitle: '通话记录（来自备份快照）',
+      callDirection: {
+        incoming: '呼入',
+        outgoing: '呼出',
+        missed: '未接'
+      },
+      durationMinSec: '{min} 分 {sec} 秒',
+      durationSec: '{sec} 秒',
+      voicemailTitle: '语音信箱（.m4a 原始录音清单）',
+      notesTitle: '备忘录（只读提取）',
+      noRecords: '备份快照中暂无此类记录',
+      emptySnapshotTitle: '尚无可供解析的备份快照',
+      emptySnapshotBody: 'iOS 通信与聊天记录需从加密备份中只读提取。请先在“备份与拆包”完成一次加密备份。',
+      unlockTitle: '备份快照“{device}”已加密',
+      unlockBody: '请输入该加密备份的本地密码以只读解析短信、WhatsApp、通话记录与备忘录；密码仅保存在本次会话内存中。',
+      unlockAction: '解锁并读取',
+      threadLoadFailed: '加载会话消息失败',
+      sourceReadFailedTitle: '无法从此备份读取该来源数据（可能存在缺失或损坏的 WAL/数据库文件）',
+      sourceErrorCount: '读取失败',
+      pdfModal: {
+        title: '导出对话为本地 PDF',
+        honestNote:
+          '说明：导出的 PDF 附带设备名、备份快照时间与源文件 SHA-256 摘要，方便个人留存与对账；仅反映该备份快照内容，不构成司法鉴定背书。',
+        metaLine: '当前会话共 {count} 条消息 · 备份日期 {date}',
+        includeHeader: '在页眉附带备份来源与 SHA-256 校验信息',
+        confirmExport: '生成 PDF 文件'
+      }
+    },
+    apps: {
+      subTabs: {
+        apps: '已安装应用',
+        files: '文件共享',
+        ringtone: '铃声工坊（实验性）'
+      },
+      noReinstallNotice:
+        '受 Apple 签名机制限制，Mac 端无法直接重新安装 App Store 应用；卸载前请确认是否需要重新从手机 App Store 下载，且可通过备份拆包只读导出应用数据。',
+      fileSharingBadge: '支持文件共享',
+      cacheHint: '建议在 App 内清理：{hint}',
+      binarySize: '应用本体 {size}',
+      exportBackupData: '从备份提取数据',
+      uninstall: '卸载',
+      emptyApps: '未读取到用户安装的应用列表',
+      uninstallConfirm: {
+        title: '确认从 iPhone 卸载“{name}”？',
+        body: '卸载会同时清除该应用在设备上的本地数据，且无法从 Mac 直接重装（需在手机 App Store 重新下载）。请确认已完成备份。',
+        confirm: '确认卸载'
+      },
+      ipa: {
+        title: '自签 / 开发者 .ipa 安装预检',
+        subtitle: '仅解析 Info.plist 与描述文件元数据（TeamName、UDID、过期时间），不做密码学 CMS 代码签名校验',
+        pathPlaceholder: '输入本地 .ipa 文件路径',
+        preflightAction: '预检签名',
+        signerLine: '签名主体：{signer} · 体积 {size}',
+        unsigned: '未签名',
+        valid: '元数据预检通过（未验 CMS 签名）',
+        invalid: '描述文件异常或已过期'
+      },
+      files: {
+        appsHeader: '支持文件共享的应用',
+        noSharedApps: '当前设备没有开启文件共享的应用',
+        containerHeader: 'Documents 共享目录（house_arrest）',
+        emptyContainer: '该应用共享目录为空',
+        loadFailedTitle: '无法读取共享文件夹'
+      },
+      ringtone: {
+        experimentalBadge: '实验性功能',
+        experimentalDisclaimer:
+          '实验性说明：新版本 iOS 限制第三方直接写入系统铃声库。OpenNavo 会先使用 macOS 原生 afconvert 生成标准 .m4r；若无法直写设备，将保留本地 .m4r 并提供库乐队（GarageBand）两步导入指引。',
+        sourceLabel: '源音频文件路径（MP3 / M4A / WAV）',
+        nameLabel: '铃声名称',
+        durationLabel: '裁剪时长：{seconds} 秒（iOS 上限 30 秒）',
+        buildAction: '生成 .m4r 铃声',
+        waveformLabel: '裁剪区间预览',
+        maxDuration: '最长 30 秒',
+        afconvertNote: '本地调用 /usr/bin/afconvert 转码 AAC，全程离线无外部上传。',
+        resultTitle: '已生成铃声：{name}',
+        garagebandFallback:
+          '当前系统版本不支持直写设备铃声库：已将 .m4r 保存至上述本地目录，隔空投送至 iPhone 后用“库乐队”导出即可设为铃声。'
+      }
+    },
+    devDrawer: {
+      title: '开发者诊断与协议日志',
+      protocolLogTitle: '透明协议命令流',
+      protocolLogEmpty: '尚未执行设备协议操作',
+      syslogTitle: '本地工具与协议诊断日志',
+      syslogHint: '记录 OpenNavo 本地调用设备工具与协议的诊断事件（内存最多保留 500 条，非实时 iOS syslog_relay 流）',
+      syslogEmpty: '暂无本地诊断日志',
+      clear: '清空',
+      portForwardTitle: 'USB 本地端口转发（iproxy）',
+      removeForward: '移除端口转发',
+      forwardLabelPlaceholder: '备注名称（如 WebKit 调试）',
+      localPortPlaceholder: 'Mac 端口',
+      devicePortPlaceholder: 'iPhone 端口',
+      addForward: '添加端口映射'
+    },
+    settings: {
+      backupRoot: '备份存储目录',
+      backupRootDefault: '默认：外置硬盘或应用数据目录（推荐指定外置 SSD）',
+      photoExportDir: '照片增量归档目录',
+      photoExportDirDefault: '默认：外置盘或 ~/Pictures/OpenNavo-iPhone',
+      recoveryDir: '清理恢复区目录（30 天可撤回）',
+      recoveryDirDefault: '默认：与备份盘同卷的 OpenNavo-Recovery',
+      chooseFolder: '选择文件夹',
+      resetDefault: '恢复默认',
+      encryptedBackup: '默认开启加密备份',
+      encryptedBackupHint: '开启后备份将包含健康、钥匙串与 Wi-Fi 密码，并支持本地解密拆包'
+    },
+    toasts: {
+      wifiEnabled: '已开启该设备的 Wi-Fi 同步',
+      wifiDisabled: '已关闭该设备的 Wi-Fi 同步',
+      batteryRecorded: '已保存今日电池健康读数',
+      backupCompleted: '加密备份已完成',
+      unencryptedBackupCompleted: '本地备份已完成',
+      cleanupCompleted: 'iPhone 清理任务已完成',
+      cleanupPartial: 'iPhone 清理部分完成，存在失败项',
+      verifyPassed: '备份完整性校验（SHA-1）全部通过',
+      verifyUnverifiable: '备份缺少完整摘要，无法确认无损',
+      verifyIssues: '备份校验发现缺失或损坏文件',
+      domainExtracted: '已只读提取 {count} 个备份文件',
+      photosArchived: '已增量归档 {count} 项照片/视频',
+      photosPartial: '已归档 {exported} 项，另有 {failed} 项失败',
+      messagesExported: '聊天与记录导出完成',
+      appUninstalled: '已从设备卸载应用',
+      ringtoneBuilt: '已生成 .m4r 铃声文件'
+    },
+    errors: {
+      toolMissing: '缺少本机依赖工具（{tool}），请先安装 libimobiledevice 相关组件',
+      notFound: '未找到目标备份、文件或设备资源',
+      targetConflict: '目标路径已存在同名文件，为避免覆盖已中止操作',
+      backupInProgress: '该设备或目标目录已有正在进行的备份任务',
+      fullDiskAccess: '读取 Finder / iTunes 备份目录需要「完全磁盘访问权限」',
+      checksumMismatch: '文件完整性校验未通过，操作已中止',
+      encryptionNotEnabled: '该 iPhone 尚未开启加密备份，请先在 Finder 中为设备设置备份加密密码',
+      encryptionActive: '该 iPhone 已开启加密备份，请改用加密备份或在 Finder 中关闭加密后再试'
+    }
   }
 };

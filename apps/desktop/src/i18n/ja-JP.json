@@ -44,6 +44,8 @@
     "cleanup": "クリーンアップ",
     "cleanupBadge": "不要なバックグラウンド項目{count}件がまだ読み込まれています",
     "monitor": "システムモニタ",
+    "iphone": "iPhone マネージャ",
+    "iphoneTrustBadge": "iPhoneで「信頼」をタップしてください",
     "security": "ウイルススキャン",
     "securityBadge": "確認が必要な項目が{count}件あります",
     "webapps": "ウェブアプリ",
@@ -932,6 +934,7 @@
       "about": "概要",
       "cleanup": "クリーンアップ",
       "monitor": "システムモニタ",
+      "iphone": "iPhone マネージャ",
       "security": "セキュリティ",
       "mcp": "ローカル MCP"
     },
@@ -1505,7 +1508,11 @@
     "E_FW_BLOCKLIST_FORMAT": "ファイルに使えるドメインや IP が見つかりませんでした",
     "E_FW_BLOCKLIST_TOO_LARGE": "ブロックリストが大きすぎます。上限は 50 MB、100 万件です",
     "E_FW_BLOCKLIST_LIMIT": "ブロックリストが上限に達しています。上限は 32 個、合計 256 MB です",
-    "E_FW_BLOCKLIST_FILE": "ファイルが見つからないか、読み込む権限がありません"
+    "E_FW_BLOCKLIST_FILE": "ファイルが見つからないか、読み込む権限がありません",
+    "E_IPHONE_BACKUP_PASSWORD": "暗号化バックアップのパスワードが必要か、正しくありません。確認して再試行してください",
+    "E_IPHONE_PROTOCOL": "iPhone と通信できませんでした。デバイスのロックを解除し、ケーブルを確認して再試行してください",
+    "E_IPHONE_VOLUME_UNMOUNTED": "指定した外付けドライブがマウントされていないため、Mac 内蔵ストレージへの書き込みを中止しました",
+    "E_UNSUPPORTED": "この操作は現在のデバイスまたはシステムバージョンではサポートされていません"
   },
   "installConfirm": {
     "title": "既存の{name}を引き継ぎますか？",
@@ -3537,5 +3544,477 @@
     "kindLocation": "所在地",
     "claimHint": "アプリを選び、更新する内容を指定してください。変更はすべて編集者の審査後に反映されます。",
     "proofPlaceholder": "ドメイン、リポジトリ、メモ（任意）"
+  },
+  "iphone": {
+    "title": "iPhone マネージャ",
+    "common": {
+      "cancel": "キャンセル",
+      "close": "閉じる",
+      "loading": "デバイス情報を読み込んでいます…",
+      "iosVersion": "iOS {version}",
+      "percentValue": "{value}%",
+      "notProbed": "未検出",
+      "loadFailedTitle": "デバイス情報を読み込めませんでした",
+      "loadFailedDescription": "接続が中断されたか、デバイスから応答がありませんでした。再試行するかオフラインバックアップモードに切り替えてください。"
+    },
+    "connection": {
+      "usb": "USB 接続",
+      "wifi": "Wi-Fi ワイヤレス",
+      "offline": "オフラインバックアップ",
+      "offline_backup": "オフラインバックアップ"
+    },
+    "header": {
+      "switchDevice": "デバイスまたはオフラインバックアップを切り替え",
+      "noDevice": "デバイス未接続",
+      "offlineBadge": "オフライン閲覧",
+      "offlineBackupMode": "ローカル / 外付けドライブのバックアップをオフラインで閲覧",
+      "disableWifiSync": "このデバイスのWi-Fi同期をオフにする",
+      "enableWifiSync": "このデバイスのWi-Fi同期をオンにする",
+      "openSettings": "iPhone マネージャ設定",
+      "refresh": "更新",
+      "deviceSubtitle": "{model} · iOS {ios} · {connection}",
+      "offlineSubtitle": "オフライン読み取り専用スナップショット：{device}",
+      "emptySubtitle": "USBケーブルでiPhoneを接続するか、設定で既存のバックアップフォルダを指定してください"
+    },
+    "tabs": {
+      "overview": "概要とヘルス",
+      "cleanup": "クリーンアップ",
+      "backups": "バックアップと閲覧",
+      "photos": "写真と4Kビデオ",
+      "messages": "メッセージと書き出し",
+      "apps": "アプリとファイル"
+    },
+    "banners": {
+      "usb2Slow": "現在のケーブルはUSB 2.0（480 Mbps）で接続されています。{model}はUSB 3（10 Gbps）に対応しているため、高速ケーブルに切り替えるとバックアップや4Kビデオの転送時間を大幅に短縮できます。",
+      "offlineMode": "オフラインバックアップモードです。バックアップの閲覧やメッセージの書き出しはそのまま利用できます。リアルタイムの診断、クリーンアップ、写真アーカイブにはデバイスの接続が必要です。",
+      "returnToDevice": "接続中のデバイスに戻る"
+    },
+    "trust": {
+      "title": "{device}でこのMacを信頼してください",
+      "description": "iPhoneのロックを解除し、表示されたダイアログで「信頼」をタップしてパスコードを入力してから、下の再試行をクリックしてください。",
+      "retry": "信頼済み・再接続"
+    },
+    "empty": {
+      "title": "iPhoneまたはローカルバックアップが見つかりません",
+      "description": "USBケーブルでiPhoneまたはiPadを接続するか、設定で外付けドライブ上の既存バックアップフォルダを指定するとオフラインで閲覧できます。"
+    },
+    "overview": {
+      "storageCardTitle": "空きストレージ",
+      "availableSuffix": "空き",
+      "usedOfTotal": "使用済み {used} / 合計 {total}",
+      "directReclaimable": "{size} を直接解放可能",
+      "openCleanup": "クリーンアップを開く",
+      "batteryCardTitle": "バッテリーの実測状態",
+      "batteryCycles": "充放電 {count} 回",
+      "batteryMah": "実測満充電 {nominal} mAh / 設計容量 {design} mAh",
+      "batteryUnavailable": "デバイスを接続するとバッテリーの実測容量を確認できます",
+      "batteryPowerTemp": "{watts} W · {temp} °C",
+      "batteryLevelOnly": "現在の充電残量 {level}%",
+      "recordToday": "今日の測定値を記録",
+      "backupCardTitle": "最新の暗号化バックアップ",
+      "repoOnline": "ドライブ接続中",
+      "repoOffline": "ドライブ未マウント",
+      "neverBackedUp": "バックアップ未作成",
+      "repoFree": "保存先の空き容量 {size}",
+      "backupNow": "今すぐ増分バックアップ",
+      "storageBreakdownTitle": "ストレージ内訳",
+      "storageBreakdownHint": "デバイスからリアルタイム取得・システムデータは参考表示です",
+      "systemDataChip": "システムデータ {size}",
+      "storageKeys": {
+        "photos": "写真とビデオ",
+        "apps": "アプリとデータ",
+        "media": "ローカルメディアと共有ファイル",
+        "system_data": "システムデータとOSキャッシュ"
+      },
+      "systemDataHonestNote": "iOSの仕様上、Macの外部ツールからシステムデータを直接削除することはできません。必要な場合のみ、検証済みの暗号化バックアップからの復元手順をご検討ください。",
+      "viewDetails": "詳細を見る",
+      "batteryTrendTitle": "バッテリー状態の推移",
+      "batteryTrendPoints": "ローカル実測値を {count} 件記録済み",
+      "batteryPointTooltip": "{date}：{percent}%（充放電 {cycles} 回）",
+      "batteryChipModel": "{chip} · iOS {ios}",
+      "batteryDesignNote": "満充電 {nominal} / 設計 {design} mAh",
+      "posture": {
+        "title": "デバイスのセキュリティ状態（読み取り専用）",
+        "subtitle": "構成プロファイル、ルート証明書、ローカルバックアップの指標のみを参照し、iOSの設定は一切変更しません",
+        "readOnlyBadge": "読み取り専用チェック",
+        "noneFound": "異常なし",
+        "matchedCount": "{count} 件一致",
+        "offOrNeutral": "オフ / 正常",
+        "stix2Neutral": "一致なし · 絶対的な安全の証明ではありません",
+        "basedOnBackup": "{time} のバックアップに基づく",
+        "footerNote": "iOS の仕様により、プロファイルと信頼済み証明書は iPhone の「設定 → 一般 → VPN とデバイス管理」から手動で削除する必要があります。Wi-Fi 同期は macOS Finder のデバイス一般設定で切り替えてください。",
+        "items": {
+          "mdm_profiles": {
+            "title": "構成プロファイル・企業MDM",
+            "hint": "心当たりのないリモート管理や企業向けプロファイルがインストールされていないか確認します"
+          },
+          "root_certs": {
+            "title": "ユーザ信頼済みルート証明書",
+            "hint": "HTTPS通信を監視できる追加ルート証明書が手動で有効化されていないか確認します"
+          },
+          "developer_mode": {
+            "title": "デベロッパモード",
+            "hint": "サイドロードのリスクを抑えるため、通常使用時はオフのままにすることをおすすめします"
+          },
+          "stix2_indicators": {
+            "title": "ローカルSTIX2脅威指標チェック",
+            "hint": "最新バックアップを既知の公開指標とオフライン照合します。一致しなくても完全な安全を保証するものではありません"
+          }
+        },
+        "notProbed": "未検出",
+        "enabled": "有効"
+      },
+      "storageNotProbed": "デバイスのストレージ容量は未検出です（接続後に ideviceinfo で取得）",
+      "batteryRecordUnavailable": "現在の接続では詳細なバッテリー充放電・容量データを取得できないため記録できません"
+    },
+    "cleanup": {
+      "summary": {
+        "directTitle": "Macから直接解放可能",
+        "excludesNote": "個人の写真、プライベートなアプリキャッシュ、システムデータは含みません",
+        "selectedTitle": "{count} カテゴリを選択中",
+        "breakdown": "直接解放 {direct} · コピー／アーカイブ {archive}",
+        "recommendedOnly": "安全な推奨項目のみ選択",
+        "clearSelection": "選択を解除",
+        "rescan": "再スキャン"
+      },
+      "icloudBanner": {
+        "title": "iCloud写真がオンになっています",
+        "body": "iCloud写真が有効な場合、Appleの制限によりMacからUSB経由でiPhone上の写真を削除できません。メディアはSHA-256検証付きでアーカイブし、iPhone側で削除するためのリストを生成します。iOSの「設定」→「写真」で「iPhoneのストレージを最適化」をオンにすることもご検討ください。"
+      },
+      "boundaryNotice": "仕様の透明性：iOS サンドボックスの制約により、Mac から実行できるのはクラッシュログのコピー／アーカイブと「ファイル共有」有効アプリの共有ファイル削除のみです。非公開キャッシュやシステムデータは削除できません。",
+      "resultBanner": {
+        "summary": "デバイス上で {released} を解放し、{archived} を Mac へコピー／アーカイブしました。",
+        "recoveryPath": "サンドボックス復元フォルダ（30日間保持）：{path}",
+        "withChecklist": "iPhone側削除リストを保存しました：{path}",
+        "errorsHeading": "{count} 件の項目を完了できませんでした：",
+        "archivedOnly": "{archived} を Mac へ安全にコピー／アーカイブしました（デバイスの空き容量は変更されていません）。",
+        "nothingChanged": "デバイスの空き容量は解放されず、新しいファイルもアーカイブされませんでした。"
+      },
+      "undo30Days": "先に復元フォルダへ退避 · 30日間元に戻せます",
+      "inAppPath": "アプリ内クリーンアップ手順：{path}",
+      "categoryEmpty": "このカテゴリに現在処理できる項目はありません。",
+      "risks": {
+        "safe_direct": "安全（既定の推奨）",
+        "undoable": "退避後に削除（初期状態オフ）",
+        "archive_only": "アーカイブのみ・原本保持（初期状態オフ）",
+        "in_app_guide": "読み取り専用ガイド（選択不可）"
+      },
+      "kindLabels": {
+        "release": "直接解放",
+        "archive": "Mac へコピー／アーカイブ",
+        "guide": "アプリ内で手動操作"
+      },
+      "categories": {
+        "logs": {
+          "title": "システムクラッシュ・診断ログ",
+          "description": "idevicecrashreport -k で .ips / Jetsam クラッシュログを Mac の復元フォルダへコピー保存します（アーカイブのみでデバイス空き容量としては計上しません）。既定ではこの項目のみ選択されます。"
+        },
+        "sandbox": {
+          "title": "アプリ「ファイル共有」内の大容量ファイル",
+          "description": "ファイル共有対応アプリ（Infuse、VLCなど）に保存された動画や書類です。初期状態では未選択です。実行時は先に復元フォルダへコピーし、30日間いつでも戻せます。"
+        },
+        "media": {
+          "title": "4K大容量ビデオ・バースト・古いスクリーンショットのアーカイブ",
+          "description": "大容量ビデオや古いスクリーンショットを外付けドライブへSHA-256検証付きで書き出します。iPhone上の原本は削除せず、完了後にiPhone側削除リストを作成します。"
+        },
+        "bloated": {
+          "title": "キャッシュが肥大化したアプリ（読み取り専用ガイド）",
+          "description": "iOSのサンドボックス制限により、OpenNavoはアプリを勝手に削除せず、非公開のチャットデータベースにも触れません。以下のアプリ内手順に従って整理してください。"
+        }
+      },
+      "systemData": {
+        "title": "「システムデータ」が {size} を使用中",
+        "highRiskBadge": "高リスク · 実験的",
+        "excludedBadge": "解放可能容量には含まれません",
+        "description": "システムデータはワンクリックで削除できず、削減量も保証されません。削減を試す場合は、必ず検証済みのフル暗号化バックアップを作成したうえで、初期化と復元の手順を行ってください。",
+        "openWizard": "5ステップ安全ガイドを見る",
+        "wizardTitle": "「システムデータ」削減のための5ステップ高リスクガイド",
+        "wizardDisclaimer": "注意：この手順ではiPhone上で「すべてのコンテンツと設定を消去」を手動実行する必要があり、所要時間が長く削減されるGB数も保証されません。必ず暗号化バックアップの検証完了後に実行してください。",
+        "phoneSideStep": "iPhone側での手動操作が必要",
+        "startStep1": "ステップ1を開始：フル暗号化バックアップを作成",
+        "steps": {
+          "s1": {
+            "title": "外付けドライブに完全な暗号化バックアップを作成し整合性検証（SHA-1）を完了する",
+            "body": "ヘルスケアデータ、キーチェーン、Wi-Fiパスワードを保持するため「暗号化バックアップ」を有効にし、破損ファイル0件を確認してから次へ進んでください。"
+          },
+          "s2": {
+            "title": "iCloud同期の状態を確認し、「iPhoneを探す」を一時的にオフにする",
+            "body": "WeChatなどの独立アプリは各自の移行バックアップが完了しているか確認し、Apple Accountとバックアップのパスワードを手元に控えてください。"
+          },
+          "s3": {
+            "title": "iPhoneで「すべてのコンテンツと設定を消去」を実行する",
+            "body": "OpenNavoが自動でiPhoneを消去することはありません。iPhoneの「設定」→「一般」→「転送またはiPhoneをリセット」から手動で確認・実行してください。"
+          },
+          "s4": {
+            "title": "Macに再接続し、検証済みの暗号化バックアップから復元する",
+            "body": "「こんにちは」画面で「Macから復元」を選び、セットアップと再起動が完了するまでUSBケーブルを抜かないでください。"
+          },
+          "s5": {
+            "title": "復元後のアプリデータと空き容量を確認する",
+            "body": "復元後の24時間はシステムがインデックスを再構築します。最終的な削減効果はiOSのバージョンやキャッシュ構成によって異なります。"
+          }
+        },
+        "titleUnknown": "「システムデータ」の使用量は未検出です"
+      },
+      "footer": {
+        "selected": "{count} カテゴリを選択中（合計 {size}）",
+        "note": "デバイス直接解放 {direct} · Mac へコピー／アーカイブ {archive}",
+        "nothing": "クリーンアップまたはアーカイブするカテゴリを1つ以上選択してください",
+        "execute": "選択項目を実行（{size}）"
+      },
+      "confirm": {
+        "title": "選択したiPhoneクリーンアップを実行しますか？",
+        "bodySafe": "クラッシュログのコピー保存または選択したメディアの外部ドライブへのアーカイブのみを行います。個人写真やアプリは削除されません。",
+        "bodyWithSandbox": "「ファイル共有」内の個人ファイルが含まれています。OpenNavoは先に {recoveryDir} へコピーして検証してからデバイスから削除します（30日間復元可能）。",
+        "confirmButton": "実行する"
+      },
+      "icloudUnknownBanner": "iCloud 写真の状態を取得できなかったため、安全のためメディアは端末の原本を削除せず検証アーカイブのみ行います。",
+      "unavailableBadge": "利用不可",
+      "unavailableHint": "現在このカテゴリをスキャンできません：{reason}",
+      "notScannedBadge": "未スキャン",
+      "notScannedHint": "起動時の USB 転送を避けるためクラッシュログは既定で未取得です。「再スキャン」で必要なときに検出できます。"
+    },
+    "backups": {
+      "defaultRepo": "外付けバックアップリポジトリ",
+      "encryptedOn": "既定で暗号化（ヘルスケア・キーチェーン含む）",
+      "encryptedOff": "暗号化なし",
+      "repoSpace": "空き {free} / 合計 {total}",
+      "toggleEncryptOn": "暗号化オン",
+      "toggleEncryptOff": "暗号化を有効にする",
+      "fullBackup": "フルバックアップ",
+      "incrementalBackup": "増分バックアップ",
+      "mountGuardWarning": "外付けドライブ {path} がマウントされていません。Macの内蔵ストレージへの誤書き込みを防ぐため、書き込みをブロックしました。",
+      "finderFdaHint": "Finderのデフォルトバックアップ（~/Library/Application Support/MobileSync/Backup）も読み込むには、フルディスクアクセスを許可してください。",
+      "enableFda": "アクセスを許可",
+      "snapshotsHeader": "スナップショット（{count}）",
+      "source": {
+        "opennavo": "OpenNavo 外付けSSD",
+        "finder": "Finder ローカル",
+        "external": "インポート済み"
+      },
+      "locked": "パスワードが必要",
+      "unlocked": "ロック解除済み",
+      "verified": "検証済み",
+      "explorerTitle": "{device} · Manifest.db ドメインブラウザ",
+      "explorerFallback": "Manifest.db ドメインブラウザ",
+      "verifySha256": "整合性検証（SHA-1）",
+      "searchPlaceholder": "ドメイン名またはパスを検索（例：sms.db / WhatsApp）",
+      "passcodePlaceholder": "暗号化バックアップのパスワード（必要な場合）",
+      "unlockAction": "ロック解除",
+      "verifySummary": "{checked} 件を検証：欠落 {missing}、破損 {corrupted}（{time}）",
+      "fileCount": "{count} 個のファイル",
+      "extract": "読み取り抽出",
+      "noDomainsTitle": "一致するバックアップドメインがありません",
+      "noDomainsBody": "別のキーワードを試すか、暗号化バックアップのパスワードを入力して再読み込みしてください。",
+      "emptyTitle": "バックアップスナップショットがありません",
+      "emptyBody": "iPhoneを接続すると、Macの内蔵ストレージを圧迫せずに外付けドライブへ暗号化バックアップを直接保存できます。",
+      "verifySummaryPartial": "{checked} 件を確認（SHA-1 ダイジェスト検証済み {digest} 件、サイズ確認のみ {sizeOnly} 件、ダイジェストなし {unverifiable} 件、{time}）— 完全な整合性は確認できませんでした"
+    },
+    "photos": {
+      "archiveSummaryTitle": "外付けドライブへの増分写真アーカイブ",
+      "unarchivedBadge": "未アーカイブ {count} 件（{size}）",
+      "icloudOnlySkipped": "iCloudのみ {count} 件（0KB防止のため自動スキップ）",
+      "destLayout": "保存先：{dir}/YYYY/YYYY-MM（撮影月別フォルダ + SQLiteレジューム対応）",
+      "selectAllUnarchived": "未アーカイブをすべて選択",
+      "icloudGuard": "iCloud写真が有効です：原本は削除せずSHA-256検証付きでアーカイブのみ行い、完了後にiPhone側削除リストを出力してクラウド写真の誤削除を防ぎます。",
+      "lastExportSummary": "{exported} 件（{size}）をアーカイブし、iCloudのみのプレースホルダ {skippedCloud} 件を自動スキップしました。",
+      "failedSummary": "{count} 件のアーカイブに失敗しました：{files}",
+      "exportModeLabel": "書き出し形式",
+      "modes": {
+        "keepOriginals": "オリジナルを保持（HEIC / ProRAW / MOV）",
+        "convertJpg": "互換性のあるJPGに変換"
+      },
+      "filters": {
+        "all": "すべて",
+        "unarchived": "未アーカイブ",
+        "pro_raw": "ProRAW",
+        "live_photo": "ライブフォト（Live Photos）",
+        "icloud_only": "iCloudのみ",
+        "video": "ビデオ"
+      },
+      "status": {
+        "archived": "アーカイブ済み",
+        "unarchived": "未アーカイブ",
+        "icloudOnly": "iCloudのみ · スキップ"
+      },
+      "kinds": {
+        "photo": "写真",
+        "live_photo": "ライブフォト",
+        "pro_raw": "ProRAW",
+        "screenshot": "スクリーンショット",
+        "video": "ビデオ"
+      },
+      "icloudOnlyTooltip": "このファイルはiPhone上に0KBのクラウドプレースホルダしかありません。アーカイブ前にiPhoneの「写真」アプリでオリジナルをダウンロードしてください。",
+      "zeroKbGuard": "0 KB（iCloudのみ）",
+      "footer": {
+        "selected": "{count} 件を選択中（{size}）",
+        "allUnarchived": "新しい写真・ビデオ全 {count} 件（{size}）を増分アーカイブします",
+        "archiveOnlyHint": "書き出しとSHA-256検証のみ行い、iPhone上の写真は削除しません",
+        "archiveSelected": "選択項目をアーカイブ",
+        "archiveAllNew": "新しい項目をまとめてアーカイブ"
+      },
+      "loadFailedTitle": "デバイスの写真を読み込めません",
+      "retryLoad": "再試行"
+    },
+    "messages": {
+      "backupSourceBanner": "データソース：{date}（{time}）のローカルバックアップスナップショットから読み取り専用で解析しています（リアルタイムの端末データではありません）。",
+      "backupAndRefresh": "今すぐバックアップして更新",
+      "exportSuccess": "{count} 件の記録を {path} に書き出しました",
+      "sources": {
+        "imessage": "iMessage / SMS（{count} 件）",
+        "whatsapp": "WhatsApp（{count} 件）",
+        "calls": "通話履歴（{count}）",
+        "voicemail": "留守番電話（{count}）",
+        "notes": "メモ（{count}）"
+      },
+      "threadsHeader": "スレッド一覧（{count}）",
+      "messageCount": "{count} 件のメッセージ",
+      "attachmentCount": "添付 {count} 件",
+      "exportCsv": "CSV書き出し",
+      "exportHtml": "オフラインHTML",
+      "exportPdf": "吹き出しPDF",
+      "noThreadsTitle": "このソースに会話がありません",
+      "noThreadsBody": "選択したスナップショットが暗号化されており、該当アプリのデータが含まれているか確認してください。",
+      "selectThreadTitle": "左から会話を選択してください",
+      "selectThreadBody": "メッセージ吹き出しや添付ファイルをプレビューし、CSV・オフラインHTML・ローカルPDFとして書き出せます。",
+      "callsTitle": "通話履歴（バックアップスナップショットから取得）",
+      "callDirection": {
+        "incoming": "着信",
+        "outgoing": "発信",
+        "missed": "不在着信"
+      },
+      "durationMinSec": "{min}分 {sec}秒",
+      "durationSec": "{sec}秒",
+      "voicemailTitle": "留守番電話（.m4a 音声インデックス）",
+      "notesTitle": "メモ（読み取り専用抽出）",
+      "noRecords": "このスナップショットに該当する記録はありません",
+      "emptySnapshotTitle": "解析可能なバックアップスナップショットがありません",
+      "emptySnapshotBody": "iOSのメッセージや通話履歴はローカルの暗号化バックアップから読み取り専用で抽出します。先に「バックアップと閲覧」で暗号化バックアップを作成してください。",
+      "unlockTitle": "暗号化されたスナップショット「{device}」",
+      "unlockBody": "iMessage、WhatsApp、通話履歴、メモを読み取り専用で開くには、バックアップパスワードを入力してください。パスワードはこのセッションのメモリ内のみに保持されます。",
+      "unlockAction": "ロック解除して読み込む",
+      "pdfModal": {
+        "title": "会話をローカルPDFとして書き出す",
+        "honestNote": "補足：書き出されるPDFには個人保存・照合用としてデバイス名、バックアップ日時、元ファイルのSHA-256ダイジェストが記載されます。当該スナップショットの内容のみを反映したものであり、法的な鑑定証明ではありません。",
+        "metaLine": "このスレッドのメッセージ数：{count} 件 · バックアップ日：{date}",
+        "includeHeader": "ヘッダにバックアップ元情報とSHA-256ダイジェストを含める",
+        "confirmExport": "PDFを作成"
+      },
+      "threadLoadFailed": "スレッドのメッセージ読み込みに失敗しました",
+      "sourceReadFailedTitle": "このバックアップソースを読み取れません（データベースまたは WAL ファイルが破損・欠落している可能性があります）",
+      "sourceErrorCount": "読取失敗"
+    },
+    "apps": {
+      "subTabs": {
+        "apps": "インストール済みアプリ",
+        "files": "ファイル共有",
+        "ringtone": "着信音スタジオ（実験的）"
+      },
+      "noReinstallNotice": "Appleのコード署名の仕組みにより、MacからApp Storeアプリを直接再インストールすることはできません。アンインストール前にiPhoneのApp Storeから再ダウンロードが必要か確認してください。アプリデータはバックアップから読み取り専用で抽出できます。",
+      "fileSharingBadge": "ファイル共有",
+      "cacheHint": "アプリ内での削除を推奨：{hint}",
+      "binarySize": "アプリ本体 {size}",
+      "exportBackupData": "バックアップから抽出",
+      "uninstall": "アンインストール",
+      "emptyApps": "ユーザがインストールしたアプリが見つかりません",
+      "uninstallConfirm": {
+        "title": "iPhoneから「{name}」をアンインストールしますか？",
+        "body": "アプリとデバイス上のローカルデータが削除されます。MacからApp Storeアプリを直接再インストールすることはできないため、再度利用する場合はiPhoneのApp Storeからダウンロードしてください。",
+        "confirm": "アンインストールする"
+      },
+      "ipa": {
+        "title": "自己署名・開発用 .ipa 事前チェック",
+        "subtitle": "Info.plist とプロビジョニングのメタデータ（TeamName、UDID、有効期限）をローカル解析します（暗号学的 CMS 署名検証は行いません）",
+        "pathPlaceholder": "ローカルの .ipa ファイルパスを入力",
+        "preflightAction": "署名を事前チェック",
+        "signerLine": "署名者：{signer} · サイズ {size}",
+        "unsigned": "未署名",
+        "valid": "メタデータ検査通過（CMS 未検証）",
+        "invalid": "プロビジョニング異常または期限切れ"
+      },
+      "files": {
+        "appsHeader": "ファイル共有対応アプリ",
+        "noSharedApps": "このデバイスにファイル共有対応アプリはありません",
+        "containerHeader": "Documents 共有コンテナ（house_arrest）",
+        "emptyContainer": "このアプリの共有フォルダは空です",
+        "loadFailedTitle": "共有フォルダを読み込めませんでした"
+      },
+      "ringtone": {
+        "experimentalBadge": "実験的機能",
+        "experimentalDisclaimer": "実験的機能について：新しいバージョンのiOSではサードパーティからの着信音ライブラリへの直接書き込みが制限されています。OpenNavoはmacOS標準のafconvertで標準 .m4r を生成し、直接同期できない場合はローカルに .m4r を保存してGarageBandでの2ステップ導入ガイドを案内します。",
+        "sourceLabel": "元オーディオファイルのパス（MP3 / M4A / WAV）",
+        "nameLabel": "着信音の名前",
+        "durationLabel": "トリミング長：{seconds}秒（iOS上限30秒）",
+        "buildAction": ".m4r 着信音を作成",
+        "waveformLabel": "トリミング範囲プレビュー",
+        "maxDuration": "最大30秒",
+        "afconvertNote": "ローカルの /usr/bin/afconvert でAACエンコードを実行します。外部へのアップロードは一切行いません。",
+        "resultTitle": "着信音を作成しました：{name}",
+        "garagebandFallback": "このiOSバージョンでは端末への直接書き込みに対応していません。.m4r を上記のローカルフォルダに保存しました。AirDropでiPhoneへ送り、GarageBandから着信音として書き出してください。"
+      }
+    },
+    "devDrawer": {
+      "title": "開発者診断とプロトコルログ",
+      "protocolLogTitle": "プロトコルコマンドログ",
+      "protocolLogEmpty": "プロトコルコマンドはまだ実行されていません",
+      "syslogTitle": "ローカルツール・プロトコル診断ログ",
+      "syslogHint": "OpenNavo がローカルで実行したデバイスツールとプロトコルの診断イベントをメモリに保持します（最大 500 件、ライブの iOS syslog_relay ではありません）",
+      "syslogEmpty": "ローカル診断ログはまだありません",
+      "clear": "消去",
+      "portForwardTitle": "USB TCP ポート転送（iproxy）",
+      "removeForward": "ポート転送を削除",
+      "forwardLabelPlaceholder": "ラベル（例：WebKit インスペクタ）",
+      "localPortPlaceholder": "Mac側ポート",
+      "devicePortPlaceholder": "iPhone側ポート",
+      "addForward": "ポート転送を追加"
+    },
+    "settings": {
+      "backupRoot": "バックアップ保存先フォルダ",
+      "backupRootDefault": "デフォルト：外付けSSDまたはアプリデータフォルダ（外付けSSD推奨）",
+      "photoExportDir": "写真の増分アーカイブフォルダ",
+      "photoExportDirDefault": "デフォルト：外付けドライブまたは ~/Pictures/OpenNavo-iPhone",
+      "recoveryDir": "クリーンアップ復元フォルダ（30日間復元可能）",
+      "recoveryDirDefault": "デフォルト：バックアップ先と同じボリューム上の OpenNavo-Recovery",
+      "chooseFolder": "フォルダを選択",
+      "resetDefault": "デフォルトに戻す",
+      "encryptedBackup": "デフォルトでバックアップを暗号化",
+      "encryptedBackupHint": "オンにするとヘルスケアデータ、キーチェーン、Wi-Fiパスワードが含まれ、ローカルでの復号・閲覧に対応します"
+    },
+    "toasts": {
+      "wifiEnabled": "このデバイスのWi-Fi同期をオンにしました",
+      "wifiDisabled": "このデバイスのWi-Fi同期をオフにしました",
+      "batteryRecorded": "今日のバッテリー測定値を保存しました",
+      "backupCompleted": "暗号化バックアップが完了しました",
+      "unencryptedBackupCompleted": "ローカルバックアップが完了しました",
+      "cleanupCompleted": "iPhoneのクリーンアップが完了しました",
+      "cleanupPartial": "iPhone クリーンアップは一部のエラー付きで完了しました",
+      "verifyPassed": "バックアップの整合性検証（SHA-1）が完了しました",
+      "verifyIssues": "バックアップ検証で欠落または破損ファイルが見つかりました",
+      "domainExtracted": "{count} 件のバックアップファイルを読み取り専用で抽出しました",
+      "photosArchived": "{count} 件の写真・ビデオを増分アーカイブしました",
+      "photosPartial": "{exported} 件をアーカイブしました（{failed} 件失敗）",
+      "messagesExported": "会話と記録の書き出しが完了しました",
+      "appUninstalled": "デバイスからアプリをアンインストールしました",
+      "ringtoneBuilt": ".m4r 着信音ファイルを作成しました",
+      "verifyUnverifiable": "完全なダイジェストが不足しているため整合性を確認できません"
+    },
+    "passcodeLocked": {
+      "title": "続行するには「{device}」のロックを解除してください",
+      "description": "iPhone でパスコードを入力してから「更新」をクリックすると、デバイス情報やバックアップを読み込めます。"
+    },
+    "disconnected": {
+      "title": "「{device}」の接続が切れました",
+      "description": "USB ケーブルを再接続するか同じネットワークでの Wi-Fi 同期を確認してください。オフラインバックアップモードで既存のスナップショットも閲覧できます。"
+    },
+    "errors": {
+      "toolMissing": "必要なローカルツール（{tool}）が見つかりません。先に libimobiledevice 関連ツールをインストールしてください",
+      "notFound": "対象のバックアップ、ファイル、またはデバイスリソースが見つかりませんでした",
+      "targetConflict": "保存先に同名のファイルがすでに存在するため、上書きせずに中止しました",
+      "backupInProgress": "このデバイスまたは保存先フォルダではすでにバックアップが進行中です",
+      "fullDiskAccess": "Finder / iTunes バックアップの読み取りには「フルディスクアクセス」が必要です",
+      "checksumMismatch": "ファイルの整合性チェックに失敗したため、処理を中止しました",
+      "encryptionNotEnabled": "この iPhone では暗号化バックアップがまだ有効になっていません。先に Finder でバックアップパスワードを設定してください",
+      "encryptionActive": "この iPhone では暗号化バックアップが有効です。暗号化バックアップを実行するか、先に Finder で暗号化を解除してください"
+    }
   }
 }

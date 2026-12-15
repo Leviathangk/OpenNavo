@@ -93,7 +93,13 @@ export const UI_ICONS = [
   'ban',
   'sun',
   'moon',
-  'sun-moon'
+  'sun-moon',
+  'smartphone',
+  'usb',
+  'unplug',
+  'phone',
+  'voicemail',
+  'file-audio'
 ] as const;
 
 /** Category icons (03 §5.3 seed categories). */

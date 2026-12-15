@@ -15,6 +15,7 @@ pub mod firewall;
 pub mod guide;
 pub mod install_preflight;
 pub mod installer;
+pub mod iphone;
 pub mod library;
 pub mod lifecycle;
 pub mod locales_gen;
@@ -61,6 +62,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         .typ::<security::SecurityErrorCode>()
         .typ::<security::SecuritySettings>()
         .typ::<firewall::FirewallErrorCode>()
+        .typ::<iphone::IphoneErrorCode>()
         .commands(collect_commands![
             commands::firewall::firewall_status,
             commands::firewall::firewall_enable,
@@ -229,7 +231,35 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::permissions::permission_guide_close,
             commands::permissions::permission_guide_fit,
             commands::permissions::permission_guide_info,
-            commands::permissions::permission_guide_drag
+            commands::permissions::permission_guide_drag,
+            commands::iphone::iphone_devices,
+            commands::iphone::iphone_overview,
+            commands::iphone::iphone_battery_record,
+            commands::iphone::iphone_wifi_sync_set,
+            commands::iphone::iphone_cleanup_scan,
+            commands::iphone::iphone_cleanup_execute,
+            commands::iphone::iphone_backup_repos,
+            commands::iphone::iphone_backup_snapshots,
+            commands::iphone::iphone_backup_start,
+            commands::iphone::iphone_backup_verify,
+            commands::iphone::iphone_backup_domains,
+            commands::iphone::iphone_backup_files,
+            commands::iphone::iphone_backup_extract,
+            commands::iphone::iphone_photos_list,
+            commands::iphone::iphone_photos_export,
+            commands::iphone::iphone_messages_overview,
+            commands::iphone::iphone_messages_thread,
+            commands::iphone::iphone_messages_export,
+            commands::iphone::iphone_apps_list,
+            commands::iphone::iphone_app_uninstall,
+            commands::iphone::iphone_sandbox_list,
+            commands::iphone::iphone_ipa_preflight,
+            commands::iphone::iphone_ringtone_build,
+            commands::iphone::iphone_port_forwards,
+            commands::iphone::iphone_port_forward_add,
+            commands::iphone::iphone_port_forward_remove,
+            commands::iphone::iphone_syslog_list,
+            commands::iphone::iphone_syslog_clear
         ])
         .events(collect_events![
             events::FirewallStatusEvent,
@@ -264,7 +294,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             events::QuitEvent,
             events::LocaleEvent,
             events::UpdatesRequested,
-            events::PermissionsChanged
+            events::PermissionsChanged,
+            events::IphoneProgressEvent
         ])
 }
 
@@ -528,6 +559,12 @@ pub fn run() {
             }))?;
             core.install_settings_save(save)?;
             app.manage(core.clone());
+            app.manage(iphone::Service::new(
+                core.database.clone(),
+                core.settings.clone(),
+                core.data_dir.clone(),
+                core.sink.clone(),
+            ));
             resident::install(app.handle());
             resident::set_activation(app.handle(), hidden);
             mcp::broker::install(app.handle().clone());

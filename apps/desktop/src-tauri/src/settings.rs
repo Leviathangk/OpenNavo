@@ -54,6 +54,26 @@ pub fn validate(mut settings: Settings) -> Result<Settings, AppError> {
     {
         return Err(AppError::new("E_INVALID_ARG", "brew_path"));
     }
+    for (field, value) in [
+        ("iphone_backup_root", &settings.iphone_backup_root),
+        ("iphone_photo_export_dir", &settings.iphone_photo_export_dir),
+        ("iphone_recovery_dir", &settings.iphone_recovery_dir),
+    ] {
+        if let Some(path) = value
+            && (path.is_empty()
+                || path.len() > 4096
+                || path.chars().any(char::is_control)
+                || (!path.starts_with("~/") && !Path::new(path).is_absolute())
+                || Path::new(path).components().any(|component| {
+                    matches!(
+                        component,
+                        std::path::Component::ParentDir | std::path::Component::CurDir
+                    )
+                }))
+        {
+            return Err(AppError::new("E_INVALID_ARG", field));
+        }
+    }
     if settings.cleanup_project_roots.len() > 32
         || settings.cleanup_project_roots.iter().any(|root| {
             root.is_empty()

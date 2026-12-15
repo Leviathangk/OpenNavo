@@ -101,7 +101,7 @@ fn security_migration_preserves_m2_and_reopens_without_data_loss() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("test.sqlite");
     let db = Database::open(&path).unwrap();
-    assert_eq!(db.meta("schema_version").unwrap().as_deref(), Some("7"));
+    assert_eq!(db.meta("schema_version").unwrap().as_deref(), Some("8"));
     db.set_meta("security_test", "kept").unwrap();
     db.with(|c| {
         c.execute(

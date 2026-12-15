@@ -24,5 +24,7 @@ pub mod monitor;
 
 pub mod appstore;
 
+pub mod iphone;
+
 #[cfg(test)]
 mod ipc_responsiveness_tests;
