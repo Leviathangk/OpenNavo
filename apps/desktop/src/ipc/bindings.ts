@@ -324,6 +324,34 @@ export const commands = {
 	 *  the current event is still mouse-down.
 	 */
 	permissionGuideDrag: () => typedError<null, AppError>(__TAURI_INVOKE("permission_guide_drag")),
+	iphoneDevices: () => typedError<IphoneDeviceSummary[], AppError>(__TAURI_INVOKE("iphone_devices")),
+	iphoneOverview: (udid: string) => typedError<IphoneOverview, AppError>(__TAURI_INVOKE("iphone_overview", { udid })),
+	iphoneBatteryRecord: (udid: string, reading: IphoneBatteryHealth) => typedError<IphoneBatteryPoint, AppError>(__TAURI_INVOKE("iphone_battery_record", { udid, reading })),
+	iphoneWifiSyncSet: (udid: string, enabled: boolean) => typedError<boolean, AppError>(__TAURI_INVOKE("iphone_wifi_sync_set", { udid, enabled })),
+	iphoneCleanupScan: (udid: string, deep: boolean) => typedError<IphoneCleanupPlan, AppError>(__TAURI_INVOKE("iphone_cleanup_scan", { udid, deep })),
+	iphoneCleanupExecute: (udid: string, categoryIds: string[]) => typedError<IphoneCleanupResult, AppError>(__TAURI_INVOKE("iphone_cleanup_execute", { udid, categoryIds })),
+	iphoneBackupRepos: () => typedError<IphoneBackupRepo[], AppError>(__TAURI_INVOKE("iphone_backup_repos")),
+	iphoneBackupSnapshots: () => typedError<IphoneBackupSnapshot[], AppError>(__TAURI_INVOKE("iphone_backup_snapshots")),
+	iphoneBackupStart: (udid: string, full: boolean, encrypted: boolean) => typedError<string, AppError>(__TAURI_INVOKE("iphone_backup_start", { udid, full, encrypted })),
+	iphoneBackupVerify: (snapshotId: string, backupPath: string, passcode: string | null) => typedError<IphoneBackupVerifyResult, AppError>(__TAURI_INVOKE("iphone_backup_verify", { snapshotId, backupPath, passcode })),
+	iphoneBackupDomains: (backupPath: string, passcode: string | null, query: string | null) => typedError<IphoneBackupDomainEntry[], AppError>(__TAURI_INVOKE("iphone_backup_domains", { backupPath, passcode, query })),
+	iphoneBackupFiles: (backupPath: string, passcode: string | null, domain: string, query: string | null, limit: number) => typedError<IphoneBackupFileEntry[], AppError>(__TAURI_INVOKE("iphone_backup_files", { backupPath, passcode, domain, query, limit })),
+	iphoneBackupExtract: (backupPath: string, passcode: string | null, domain: string, relativePrefix: string | null, destDir: string) => typedError<number, AppError>(__TAURI_INVOKE("iphone_backup_extract", { backupPath, passcode, domain, relativePrefix, destDir })),
+	iphonePhotosList: (udid: string) => typedError<IphonePhotoArchiveSummary, AppError>(__TAURI_INVOKE("iphone_photos_list", { udid })),
+	iphonePhotosExport: (udid: string, photoIds: string[], mode: IphonePhotoExportMode, destDir: string | null) => typedError<IphonePhotoExportResult, AppError>(__TAURI_INVOKE("iphone_photos_export", { udid, photoIds, mode, destDir })),
+	iphoneMessagesOverview: (snapshotId: string, backupPath: string, snapshotAt: number, passcode: string | null) => typedError<IphoneMessagesOverview, AppError>(__TAURI_INVOKE("iphone_messages_overview", { snapshotId, backupPath, snapshotAt, passcode })),
+	iphoneMessagesThread: (backupPath: string, passcode: string | null, source: IphoneMessageSource, threadId: string) => typedError<IphoneMessageItem[], AppError>(__TAURI_INVOKE("iphone_messages_thread", { backupPath, passcode, source, threadId })),
+	iphoneMessagesExport: (request: IphoneMessageExportRequest) => typedError<IphoneMessageExportResult, AppError>(__TAURI_INVOKE("iphone_messages_export", { request })),
+	iphoneAppsList: (udid: string) => typedError<IphoneAppItem[], AppError>(__TAURI_INVOKE("iphone_apps_list", { udid })),
+	iphoneAppUninstall: (udid: string, bundleId: string) => typedError<null, AppError>(__TAURI_INVOKE("iphone_app_uninstall", { udid, bundleId })),
+	iphoneSandboxList: (udid: string, bundleId: string, relativeDir: string) => typedError<IphoneSandboxFile[], AppError>(__TAURI_INVOKE("iphone_sandbox_list", { udid, bundleId, relativeDir })),
+	iphoneIpaPreflight: (ipaPath: string, udid: string | null) => typedError<IphoneIpaPreflight, AppError>(__TAURI_INVOKE("iphone_ipa_preflight", { ipaPath, udid })),
+	iphoneRingtoneBuild: (sourcePath: string, name: string, durationSecs: number | null) => typedError<IphoneRingtoneBuildResult, AppError>(__TAURI_INVOKE("iphone_ringtone_build", { sourcePath, name, durationSecs })),
+	iphonePortForwards: (udid: string) => typedError<IphonePortForward[], AppError>(__TAURI_INVOKE("iphone_port_forwards", { udid })),
+	iphonePortForwardAdd: (udid: string, label: string, localPort: number, devicePort: number) => typedError<IphonePortForward, AppError>(__TAURI_INVOKE("iphone_port_forward_add", { udid, label, localPort, devicePort })),
+	iphonePortForwardRemove: (id: string) => typedError<null, AppError>(__TAURI_INVOKE("iphone_port_forward_remove", { id })),
+	iphoneSyslogList: () => typedError<IphoneSyslogEntry[], AppError>(__TAURI_INVOKE("iphone_syslog_list")),
+	iphoneSyslogClear: () => typedError<null, AppError>(__TAURI_INVOKE("iphone_syslog_clear")),
 };
 
 /** Events */
@@ -347,6 +375,7 @@ export const events = {
 	firewallChanged: makeEvent<FirewallChangedEvent>("firewall:changed"),
 	firewallStatus: makeEvent<FirewallStatusEvent>("firewall:status"),
 	installScanned: makeEvent<InstallScannedEvent>("install:scanned"),
+	iphoneProgress: makeEvent<IphoneProgressEvent>("iphone:progress"),
 	libraryChanged: makeEvent<LibraryEvent>("library:changed"),
 	localAppsChanged: makeEvent<LocalAppsEvent>("local-apps:changed"),
 	localeChanged: makeEvent<LocaleEvent>("locale:changed"),
@@ -1469,6 +1498,400 @@ export type InstalledItem_Serialize = {
 
 export type InstalledStatus = "up_to_date" | "outdated" | "pinned" | "self_updated" | "unknown";
 
+export type IphoneAppItem = {
+	bundleId: string,
+	name: string,
+	version: string,
+	binaryBytes: number,
+	dataBytes: number,
+	fileSharing: boolean,
+	inAppCacheHint: string | null,
+};
+
+export type IphoneBackupDomainEntry = {
+	domain: string,
+	kind: string,
+	itemCount: number,
+	sizeBytes: number,
+	samplePaths: string[],
+};
+
+export type IphoneBackupFileEntry = {
+	fileId: string,
+	domain: string,
+	relativePath: string,
+	sizeBytes: number,
+	modifiedAt: number | null,
+	isDir: boolean,
+};
+
+export type IphoneBackupRepo = {
+	id: string,
+	label: string,
+	path: string,
+	isDefault: boolean,
+	online: boolean,
+	freeBytes: number,
+	totalBytes: number,
+	isFinderDefault: boolean,
+};
+
+export type IphoneBackupSnapshot = {
+	id: string,
+	udid: string,
+	deviceName: string,
+	iosVersion: string,
+	createdAt: number,
+	sizeBytes: number,
+	encrypted: boolean,
+	locked: boolean,
+	source: IphoneBackupSource,
+	repoPath: string,
+	backupPath: string,
+	fileCount: number,
+	verifiedAt: number | null,
+};
+
+export type IphoneBackupSource = "opennavo" | "finder";
+
+export type IphoneBackupVerifyLevel =
+/**  Every file in Manifest.db matched its recorded SHA-1 digest on disk (and file key unwrapped if encrypted). */
+"digest_verified" |
+/**  No corruption/missing files detected, but one or more files lacked a manifest digest (size/readability only). */
+"partial_unverifiable" |
+/**  Missing files, digest/size/key mismatch, unfinished Status.plist, or empty manifest. */
+"failed";
+
+export type IphoneBackupVerifyResult = {
+	snapshotId: string,
+	checkedFiles: number,
+	digestVerifiedFiles: number,
+	sizeOnlyFiles: number,
+	unverifiableFiles: number,
+	missingFiles: number,
+	corruptedFiles: number,
+	level: IphoneBackupVerifyLevel,
+	ok: boolean,
+	verifiedAt: number,
+};
+
+export type IphoneBatteryHealth = {
+	cycleCount: number,
+	nominalMah: number,
+	designMah: number,
+	healthPercent: number | null,
+	currentPercent: number,
+	isCharging: boolean,
+	temperatureC: number | null,
+	powerWatts: number | null,
+};
+
+export type IphoneBatteryPoint = {
+	recordedAt: number,
+	cycleCount: number,
+	nominalMah: number,
+	designMah: number,
+	healthPercent: number | null,
+	currentPercent: number,
+};
+
+export type IphoneCallDirection = "incoming" | "outgoing" | "missed";
+
+export type IphoneCallRecord = {
+	id: string,
+	contact: string,
+	address: string,
+	direction: IphoneCallDirection,
+	startedAt: number,
+	durationSecs: number,
+};
+
+export type IphoneCleanupCategory = {
+	id: string,
+	risk: IphoneCleanupRisk,
+	kind: IphoneCleanupKind,
+	mechanism: string,
+	sizeBytes: number,
+	defaultChecked: boolean,
+	unavailableReason: string | null,
+	items: IphoneCleanupItem[],
+};
+
+export type IphoneCleanupItem = {
+	id: string,
+	name: string,
+	path: string,
+	sizeBytes: number,
+	hint: string | null,
+};
+
+export type IphoneCleanupKind = "release" | "archive" | "guide";
+
+export type IphoneCleanupPlan = {
+	scannedAt: number,
+	udid: string,
+	icloudPhotosEnabled: boolean | null,
+	totalSpaceBytes: number,
+	directReclaimableBytes: number,
+	phoneDeleteBytes: number,
+	inAppBytes: number,
+	systemDataBytes: number | null,
+	recoveryDir: string,
+	categories: IphoneCleanupCategory[],
+};
+
+export type IphoneCleanupResult = {
+	releasedBytes: number,
+	archivedBytes: number,
+	recoveryPath: string | null,
+	archivePath: string | null,
+	deleteChecklistPath: string | null,
+	clearedIds: string[],
+	errors: string[],
+};
+
+export type IphoneCleanupRisk = "safe_direct" | "undoable" | "archive_only" | "in_app_guide";
+
+export type IphoneConnectionKind = "usb" | "wifi" | "offline_backup";
+
+export type IphoneDeviceState = "connected" | "needs_trust" | "passcode_locked" | "disconnected" | "offline_backup";
+
+export type IphoneDeviceSummary = {
+	udid: string,
+	name: string,
+	productType: string,
+	modelName: string,
+	chip: string,
+	iosVersion: string,
+	buildVersion: string,
+	capacityBytes: number | null,
+	availableBytes: number | null,
+	systemDataBytes: number | null,
+	connection: IphoneConnectionKind,
+	usbSpeed: IphoneUsbSpeed,
+	usbSpeedMbps: number | null,
+	supportsUsb3: boolean,
+	state: IphoneDeviceState,
+	batteryPercent: number | null,
+	isCharging: boolean | null,
+	wifiSyncEnabled: boolean | null,
+	icloudPhotosEnabled: boolean | null,
+	lastBackupAt: number | null,
+	directReclaimableBytes: number,
+};
+
+/**  Error codes emitted by the iPhone Manager module, aligned with `AppError.code`. */
+export type IphoneErrorCode = "E_IPHONE_VOLUME_UNMOUNTED" | "E_IPHONE_BACKUP_PASSWORD" | "E_IPHONE_PROTOCOL" | "E_FULL_DISK_ACCESS" | "E_UNSUPPORTED" | "E_TIMEOUT";
+
+export type IphoneIpaPreflight = {
+	path: string,
+	bundleId: string,
+	appName: string,
+	version: string,
+	sizeBytes: number,
+	minIos: string | null,
+	signerName: string | null,
+	udidIncluded: boolean,
+	expiresAt: number | null,
+	valid: boolean,
+	warnings: string[],
+};
+
+export type IphoneLogLevel = "info" | "warn" | "error";
+
+export type IphoneMessageExportFormat = "csv" | "html" | "pdf";
+
+export type IphoneMessageExportRequest = {
+	backupPath: string,
+	passcode: string | null,
+	source: IphoneMessageSource,
+	threadId: string,
+	title: string,
+	deviceName: string,
+	backupAt: number,
+	format: IphoneMessageExportFormat,
+	outputPath: string,
+	includeSourceHeader: boolean,
+};
+
+export type IphoneMessageExportResult = {
+	outputPath: string,
+	format: IphoneMessageExportFormat,
+	recordCount: number,
+	sourceSha256: string,
+	pageCount: number,
+};
+
+export type IphoneMessageItem = {
+	id: string,
+	fromMe: boolean,
+	sender: string,
+	text: string,
+	sentAt: number,
+	isRead: boolean,
+	attachmentName: string | null,
+	attachmentSize: number | null,
+};
+
+export type IphoneMessageSource = "imessage" | "whatsapp" | "calls" | "voicemail" | "notes" | "contacts";
+
+export type IphoneMessageThread = {
+	id: string,
+	source: IphoneMessageSource,
+	title: string,
+	handle: string,
+	snippet: string,
+	lastAt: number,
+	messageCount: number,
+	attachmentCount: number,
+};
+
+export type IphoneMessagesOverview = {
+	snapshotId: string,
+	snapshotAt: number,
+	encrypted: boolean,
+	counts: { [key in string]: number },
+	/**
+	 *  Per-source read/decrypt/parse errors (`imessage`, `whatsapp`, `calls`, `voicemail`, `notes`)
+	 *  so unreadable or missing-WAL sources are clearly distinguished from empty sources.
+	 */
+	sourceErrors: { [key in string]: string },
+	threads: IphoneMessageThread[],
+	calls: IphoneCallRecord[],
+	voicemails: IphoneVoicemailItem[],
+	notes: IphoneNoteItem[],
+};
+
+export type IphoneNoteItem = {
+	id: string,
+	title: string,
+	snippet: string,
+	updatedAt: number,
+	folder: string,
+};
+
+export type IphoneOverview = {
+	device: IphoneDeviceSummary,
+	battery: IphoneBatteryHealth | null,
+	batteryHistory: IphoneBatteryPoint[],
+	storage: IphoneStorageSegment[],
+	posture: IphonePostureItem[],
+	backupRepoPath: string,
+	backupRepoOnline: boolean,
+	backupRepoFreeBytes: number,
+};
+
+export type IphonePhotoArchiveSummary = {
+	destDir: string,
+	totalCount: number,
+	unarchivedCount: number,
+	unarchivedBytes: number,
+	icloudOnlyCount: number,
+	videoCount: number,
+	liveCount: number,
+	icloudPhotosEnabled: boolean | null,
+	items: IphonePhotoItem[],
+};
+
+export type IphonePhotoExportMode = "keep_originals" | "convert_jpg";
+
+export type IphonePhotoExportResult = {
+	exportedCount: number,
+	skippedExisting: number,
+	skippedIcloudOnly: number,
+	failedCount: number,
+	exportedBytes: number,
+	destDir: string,
+	checklistPath: string | null,
+	failedFiles: string[],
+};
+
+export type IphonePhotoItem = {
+	id: string,
+	remotePath: string,
+	filename: string,
+	kind: IphonePhotoKind,
+	sizeBytes: number,
+	capturedAt: number,
+	archived: boolean,
+	icloudOnly: boolean,
+	hasEditPair: boolean,
+	width: number,
+	height: number,
+};
+
+export type IphonePhotoKind = "photo" | "live_photo" | "video" | "pro_raw" | "screenshot";
+
+export type IphonePortForward = {
+	id: string,
+	udid: string,
+	label: string,
+	localPort: number,
+	devicePort: number,
+	enabled: boolean,
+	active: boolean,
+};
+
+export type IphonePostureItem = {
+	id: string,
+	state: IphonePostureState,
+	count: number,
+	backupAt: number | null,
+	detail: string | null,
+};
+
+export type IphonePostureState = "ok" | "warn" | "info" | "unknown";
+
+export type IphoneProgress = {
+	op: string,
+	phase: string,
+	percent: number | null,
+	detail: string,
+	protocolCmd: string,
+	done: boolean,
+};
+
+export type IphoneProgressEvent = IphoneProgress;
+
+export type IphoneRingtoneBuildResult = {
+	m4rPath: string,
+	name: string,
+	durationSecs: number | null,
+	writtenToDevice: boolean,
+	fallbackReason: string | null,
+};
+
+export type IphoneSandboxFile = {
+	name: string,
+	relativePath: string,
+	isDir: boolean,
+	sizeBytes: number,
+	modifiedAt: number | null,
+};
+
+export type IphoneStorageSegment = {
+	key: string,
+	bytes: number,
+};
+
+export type IphoneSyslogEntry = {
+	timestamp: number,
+	process: string,
+	level: IphoneLogLevel,
+	message: string,
+};
+
+export type IphoneUsbSpeed = "usb2" | "usb2_slow" | "usb3_fast" | "wifi" | "unknown";
+
+export type IphoneVoicemailItem = {
+	id: string,
+	sender: string,
+	recordedAt: number,
+	durationSecs: number,
+	filename: string,
+	sizeBytes: number,
+};
+
 export type ItemCategory = "app" | "app_data" | "caches" | "preferences" | "logs" | "background" | "cli" | "plugins" | "receipts";
 
 export type Kind = "cask" | "formula" | "link";
@@ -2328,6 +2751,10 @@ export type Settings = {
 	monitorResidentIntro: boolean,
 	monitorMenuBarIntro: boolean,
 	fanLastManual: { [key in number]: number } | null,
+	iphoneBackupRoot: string | null,
+	iphonePhotoExportDir: string | null,
+	iphoneRecoveryDir: string | null,
+	iphoneBackupEncrypted: boolean,
 };
 
 export type SignatureInfo = {

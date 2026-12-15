@@ -41,10 +41,11 @@ describe('AppShell', () => {
       '/rankings',
       '/collections',
       '/recent',
-      // Tools: Scan for Viruses, then the app firewall right below it, then Monitor.
+      // Tools: Scan for Viruses, then the app firewall right below it, then Monitor and iPhone Manager.
       '/security',
       '/firewall',
       '/monitor',
+      '/iphone',
       '/installed',
       '/updates',
       '/cleanup',

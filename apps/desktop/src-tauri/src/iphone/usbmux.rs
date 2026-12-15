@@ -1,0 +1,517 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Pure-Rust `/var/run/usbmuxd` binary/plist protocol client, USB 2.0 slow-cable diagnostics,
+//! and arg-array-only lockdown/device service helpers (never invokes a shell).
+
+use crate::{AppError, iphone::types::*};
+use std::{
+    collections::HashMap,
+    io::{Read, Write},
+    os::unix::net::UnixStream,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
+
+pub const USBMUXD_SOCKET: &str = "/var/run/usbmuxd";
+pub const HELPER_TIMEOUT_DEFAULT: Duration = Duration::from_secs(25);
+pub const HELPER_TIMEOUT_TRANSFER: Duration = Duration::from_secs(600);
+pub const HELPER_TIMEOUT_BACKUP: Duration = Duration::from_secs(3600);
+const USBMUX_VERSION_PLIST: u32 = 1;
+const USBMUX_MESSAGE_PLIST: u32 = 8;
+
+/// Raw device record returned by macOS `/var/run/usbmuxd` `ListDevices`.
+#[derive(Debug, Clone)]
+pub struct UsbmuxDevice {
+    pub device_id: u32,
+    pub serial_number: String,
+    pub connection_type: String,
+    pub connection_speed: Option<u32>,
+    pub product_id: Option<u32>,
+}
+
+/// Encode a `usbmuxd` v1 XML-plist framed packet (`length`, `version`, `msg_type`, `tag`, `payload`).
+pub fn encode_usbmux_plist_packet(tag: u32, payload: &plist::Value) -> Result<Vec<u8>, AppError> {
+    let mut xml = Vec::new();
+    plist::to_writer_xml(&mut xml, payload).map_err(|e| {
+        AppError::new("E_INVALID_ARG", "usbmux_plist_encode").with_detail(e.to_string())
+    })?;
+    let total_len = (16 + xml.len()) as u32;
+    let mut frame = Vec::with_capacity(total_len as usize);
+    frame.extend_from_slice(&total_len.to_le_bytes());
+    frame.extend_from_slice(&USBMUX_VERSION_PLIST.to_le_bytes());
+    frame.extend_from_slice(&USBMUX_MESSAGE_PLIST.to_le_bytes());
+    frame.extend_from_slice(&tag.to_le_bytes());
+    frame.extend_from_slice(&xml);
+    Ok(frame)
+}
+
+/// Decode a `usbmuxd` v1 XML-plist framed response from a stream.
+pub fn read_usbmux_plist_packet<R: Read>(reader: &mut R) -> Result<(u32, plist::Value), AppError> {
+    let mut header = [0u8; 16];
+    reader.read_exact(&mut header)?;
+    let total_len = u32::from_le_bytes([header[0], header[1], header[2], header[3]]) as usize;
+    let tag = u32::from_le_bytes([header[12], header[13], header[14], header[15]]);
+    if !(16..=8 * 1024 * 1024).contains(&total_len) {
+        return Err(AppError::new("E_INVALID_ARG", "usbmux_packet_size"));
+    }
+    let mut body = vec![0u8; total_len - 16];
+    reader.read_exact(&mut body)?;
+    let value = plist::from_bytes(&body).map_err(|e| {
+        AppError::new("E_INVALID_ARG", "usbmux_plist_decode").with_detail(e.to_string())
+    })?;
+    Ok((tag, value))
+}
+
+/// Encode an Apple `lockdownd` / service 4-byte big-endian length-prefixed plist frame.
+pub fn encode_lockdown_packet(payload: &plist::Value) -> Result<Vec<u8>, AppError> {
+    let mut xml = Vec::new();
+    plist::to_writer_xml(&mut xml, payload).map_err(|e| {
+        AppError::new("E_INVALID_ARG", "lockdown_encode").with_detail(e.to_string())
+    })?;
+    let mut out = Vec::with_capacity(4 + xml.len());
+    out.extend_from_slice(&(xml.len() as u32).to_be_bytes());
+    out.extend_from_slice(&xml);
+    Ok(out)
+}
+
+pub fn decode_lockdown_packet<R: Read>(reader: &mut R) -> Result<plist::Value, AppError> {
+    let mut len_buf = [0u8; 4];
+    reader.read_exact(&mut len_buf)?;
+    let len = u32::from_be_bytes(len_buf) as usize;
+    if len == 0 || len > 16 * 1024 * 1024 {
+        return Err(AppError::new("E_INVALID_ARG", "lockdown_packet_size"));
+    }
+    let mut body = vec![0u8; len];
+    reader.read_exact(&mut body)?;
+    plist::from_bytes(&body)
+        .map_err(|e| AppError::new("E_INVALID_ARG", "lockdown_decode").with_detail(e.to_string()))
+}
+
+/// Query macOS `/var/run/usbmuxd` directly for attached USB and paired Wi-Fi iOS devices.
+pub fn list_usbmux_devices() -> Result<Vec<UsbmuxDevice>, AppError> {
+    if !Path::new(USBMUXD_SOCKET).exists() {
+        return Ok(Vec::new());
+    }
+    let mut stream = UnixStream::connect(USBMUXD_SOCKET)?;
+    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+
+    let mut req = plist::Dictionary::new();
+    req.insert(
+        "MessageType".into(),
+        plist::Value::String("ListDevices".into()),
+    );
+    req.insert("ProgName".into(), plist::Value::String("OpenNavo".into()));
+    req.insert(
+        "ClientVersionString".into(),
+        plist::Value::String("1.0".into()),
+    );
+
+    let frame = encode_usbmux_plist_packet(1, &plist::Value::Dictionary(req))?;
+    stream.write_all(&frame)?;
+    let (_, resp) = read_usbmux_plist_packet(&mut stream)?;
+
+    let mut devices = Vec::new();
+    if let Some(list) = resp
+        .as_dictionary()
+        .and_then(|d| d.get("DeviceList"))
+        .and_then(|v| v.as_array())
+    {
+        for entry in list {
+            let Some(dict) = entry.as_dictionary() else {
+                continue;
+            };
+            let device_id = dict
+                .get("DeviceID")
+                .and_then(|v| v.as_unsigned_integer())
+                .unwrap_or(0) as u32;
+            let Some(props) = dict.get("Properties").and_then(|v| v.as_dictionary()) else {
+                continue;
+            };
+            let Some(serial) = props.get("SerialNumber").and_then(|v| v.as_string()) else {
+                continue;
+            };
+            let connection_type = props
+                .get("ConnectionType")
+                .and_then(|v| v.as_string())
+                .unwrap_or("USB")
+                .to_owned();
+            let connection_speed = props
+                .get("ConnectionSpeed")
+                .and_then(|v| v.as_unsigned_integer())
+                .map(|bps| (bps / 1_000_000) as u32);
+            let product_id = props
+                .get("ProductID")
+                .and_then(|v| v.as_unsigned_integer())
+                .map(|p| p as u32);
+            devices.push(UsbmuxDevice {
+                device_id,
+                serial_number: serial.to_owned(),
+                connection_type,
+                connection_speed,
+                product_id,
+            });
+        }
+    }
+    Ok(devices)
+}
+
+/// Request a pair record through `usbmuxd` (`ReadPairRecord`) — requires zero root permissions.
+pub fn has_pair_record(udid: &str) -> bool {
+    let Ok(mut stream) = UnixStream::connect(USBMUXD_SOCKET) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+    let mut req = plist::Dictionary::new();
+    req.insert(
+        "MessageType".into(),
+        plist::Value::String("ReadPairRecord".into()),
+    );
+    req.insert("PairRecordID".into(), plist::Value::String(udid.to_owned()));
+    req.insert("ProgName".into(), plist::Value::String("OpenNavo".into()));
+    let Ok(frame) = encode_usbmux_plist_packet(2, &plist::Value::Dictionary(req)) else {
+        return false;
+    };
+    if stream.write_all(&frame).is_err() {
+        return false;
+    }
+    read_usbmux_plist_packet(&mut stream)
+        .ok()
+        .and_then(|(_, v)| {
+            v.as_dictionary()
+                .and_then(|d| d.get("PairRecordData"))
+                .and_then(|b| b.as_data())
+                .map(|b| !b.is_empty())
+        })
+        .unwrap_or(false)
+}
+
+/// Connect through `usbmuxd` to a TCP port on an attached device (e.g. `62078` for `lockdownd` or
+/// custom ports for `iproxy`). Port is transmitted in network byte order (`u16::to_be`).
+pub fn connect_usbmux_port(device_id: u32, device_port: u16) -> Result<UnixStream, AppError> {
+    let mut stream = UnixStream::connect(USBMUXD_SOCKET)?;
+    stream.set_read_timeout(Some(Duration::from_secs(4)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(4)))?;
+
+    let mut req = plist::Dictionary::new();
+    req.insert("MessageType".into(), plist::Value::String("Connect".into()));
+    req.insert(
+        "DeviceID".into(),
+        plist::Value::Integer(i64::from(device_id).into()),
+    );
+    req.insert(
+        "PortNumber".into(),
+        plist::Value::Integer(i64::from(device_port.to_be()).into()),
+    );
+    req.insert("ProgName".into(), plist::Value::String("OpenNavo".into()));
+
+    let frame = encode_usbmux_plist_packet(3, &plist::Value::Dictionary(req))?;
+    stream.write_all(&frame)?;
+    let (_, resp) = read_usbmux_plist_packet(&mut stream)?;
+    let code = resp
+        .as_dictionary()
+        .and_then(|d| d.get("Number"))
+        .and_then(|v| v.as_unsigned_integer())
+        .unwrap_or(1);
+    if code != 0 {
+        return Err(AppError::new("E_IPHONE_PROTOCOL", "usbmux_connect_failed")
+            .with_detail(format!("{code}")));
+    }
+    // Clear handshake timeouts so long-lived streams (e.g. TCP port forwarding) never drop after 4s.
+    let _ = stream.set_read_timeout(None);
+    let _ = stream.set_write_timeout(None);
+    Ok(stream)
+}
+
+/// Query unencrypted basic lockdown values (`DeviceName`, `ProductType`, `ProductVersion`, `BuildVersion`)
+/// directly over `/var/run/usbmuxd` -> port `62078` (works even before TLS session upgrade!).
+pub fn query_basic_lockdown(device_id: u32) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    let Ok(mut stream) = connect_usbmux_port(device_id, 62078) else {
+        return out;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(4)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(4)));
+    let mut req = plist::Dictionary::new();
+    req.insert("Request".into(), plist::Value::String("GetValue".into()));
+    req.insert("Label".into(), plist::Value::String("OpenNavo".into()));
+    let Ok(frame) = encode_lockdown_packet(&plist::Value::Dictionary(req)) else {
+        return out;
+    };
+    if stream.write_all(&frame).is_err() {
+        return out;
+    }
+    if let Ok(resp) = decode_lockdown_packet(&mut stream)
+        && let Some(vals) = resp
+            .as_dictionary()
+            .and_then(|d| d.get("Value"))
+            .and_then(|v| v.as_dictionary())
+    {
+        for (k, v) in vals {
+            if let Some(s) = v.as_string() {
+                out.insert(k.clone(), s.to_owned());
+            }
+        }
+    }
+    out
+}
+
+/// Map Apple `ProductType` identifiers to human-readable model name, chip, and USB 3 (10 Gbps) capability.
+pub fn model_specs(product_type: &str) -> (&'static str, &'static str, bool) {
+    match product_type {
+        "iPhone17,1" => ("iPhone 16 Pro", "A18 Pro", true),
+        "iPhone17,2" => ("iPhone 16 Pro Max", "A18 Pro", true),
+        "iPhone17,3" => ("iPhone 16", "A18", false),
+        "iPhone17,4" => ("iPhone 16 Plus", "A18", false),
+        "iPhone17,5" => ("iPhone 16e", "A18", false),
+        "iPhone16,1" => ("iPhone 15 Pro", "A17 Pro", true),
+        "iPhone16,2" => ("iPhone 15 Pro Max", "A17 Pro", true),
+        "iPhone15,4" => ("iPhone 15", "A16 Bionic", false),
+        "iPhone15,5" => ("iPhone 15 Plus", "A16 Bionic", false),
+        "iPhone15,2" => ("iPhone 14 Pro", "A16 Bionic", false),
+        "iPhone15,3" => ("iPhone 14 Pro Max", "A16 Bionic", false),
+        "iPad16,1" | "iPad16,2" => ("iPad mini (A17 Pro)", "A17 Pro", true),
+        "iPad16,3" | "iPad16,4" | "iPad16,5" | "iPad16,6" => ("iPad Pro (M4)", "Apple M4", true),
+        _ if product_type.starts_with("iPad") => ("iPad", "Apple Silicon", false),
+        _ => ("iPhone", "Apple Silicon", false),
+    }
+}
+
+/// Determine USB link speed honestly:
+/// - `>= 5000 Mbps` -> `Usb3Fast`
+/// - `<= 480 Mbps` on a USB-3-capable device -> `Usb2Slow` (bottlenecked cable)
+/// - `<= 480 Mbps` (or other < 5000 Mbps) on a USB 2.0 device -> `Usb2` (NEVER `Usb3Fast`!)
+pub fn classify_usb_speed(
+    connection: IphoneConnectionKind,
+    speed_mbps: Option<u32>,
+    supports_usb3: bool,
+) -> IphoneUsbSpeed {
+    match connection {
+        IphoneConnectionKind::Wifi => IphoneUsbSpeed::Wifi,
+        IphoneConnectionKind::OfflineBackup => IphoneUsbSpeed::Unknown,
+        IphoneConnectionKind::Usb => match speed_mbps {
+            Some(mbps) if mbps >= 5_000 => IphoneUsbSpeed::Usb3Fast,
+            Some(mbps) if mbps <= 480 && supports_usb3 => IphoneUsbSpeed::Usb2Slow,
+            Some(_) => IphoneUsbSpeed::Usb2,
+            None => IphoneUsbSpeed::Unknown,
+        },
+    }
+}
+
+/// Locate an optional Homebrew/system helper executable in fixed safe search paths (never via shell).
+pub fn find_safe_tool(name: &str) -> Option<PathBuf> {
+    if !name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return None;
+    }
+    for dir in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"] {
+        let p = Path::new(dir).join(name);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// Raw stdout/stderr/status returned by a fixed-argument helper process.
+#[derive(Debug, Clone)]
+pub struct HelperOutput {
+    pub stdout: String,
+    pub stderr: String,
+    pub success: bool,
+}
+
+/// Build standard libimobiledevice CLI args (`-u <udid>` + optional `-n` for Wi-Fi network devices).
+pub fn device_helper_args<'a>(udid: &'a str, network: bool, tail: &[&'a str]) -> Vec<&'a str> {
+    let mut args = Vec::with_capacity(tail.len() + 3);
+    args.push("-u");
+    args.push(udid);
+    if network {
+        args.push("-n");
+    }
+    args.extend_from_slice(tail);
+    args
+}
+
+fn run_command_with_timeout(
+    mut cmd: Command,
+    tool: &str,
+    timeout: Duration,
+) -> Result<HelperOutput, AppError> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn()?;
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+
+    let stdout_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = stdout_pipe {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let stderr_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = stderr_pipe {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    });
+
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = stdout_handle.join();
+            let _ = stderr_handle.join();
+            return Err(AppError::new("E_TIMEOUT", format!("tool_timeout:{tool}")));
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    };
+
+    let stdout_bytes = stdout_handle.join().unwrap_or_default();
+    let stderr_bytes = stderr_handle.join().unwrap_or_default();
+    Ok(HelperOutput {
+        stdout: String::from_utf8_lossy(&stdout_bytes).into_owned(),
+        stderr: String::from_utf8_lossy(&stderr_bytes).into_owned(),
+        success: status.success(),
+    })
+}
+
+/// Run a safe fixed-argument helper tool (no shell) with an explicit timeout.
+pub fn run_helper_output_with_timeout(
+    tool: &str,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<HelperOutput, AppError> {
+    let bin = find_safe_tool(tool)
+        .ok_or_else(|| AppError::new("E_NOT_FOUND", format!("tool_missing:{tool}")))?;
+    let mut cmd = Command::new(bin);
+    cmd.args(args);
+    run_command_with_timeout(cmd, tool, timeout)
+}
+
+/// Run a safe fixed-argument helper tool (no shell) with the default probe/list timeout.
+pub fn run_helper_output(tool: &str, args: &[&str]) -> Result<HelperOutput, AppError> {
+    run_helper_output_with_timeout(tool, args, HELPER_TIMEOUT_DEFAULT)
+}
+
+/// Run a safe fixed-argument helper tool (no shell) with an explicit timeout and return stdout on success.
+pub fn run_helper_arg_array_with_timeout(
+    tool: &str,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<String, AppError> {
+    let out = run_helper_output_with_timeout(tool, args, timeout)?;
+    if !out.success {
+        let detail = if out.stderr.trim().is_empty() {
+            out.stdout.trim().to_owned()
+        } else {
+            out.stderr.trim().to_owned()
+        };
+        return Err(AppError::new("E_IPHONE_PROTOCOL", tool).with_detail(detail));
+    }
+    Ok(out.stdout)
+}
+
+/// Run a safe fixed-argument helper tool (no shell) and return stdout when it succeeds.
+pub fn run_helper_arg_array(tool: &str, args: &[&str]) -> Result<String, AppError> {
+    run_helper_arg_array_with_timeout(tool, args, HELPER_TIMEOUT_DEFAULT)
+}
+
+/// Validate a UDID string before passing it to any socket protocol or helper argument array.
+pub fn validate_udid(udid: &str) -> Result<(), AppError> {
+    let valid = !udid.is_empty()
+        && udid.len() <= 64
+        && udid.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+    if !valid {
+        return Err(AppError::new("E_INVALID_ARG", "invalid_udid"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn usbmux_and_lockdown_packet_roundtrip() {
+        let mut dict = plist::Dictionary::new();
+        dict.insert(
+            "MessageType".into(),
+            plist::Value::String("ListDevices".into()),
+        );
+        let value = plist::Value::Dictionary(dict);
+
+        let frame = encode_usbmux_plist_packet(42, &value).unwrap();
+        let (tag, decoded) = read_usbmux_plist_packet(&mut Cursor::new(frame)).unwrap();
+        assert_eq!(tag, 42);
+        assert_eq!(
+            decoded
+                .as_dictionary()
+                .and_then(|d| d.get("MessageType"))
+                .and_then(|v| v.as_string()),
+            Some("ListDevices")
+        );
+
+        let lframe = encode_lockdown_packet(&value).unwrap();
+        let ldecoded = decode_lockdown_packet(&mut Cursor::new(lframe)).unwrap();
+        assert_eq!(ldecoded, value);
+    }
+
+    #[test]
+    fn usb2_slow_cable_detection_flags_pro_models() {
+        let (name, chip, usb3) = model_specs("iPhone17,1");
+        assert_eq!(name, "iPhone 16 Pro");
+        assert_eq!(chip, "A18 Pro");
+        assert!(usb3);
+        assert_eq!(
+            classify_usb_speed(IphoneConnectionKind::Usb, Some(480), usb3),
+            IphoneUsbSpeed::Usb2Slow
+        );
+        assert_eq!(
+            classify_usb_speed(IphoneConnectionKind::Usb, Some(10_000), usb3),
+            IphoneUsbSpeed::Usb3Fast
+        );
+        // Non-Pro USB 2.0 device at 480 Mbps must classify as Usb2, never Usb3Fast!
+        let (_, _, non_pro_usb3) = model_specs("iPhone17,3");
+        assert!(!non_pro_usb3);
+        assert_eq!(
+            classify_usb_speed(IphoneConnectionKind::Usb, Some(480), non_pro_usb3),
+            IphoneUsbSpeed::Usb2
+        );
+        assert_eq!(
+            classify_usb_speed(IphoneConnectionKind::Usb, None, non_pro_usb3),
+            IphoneUsbSpeed::Unknown
+        );
+    }
+
+    #[test]
+    fn udid_validation_rejects_shell_metacharacters() {
+        assert!(validate_udid("00008140-001A2B3C4D5E6F00").is_ok());
+        assert!(validate_udid("abc; rm -rf /").is_err());
+        assert!(validate_udid("../etc/passwd").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_command_with_timeout_kills_hung_process_and_returns_e_timeout() {
+        let mut cmd = Command::new("/bin/sleep");
+        cmd.arg("5");
+        let start = Instant::now();
+        let err = run_command_with_timeout(cmd, "sleep", Duration::from_millis(120)).unwrap_err();
+        assert_eq!(err.code, "E_TIMEOUT");
+        assert_eq!(err.message, "tool_timeout:sleep");
+        assert!(start.elapsed() < Duration::from_secs(2));
+    }
+}

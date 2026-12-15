@@ -13,6 +13,7 @@ import { useMasStore } from './mas';
 import { useLinksStore } from './links';
 import { useDownloadsStore } from './downloads';
 import { useMonitorStore } from './monitor';
+import { useIphoneStore } from './iphone';
 import { useEnvStore } from './env';
 import { useLibraryStore } from './library';
 import { useLocalAppsStore } from './localApps';
@@ -28,6 +29,7 @@ import { useUpdatesStore } from './updates';
 export {
   useCatalogStore,
   useEnvStore,
+  useIphoneStore,
   useLibraryStore,
   useLocalAppsStore,
   usePermissionPromptStore,
@@ -123,6 +125,7 @@ export function startLocalState() {
     const uninstall = useUninstallStore();
     const cleanup = useCleanupStore();
     const monitor = useMonitorStore();
+    const iphone = useIphoneStore();
     const security = useSecurityStore();
     const firewall = useFirewallStore();
     const updates = useUpdatesStore();
@@ -264,6 +267,7 @@ export function startLocalState() {
       ),
       register(events.monitorSample.listen(event => monitor.applySample(event.payload))),
       register(events.fanChanged.listen(event => monitor.applyFanChange(event.payload))),
+      register(events.iphoneProgress.listen(event => iphone.pushProgress(event.payload))),
       register(events.securityChanged.listen(event => security.changed(event.payload))),
       register(events.avProgress.listen(event => avProgressBatch.push(event.payload))),
       register(
@@ -381,6 +385,7 @@ export function startLocalState() {
       permissions.refresh(),
       cleanup.loadSummary(),
       cleanup.loadRules(),
+      iphone.refreshDevices(),
       security.loadOverview(),
       // The sidebar counts connections waiting for an answer.
       firewall.loadStatus().then(() => (firewall.installed ? firewall.loadAlerts() : undefined))

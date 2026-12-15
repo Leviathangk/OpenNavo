@@ -10,6 +10,7 @@ import { refreshPage } from '@/composables/usePageRefresh';
 import { useCleanupStore } from '@/stores/cleanup';
 import { useSecurityStore } from '@/stores/security';
 import { useFirewallStore } from '@/stores/firewall';
+import { useIphoneStore } from '@/stores/iphone';
 import { useLibraryStore, useLocalAppsStore, useUpdatesStore } from '@/stores';
 
 // Use shared @opennavo/ui OnSidebar (ADR-017); provide desktop groups and local counts here.
@@ -57,6 +58,19 @@ const firewallItem = computed<Partial<OnSidebarItem>>(() => {
   return pending ? { badge: pending, badgeLabel: t('nav.firewallBadge', { count: pending }, { plural: pending }) } : {};
 });
 
+// iPhone Manager: shows direct-reclaimable bytes when connected, or a live dot when waiting for Trust.
+const iphone = useIphoneStore();
+const iphoneItem = computed<Partial<OnSidebarItem>>(() => {
+  const dev = iphone.activeDevice;
+  if (!dev) return {};
+  if (dev.state === 'needs_trust') {
+    return { dot: true, badgeLabel: t('nav.iphoneTrustBadge') };
+  }
+  return iphone.directReclaimableBytes
+    ? { meta: formatBytes(iphone.directReclaimableBytes, { locale: appLocale.value }) }
+    : {};
+});
+
 const item = (name: string, icon: string, label: string, extra: Partial<OnSidebarItem> = {}): OnSidebarItem => ({
   key: name,
   label,
@@ -86,7 +100,8 @@ const groups = computed<OnSidebarGroup[]>(() => [
     items: [
       item('security', 'lucide:shield-check', t('nav.security'), securityItem.value),
       item('firewall', 'lucide:brick-wall-fire', t('nav.firewall'), firewallItem.value),
-      item('monitor', 'lucide:activity', t('nav.monitor'))
+      item('monitor', 'lucide:activity', t('nav.monitor')),
+      item('iphone', 'lucide:smartphone', t('nav.iphone'), iphoneItem.value)
     ]
   },
   {

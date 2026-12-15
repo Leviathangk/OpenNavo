@@ -117,6 +117,12 @@ export const stubRoutes: RouteRecordRaw[] = [
     meta: { nav: 'monitor' }
   },
   {
+    path: '/iphone/:tab?',
+    name: 'iphone',
+    component: stub('iPhone 管家页'),
+    meta: { nav: 'iphone' }
+  },
+  {
     path: '/security/:tab?',
     name: 'security',
     components: { default: stub('安全防护页'), rail: stub('病毒库') },

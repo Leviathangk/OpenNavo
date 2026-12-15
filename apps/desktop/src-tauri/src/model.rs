@@ -663,6 +663,10 @@ pub struct Settings {
     pub monitor_resident_intro: bool,
     pub monitor_menu_bar_intro: bool,
     pub fan_last_manual: Option<std::collections::BTreeMap<u32, u32>>,
+    pub iphone_backup_root: Option<String>,
+    pub iphone_photo_export_dir: Option<String>,
+    pub iphone_recovery_dir: Option<String>,
+    pub iphone_backup_encrypted: bool,
 }
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -722,6 +726,10 @@ struct SettingsInput {
     pub monitor_resident_intro: bool,
     pub monitor_menu_bar_intro: bool,
     pub fan_last_manual: Option<std::collections::BTreeMap<u32, u32>>,
+    pub iphone_backup_root: Option<String>,
+    pub iphone_photo_export_dir: Option<String>,
+    pub iphone_recovery_dir: Option<String>,
+    pub iphone_backup_encrypted: bool,
 }
 
 impl Default for SettingsInput {
@@ -779,6 +787,10 @@ impl Default for SettingsInput {
             monitor_resident_intro: value.monitor_resident_intro,
             monitor_menu_bar_intro: value.monitor_menu_bar_intro,
             fan_last_manual: value.fan_last_manual,
+            iphone_backup_root: value.iphone_backup_root,
+            iphone_photo_export_dir: value.iphone_photo_export_dir,
+            iphone_recovery_dir: value.iphone_recovery_dir,
+            iphone_backup_encrypted: value.iphone_backup_encrypted,
         }
     }
 }
@@ -845,6 +857,10 @@ impl From<SettingsInput> for Settings {
             monitor_resident_intro: value.monitor_resident_intro,
             monitor_menu_bar_intro: value.monitor_menu_bar_intro,
             fan_last_manual: value.fan_last_manual,
+            iphone_backup_root: value.iphone_backup_root,
+            iphone_photo_export_dir: value.iphone_photo_export_dir,
+            iphone_recovery_dir: value.iphone_recovery_dir,
+            iphone_backup_encrypted: value.iphone_backup_encrypted,
         }
     }
 }
@@ -1109,6 +1125,10 @@ impl Default for Settings {
             monitor_resident_intro: false,
             monitor_menu_bar_intro: false,
             fan_last_manual: None,
+            iphone_backup_root: None,
+            iphone_photo_export_dir: None,
+            iphone_recovery_dir: None,
+            iphone_backup_encrypted: true,
             cleanup_project_roots: ["~/Projects", "~/Developer", "~/code", "~/GitHub", "~/dev"]
                 .into_iter()
                 .map(str::to_owned)

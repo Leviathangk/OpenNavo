@@ -45,6 +45,7 @@ import { createCleanupMock } from './mock-data/cleanup';
 import { createMonitorMock } from './mock-data/monitor';
 import { createWebappsMock } from './mock-data/webapps';
 import { createUninstallMock } from './mock-data/uninstall';
+import { createIphoneMock } from './mock-data/iphone';
 import { createMockScheduler } from './mock-data/scheduler';
 import type { MockFailure, MockState } from './mock-data/runner';
 
@@ -252,7 +253,11 @@ function defaultSettings(): AppSettings {
     monitorResidentConfigured: true,
     monitorResidentIntro: true,
     monitorMenuBarIntro: false,
-    fanLastManual: null
+    fanLastManual: null,
+    iphoneBackupRoot: null,
+    iphonePhotoExportDir: null,
+    iphoneRecoveryDir: null,
+    iphoneBackupEncrypted: true
   };
 }
 
@@ -800,6 +805,7 @@ export function installMockIpc(
   security = securityMock;
   const firewall = createFirewallMock({ flags, tickMs: options.tickMs ?? 250 });
   currentFirewall = firewall;
+  const iphone = createIphoneMock({ flags, settings: () => settings });
   // Reinstalling the simulator must not let the previous session emit into the new stores.
   stopPreviousMock = () => {
     runner.stop();
@@ -860,6 +866,7 @@ export function installMockIpc(
     ...appStore.handlers,
     ...securityMock.handlers,
     ...firewall.handlers,
+    ...iphone,
     // Clean tasks keep their own Trash manifests; everything else is an uninstall or leftovers task.
     uninstall_restore: args =>
       cleanupMock.restore(args.taskId as string) ?? uninstall?.handlers.uninstall_restore?.(args),

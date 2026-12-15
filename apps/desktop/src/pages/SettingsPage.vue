@@ -19,6 +19,7 @@ import CleanupSettings from '@/components/settings/CleanupSettings.vue';
 import SecuritySettings from '@/components/settings/SecuritySettings.vue';
 import LocalMcpSettings from '@/components/settings/LocalMcpSettings.vue';
 import MonitorSettings from '@/components/settings/MonitorSettings.vue';
+import IphoneSettings from '@/components/settings/IphoneSettings.vue';
 import MirrorSettings from '@/components/settings/MirrorSettings.vue';
 import AppUpdater from '@/components/settings/AppUpdater.vue';
 import SettingRow from '@/components/settings/SettingRow.vue';
@@ -43,6 +44,7 @@ type Section =
   | 'appstore'
   | 'cleanup'
   | 'monitor'
+  | 'iphone'
   | 'security'
   | 'mcp'
   | 'privacy'
@@ -95,6 +97,7 @@ const sections: Section[] = [
   'appstore',
   'cleanup',
   'monitor',
+  'iphone',
   'security',
   'mcp',
   'privacy',
@@ -406,6 +409,8 @@ onMounted(async () => {
         <PermissionGate v-else-if="section === 'monitor'" feature="monitor" variant="section"
           ><MonitorSettings
         /></PermissionGate>
+
+        <IphoneSettings v-else-if="section === 'iphone'" />
 
         <PermissionGate v-else-if="section === 'security'" feature="security" variant="section"
           ><SecuritySettings

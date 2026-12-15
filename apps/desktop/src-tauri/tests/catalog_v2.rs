@@ -238,7 +238,7 @@ fn v1_sqlite_migration_preserves_history_queue_and_cached_texts() {
         .unwrap();
     drop(connection);
     let db = Database::open(&path).unwrap();
-    assert_eq!(db.meta("schema_version").unwrap().as_deref(), Some("7"));
+    assert_eq!(db.meta("schema_version").unwrap().as_deref(), Some("8"));
     assert_eq!(db.tasks().unwrap().len(), 2);
     assert_eq!(db.tasks().unwrap()[0].id, "task");
     assert_eq!(db.tasks().unwrap()[1].state, TaskState::Queued);

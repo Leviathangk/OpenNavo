@@ -78,7 +78,8 @@ describe('Place in the app', () => {
     expect(tools.findAll('a').map(link => link.find('span.truncate').text())).toEqual([
       '扫描病毒',
       '应用防火墙',
-      '电脑监控'
+      '电脑监控',
+      'iPhone 管家'
     ]);
     const link = tools.findAll('a').find(item => item.text().startsWith('应用防火墙'))!;
     expect(link.attributes('href')).toContain('/firewall');

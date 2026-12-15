@@ -53,7 +53,7 @@ impl Database {
         } else {
             0
         };
-        if version > 7 {
+        if version > 8 {
             return Err(AppError::new("E_UNKNOWN", "newer_database_schema"));
         }
         if version == 0 {
@@ -99,6 +99,12 @@ impl Database {
             let tx = connection.transaction()?;
             tx.execute_batch(include_str!("../migrations/007_security.sql"))?;
             tx.execute("INSERT INTO meta(key,value) VALUES('schema_version','7') ON CONFLICT(key) DO UPDATE SET value='7'", [])?;
+            tx.commit()?;
+        }
+        if version < 8 {
+            let tx = connection.transaction()?;
+            tx.execute_batch(include_str!("../migrations/008_iphone.sql"))?;
+            tx.execute("INSERT INTO meta(key,value) VALUES('schema_version','8') ON CONFLICT(key) DO UPDATE SET value='8'", [])?;
             tx.commit()?;
         }
         // Idempotent performance indexes that preserve schema_version = 7 compatibility.
