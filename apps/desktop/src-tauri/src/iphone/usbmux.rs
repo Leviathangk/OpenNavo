@@ -156,11 +156,19 @@ pub fn list_usbmux_devices() -> Result<Vec<UsbmuxDevice>, AppError> {
     Ok(devices)
 }
 
-/// Request a pair record through `usbmuxd` (`ReadPairRecord`) — requires zero root permissions.
-pub fn has_pair_record(udid: &str) -> bool {
-    let Ok(mut stream) = UnixStream::connect(USBMUXD_SOCKET) else {
-        return false;
-    };
+/// Parsed pair record returned by `/var/run/usbmuxd` `ReadPairRecord`.
+#[derive(Clone)]
+pub struct PairRecord {
+    pub host_id: String,
+    pub system_buid: String,
+    pub host_certificate: Vec<u8>,
+    pub host_private_key: Vec<u8>,
+    pub device_certificate: Vec<u8>,
+}
+
+/// Request and decode a pair record through `usbmuxd` (`ReadPairRecord`) — requires zero root permissions.
+pub fn read_pair_record(udid: &str) -> Option<PairRecord> {
+    let mut stream = UnixStream::connect(USBMUXD_SOCKET).ok()?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
     let mut req = plist::Dictionary::new();
@@ -170,21 +178,353 @@ pub fn has_pair_record(udid: &str) -> bool {
     );
     req.insert("PairRecordID".into(), plist::Value::String(udid.to_owned()));
     req.insert("ProgName".into(), plist::Value::String("OpenNavo".into()));
-    let Ok(frame) = encode_usbmux_plist_packet(2, &plist::Value::Dictionary(req)) else {
-        return false;
-    };
-    if stream.write_all(&frame).is_err() {
-        return false;
+    let frame = encode_usbmux_plist_packet(2, &plist::Value::Dictionary(req)).ok()?;
+    stream.write_all(&frame).ok()?;
+    let (_, resp) = read_usbmux_plist_packet(&mut stream).ok()?;
+    let raw = resp
+        .as_dictionary()?
+        .get("PairRecordData")?
+        .as_data()
+        .filter(|b| !b.is_empty())?;
+    let dict = plist::from_bytes::<plist::Value>(raw)
+        .ok()?
+        .into_dictionary()?;
+    Some(PairRecord {
+        host_id: dict.get("HostID")?.as_string()?.to_owned(),
+        system_buid: dict.get("SystemBUID")?.as_string()?.to_owned(),
+        host_certificate: dict.get("HostCertificate")?.as_data()?.to_vec(),
+        host_private_key: dict.get("HostPrivateKey")?.as_data()?.to_vec(),
+        device_certificate: dict.get("DeviceCertificate")?.as_data()?.to_vec(),
+    })
+}
+
+/// Check whether `usbmuxd` holds a pair record for `udid` — requires zero root permissions.
+pub fn has_pair_record(udid: &str) -> bool {
+    read_pair_record(udid).is_some()
+}
+
+/// Verifies the peer TLS certificate by pinning exact DER equality against the paired device's
+/// `DeviceCertificate` from `usbmuxd` (`ReadPairRecord`). Apple device certificates are self-signed
+/// by the pair record's root CA and carry no DNS SAN.
+#[derive(Debug)]
+struct PinnedDeviceCertVerifier {
+    expected_device_cert: rustls_pki_types::CertificateDer<'static>,
+    provider: std::sync::Arc<rustls::crypto::CryptoProvider>,
+}
+
+impl rustls::client::danger::ServerCertVerifier for PinnedDeviceCertVerifier {
+    fn verify_server_cert(
+        &self,
+        end_entity: &rustls_pki_types::CertificateDer<'_>,
+        _intermediates: &[rustls_pki_types::CertificateDer<'_>],
+        _server_name: &rustls_pki_types::ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: rustls_pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        if end_entity.as_ref() == self.expected_device_cert.as_ref() {
+            Ok(rustls::client::danger::ServerCertVerified::assertion())
+        } else {
+            Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::UnknownIssuer,
+            ))
+        }
     }
-    read_usbmux_plist_packet(&mut stream)
-        .ok()
-        .and_then(|(_, v)| {
-            v.as_dictionary()
-                .and_then(|d| d.get("PairRecordData"))
-                .and_then(|b| b.as_data())
-                .map(|b| !b.is_empty())
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls_pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &self.provider.signature_verification_algorithms,
+        )
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls_pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &self.provider.signature_verification_algorithms,
+        )
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        self.provider
+            .signature_verification_algorithms
+            .supported_schemes()
+    }
+}
+
+fn build_pair_tls_config(pair: &PairRecord) -> Option<std::sync::Arc<rustls::ClientConfig>> {
+    use rustls_pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
+    let host_cert = CertificateDer::from_pem_slice(&pair.host_certificate).ok()?;
+    let host_key = PrivateKeyDer::from_pem_slice(&pair.host_private_key).ok()?;
+    let device_cert = CertificateDer::from_pem_slice(&pair.device_certificate).ok()?;
+    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+    let verifier = std::sync::Arc::new(PinnedDeviceCertVerifier {
+        expected_device_cert: device_cert,
+        provider: provider.clone(),
+    });
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .ok()?
+        .dangerous()
+        .with_custom_certificate_verifier(verifier)
+        .with_client_auth_cert(vec![host_cert], host_key)
+        .ok()?;
+    Some(std::sync::Arc::new(config))
+}
+
+/// Framed plist RPC stream over a plain or TLS-wrapped `usbmuxd` device service connection.
+pub enum LockdownServiceStream {
+    Plain(UnixStream),
+    Tls(Box<rustls::StreamOwned<rustls::ClientConnection, UnixStream>>),
+}
+
+impl LockdownServiceStream {
+    fn wrap_tls(
+        stream: UnixStream,
+        tls_config: std::sync::Arc<rustls::ClientConfig>,
+    ) -> Option<Self> {
+        let server_name = rustls_pki_types::ServerName::try_from("localhost").ok()?;
+        let conn = rustls::ClientConnection::new(tls_config, server_name).ok()?;
+        let mut owned = rustls::StreamOwned::new(conn, stream);
+        while owned.conn.is_handshaking() {
+            owned.conn.complete_io(&mut owned.sock).ok()?;
+        }
+        Some(Self::Tls(Box::new(owned)))
+    }
+
+    pub fn set_timeouts(&mut self, read: Duration, write: Duration) {
+        let sock = match self {
+            Self::Plain(s) => s,
+            Self::Tls(s) => &mut s.sock,
+        };
+        let _ = sock.set_read_timeout(Some(read));
+        let _ = sock.set_write_timeout(Some(write));
+    }
+
+    pub fn rpc(&mut self, payload: &plist::Value) -> Result<plist::Value, AppError> {
+        let frame = encode_lockdown_packet(payload)?;
+        match self {
+            Self::Plain(s) => {
+                s.write_all(&frame)?;
+                s.flush()?;
+                decode_lockdown_packet(s)
+            }
+            Self::Tls(s) => {
+                s.write_all(&frame)?;
+                s.flush()?;
+                decode_lockdown_packet(s)
+            }
+        }
+    }
+}
+
+/// Authenticated TLS `lockdownd` session directly over `/var/run/usbmuxd` (zero subprocesses,
+/// works even on Macs without Homebrew `libimobiledevice` installed).
+pub struct LockdownTlsSession {
+    device_id: u32,
+    session_id: Option<String>,
+    tls_config: std::sync::Arc<rustls::ClientConfig>,
+    /// `None` once any transport error/timeout or protocol desync occurs so a poisoned stream is
+    /// closed immediately and can never hand a late reply to a subsequent request.
+    stream: Option<LockdownServiceStream>,
+}
+
+impl LockdownTlsSession {
+    pub fn connect(device_id: u32, udid: &str) -> Option<Self> {
+        let pair = read_pair_record(udid)?;
+        let tls_config = build_pair_tls_config(&pair)?;
+        let mut raw = connect_usbmux_port(device_id, 62078).ok()?;
+        let _ = raw.set_read_timeout(Some(Duration::from_secs(4)));
+        let _ = raw.set_write_timeout(Some(Duration::from_secs(4)));
+
+        let mut req = plist::Dictionary::new();
+        req.insert(
+            "Request".into(),
+            plist::Value::String("StartSession".into()),
+        );
+        req.insert("Label".into(), plist::Value::String("OpenNavo".into()));
+        req.insert("HostID".into(), plist::Value::String(pair.host_id));
+        req.insert("SystemBUID".into(), plist::Value::String(pair.system_buid));
+        let frame = encode_lockdown_packet(&plist::Value::Dictionary(req)).ok()?;
+        raw.write_all(&frame).ok()?;
+        let resp = decode_lockdown_packet(&mut raw).ok()?;
+        let dict = resp.as_dictionary()?;
+        if dict.get("Error").is_some() {
+            return None;
+        }
+        let session_id = dict
+            .get("SessionID")
+            .and_then(|v| v.as_string())
+            .map(str::to_owned);
+        let enable_ssl = dict
+            .get("EnableSessionSSL")
+            .and_then(|v| v.as_boolean())
+            .unwrap_or(false);
+        let stream = if enable_ssl {
+            LockdownServiceStream::wrap_tls(raw, tls_config.clone())?
+        } else {
+            LockdownServiceStream::Plain(raw)
+        };
+        Some(Self {
+            device_id,
+            session_id,
+            tls_config,
+            stream: Some(stream),
         })
-        .unwrap_or(false)
+    }
+
+    pub fn is_alive(&self) -> bool {
+        self.stream.is_some()
+    }
+
+    /// Discard the underlying socket immediately so a timed-out or malformed RPC can never
+    /// leave unread bytes that corrupt a later request's response.
+    fn poison(&mut self) {
+        self.session_id = None;
+        self.stream = None;
+    }
+
+    fn rpc_checked(
+        &mut self,
+        req: &plist::Value,
+        expected_request: &str,
+        expected_domain: Option<&str>,
+        expected_key: Option<&str>,
+        timeout: Duration,
+    ) -> Option<plist::Dictionary> {
+        let resp = {
+            let stream = self.stream.as_mut()?;
+            stream.set_timeouts(timeout, Duration::from_secs(4));
+            stream.rpc(req)
+        };
+        let Ok(val) = resp else {
+            self.poison();
+            return None;
+        };
+        let Some(dict) = val.into_dictionary() else {
+            self.poison();
+            return None;
+        };
+        // Defense in depth: if lockdownd echoed Request/Domain/Key and any disagrees with what we
+        // asked for, treat the stream as desynced and abandon it immediately.
+        if dict
+            .get("Request")
+            .and_then(|v| v.as_string())
+            .is_some_and(|r| r != expected_request)
+            || expected_domain.is_some_and(|d| {
+                dict.get("Domain")
+                    .and_then(|v| v.as_string())
+                    .is_some_and(|rd| rd != d)
+            })
+            || expected_key.is_some_and(|k| {
+                dict.get("Key")
+                    .and_then(|v| v.as_string())
+                    .is_some_and(|rk| rk != k)
+            })
+        {
+            self.poison();
+            return None;
+        }
+        Some(dict)
+    }
+
+    pub fn get_value(
+        &mut self,
+        domain: Option<&str>,
+        key: Option<&str>,
+        timeout: Duration,
+    ) -> Option<plist::Value> {
+        let mut req = plist::Dictionary::new();
+        req.insert("Request".into(), plist::Value::String("GetValue".into()));
+        req.insert("Label".into(), plist::Value::String("OpenNavo".into()));
+        if let Some(d) = domain {
+            req.insert("Domain".into(), plist::Value::String(d.to_owned()));
+        }
+        if let Some(k) = key {
+            req.insert("Key".into(), plist::Value::String(k.to_owned()));
+        }
+        let dict = self.rpc_checked(
+            &plist::Value::Dictionary(req),
+            "GetValue",
+            domain,
+            key,
+            timeout,
+        )?;
+        if dict.get("Error").is_some() {
+            return None;
+        }
+        dict.get("Value").cloned()
+    }
+
+    pub fn start_service(&mut self, service: &str) -> Option<(u16, bool)> {
+        let mut req = plist::Dictionary::new();
+        req.insert(
+            "Request".into(),
+            plist::Value::String("StartService".into()),
+        );
+        req.insert("Label".into(), plist::Value::String("OpenNavo".into()));
+        req.insert("Service".into(), plist::Value::String(service.to_owned()));
+        let dict = self.rpc_checked(
+            &plist::Value::Dictionary(req),
+            "StartService",
+            None,
+            None,
+            Duration::from_secs(5),
+        )?;
+        if dict.get("Error").is_some() {
+            return None;
+        }
+        let port = dict.get("Port")?.as_unsigned_integer()? as u16;
+        let enable_ssl = dict
+            .get("EnableServiceSSL")
+            .and_then(|v| v.as_boolean())
+            .unwrap_or(false);
+        Some((port, enable_ssl))
+    }
+
+    pub fn connect_service(
+        &mut self,
+        service: &str,
+        timeout: Duration,
+    ) -> Option<LockdownServiceStream> {
+        let (port, enable_ssl) = self.start_service(service)?;
+        let raw = connect_usbmux_port(self.device_id, port).ok()?;
+        let _ = raw.set_read_timeout(Some(timeout));
+        let _ = raw.set_write_timeout(Some(Duration::from_secs(4)));
+        let mut svc = if enable_ssl {
+            LockdownServiceStream::wrap_tls(raw, self.tls_config.clone())?
+        } else {
+            LockdownServiceStream::Plain(raw)
+        };
+        svc.set_timeouts(timeout, Duration::from_secs(4));
+        Some(svc)
+    }
+}
+
+impl Drop for LockdownTlsSession {
+    fn drop(&mut self) {
+        if let (Some(session_id), Some(mut stream)) = (self.session_id.take(), self.stream.take()) {
+            let mut req = plist::Dictionary::new();
+            req.insert("Request".into(), plist::Value::String("StopSession".into()));
+            req.insert("Label".into(), plist::Value::String("OpenNavo".into()));
+            req.insert("SessionID".into(), plist::Value::String(session_id));
+            stream.set_timeouts(Duration::from_millis(500), Duration::from_millis(500));
+            let _ = stream.rpc(&plist::Value::Dictionary(req));
+        }
+    }
 }
 
 /// Connect through `usbmuxd` to a TCP port on an attached device (e.g. `62078` for `lockdownd` or
@@ -513,5 +853,120 @@ mod tests {
         assert_eq!(err.code, "E_TIMEOUT");
         assert_eq!(err.message, "tool_timeout:sleep");
         assert!(start.elapsed() < Duration::from_secs(2));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn lockdown_session_poisons_on_timeout_and_never_misreads_late_reply() {
+        let (client, mut server) = UnixStream::pair().unwrap();
+        let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+        let tls_config = std::sync::Arc::new(
+            rustls::ClientConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_root_certificates(rustls::RootCertStore::empty())
+                .with_no_client_auth(),
+        );
+        let mut session = LockdownTlsSession {
+            device_id: 1,
+            session_id: Some("test-session".into()),
+            tls_config,
+            stream: Some(LockdownServiceStream::Plain(client)),
+        };
+
+        // Server receives request #1 (`TotalDiskCapacity`), stalls past timeout, then sends its
+        // late reply (512 GB) — the poisoned session must NEVER return that reply to request #2.
+        let handle = std::thread::spawn(move || {
+            let req = decode_lockdown_packet(&mut server).unwrap();
+            assert_eq!(
+                req.as_dictionary()
+                    .and_then(|d| d.get("Key"))
+                    .and_then(|v| v.as_string()),
+                Some("TotalDiskCapacity")
+            );
+            std::thread::sleep(Duration::from_millis(160));
+            let mut late = plist::Dictionary::new();
+            late.insert("Request".into(), plist::Value::String("GetValue".into()));
+            late.insert(
+                "Domain".into(),
+                plist::Value::String("com.apple.disk_usage".into()),
+            );
+            late.insert(
+                "Key".into(),
+                plist::Value::String("TotalDiskCapacity".into()),
+            );
+            late.insert(
+                "Value".into(),
+                plist::Value::Integer(512_000_000_000_u64.into()),
+            );
+            let frame = encode_lockdown_packet(&plist::Value::Dictionary(late)).unwrap();
+            let _ = server.write_all(&frame);
+        });
+
+        let first = session.get_value(
+            Some("com.apple.disk_usage"),
+            Some("TotalDiskCapacity"),
+            Duration::from_millis(60),
+        );
+        assert!(first.is_none());
+        assert!(!session.is_alive());
+
+        handle.join().unwrap();
+
+        let second = session.get_value(
+            Some("com.apple.disk_usage"),
+            Some("AmountDataAvailable"),
+            Duration::from_millis(200),
+        );
+        assert!(second.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn lockdown_session_rejects_and_poisons_on_mismatched_key_reply() {
+        let (client, mut server) = UnixStream::pair().unwrap();
+        let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+        let tls_config = std::sync::Arc::new(
+            rustls::ClientConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_root_certificates(rustls::RootCertStore::empty())
+                .with_no_client_auth(),
+        );
+        let mut session = LockdownTlsSession {
+            device_id: 1,
+            session_id: Some("test-session".into()),
+            tls_config,
+            stream: Some(LockdownServiceStream::Plain(client)),
+        };
+
+        let handle = std::thread::spawn(move || {
+            let _ = decode_lockdown_packet(&mut server).unwrap();
+            let mut wrong = plist::Dictionary::new();
+            wrong.insert("Request".into(), plist::Value::String("GetValue".into()));
+            wrong.insert(
+                "Domain".into(),
+                plist::Value::String("com.apple.disk_usage".into()),
+            );
+            wrong.insert(
+                "Key".into(),
+                plist::Value::String("TotalDiskCapacity".into()),
+            );
+            wrong.insert(
+                "Value".into(),
+                plist::Value::Integer(512_000_000_000_u64.into()),
+            );
+            let frame = encode_lockdown_packet(&plist::Value::Dictionary(wrong)).unwrap();
+            server.write_all(&frame).unwrap();
+        });
+
+        let res = session.get_value(
+            Some("com.apple.disk_usage"),
+            Some("AmountDataAvailable"),
+            Duration::from_secs(1),
+        );
+        assert!(res.is_none());
+        assert!(!session.is_alive());
+        handle.join().unwrap();
     }
 }

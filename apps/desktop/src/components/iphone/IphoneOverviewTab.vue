@@ -172,10 +172,10 @@ function postureBadge(id: string, state: IphonePostureState, count: number): str
         >
           <span class="text-12px text-ink-tertiary tabular-nums">
             {{
-              overview.battery?.powerWatts != null
+              overview.battery?.powerWatts != null && overview.battery?.temperatureC != null
                 ? t('iphone.overview.batteryPowerTemp', {
                     watts: overview.battery.powerWatts.toFixed(1),
-                    temp: (overview.battery.temperatureC ?? 0).toFixed(1)
+                    temp: overview.battery.temperatureC.toFixed(1)
                   })
                 : batteryLevel != null
                   ? t('iphone.overview.batteryLevelOnly', { level: batteryLevel })
@@ -351,6 +351,9 @@ function postureBadge(id: string, state: IphonePostureState, count: number): str
                   })
                 }}
               </template>
+            </div>
+            <div v-if="item.detail" class="mt-3px truncate text-11.5px text-ink-secondary" :title="item.detail">
+              {{ item.detail }}
             </div>
           </div>
           <OnChip size="sm" :tone="postureTone(item.id, item.state, item.count)" dot>

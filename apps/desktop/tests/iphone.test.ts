@@ -847,17 +847,28 @@ describe('iPhone Manager', () => {
     expect(appsPage.wrapper.text()).toContain('该应用共享目录为空');
     appsPage.wrapper.unmount();
 
-    // 5) Overview posture renders "已开启" (NEVER "未开启 / 正常") when developer_mode has count > 0
+    // 5) Overview posture renders "已开启" (NEVER "未开启 / 正常") when developer_mode has count > 0,
+    //    renders posture item details, and never fabricates 0.0 °C when battery temperature is absent.
     const devModePage = await mountIphonePage('/iphone/overview');
     devModePage.store.overview = {
       ...devModePage.store.overview!,
+      battery: devModePage.store.overview!.battery
+        ? { ...devModePage.store.overview!.battery, powerWatts: 4.2, temperatureC: null, currentPercent: 89 }
+        : null,
       posture: devModePage.store.overview!.posture.map(item =>
-        item.id === 'developer_mode' ? { ...item, state: 'info', count: 1 } : item
+        item.id === 'developer_mode'
+          ? { ...item, state: 'info', count: 1 }
+          : item.id === 'mdm_profiles'
+            ? { ...item, state: 'warn', count: 1, detail: 'OarChat Dev CA' }
+            : item
       )
     };
     await flushPromises();
     expect(devModePage.wrapper.text()).toContain('已开启');
     expect(devModePage.wrapper.text()).not.toContain('未开启 / 正常');
+    expect(devModePage.wrapper.text()).toContain('OarChat Dev CA');
+    expect(devModePage.wrapper.text()).not.toContain('0.0 °C');
+    expect(devModePage.wrapper.text()).toContain('当前电量 89%');
     devModePage.wrapper.unmount();
   });
 });
