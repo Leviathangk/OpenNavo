@@ -1,7 +1,7 @@
 {
   "formatVersion": 1,
   "lockDigests": {
-    "pnpm-lock.yaml": "83f73b5e9345abccdc751568b4869f574ca52c1f9fc2e2ce91b50346b7e55d63",
+    "pnpm-lock.yaml": "fa7c4a7d665d292e76dc89937bb0b02b2b8a08ab70076396cac4f4be5f367317",
     "apps/server/go.mod": "554915407738f963b53afdf98bb498d88d10f3d056094907b693bca01b3b3357",
     "apps/server/go.sum": "8ee06132a41ce0c1f2952a34a43a23b3c0e4d5391379872d9f1325a64f301635",
     "apps/mcp/uv.lock": "7cf1c9389ae8f28702b943baabd723ab3badbc21fbfcee5d816cb2b431718220",
