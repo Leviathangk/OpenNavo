@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { packageInstallState } from '@opennavo/shared';
+import { linkChannel, packageInstallState } from '@opennavo/shared';
 import {
   OnButton,
   OnIcon,
@@ -38,7 +38,9 @@ const homepage = computed(() =>
 const meta = computed(() => {
   if (!isLink.value) return '';
   const source = link.value ? linkSource(link.value) : undefined;
-  return source ? t('package.link.meta', { source }) : t('package.link.notHosted');
+  return source
+    ? t('package.link.meta', { source })
+    : t(linkChannel(link.value) === 'app_store' ? 'package.link.notHostedAppStore' : 'package.link.notHosted');
 });
 
 const subtitle = computed(() => [props.pkg.developer, props.pkg.summary].filter(Boolean).join(' · '));
@@ -85,8 +87,15 @@ function onCopyFailed() {
 }
 
 const chips = computed<OnPackageHeaderChip[]>(() => {
+  const channel = linkChannel(link.value);
   const kind = isLink.value
-    ? t(link.value?.downloadUrl || !link.value?.github ? 'package.link.chip' : 'package.link.chipGithub')
+    ? t(
+        channel === 'app_store'
+          ? 'package.link.chipAppStore'
+          : channel === 'github'
+            ? 'package.link.chipGithub'
+            : 'package.link.chip'
+      )
     : props.pkg.kind === 'cask'
       ? 'Cask'
       : 'Formula';

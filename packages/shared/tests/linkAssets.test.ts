@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fitsChip, isMacInstaller, selectAssets, shownChip } from '../src/linkAssets';
+import { fitsChip, isAppStoreUrl, isMacInstaller, linkChannel, selectAssets, shownChip } from '../src/linkAssets';
 import type { LinkAssetInfo } from '../src/linkAssets';
 
 const asset = (
@@ -119,5 +119,44 @@ describe('selectAssets', () => {
     expect(picked.rest).toHaveLength(20);
     // Filter + precomputed rank + tie-free rank/name sort stays linear rather than O(N log N) regex re-evaluation.
     expect(nameReads).toBeLessThan(400);
+  });
+});
+
+describe('isAppStoreUrl and linkChannel', () => {
+  it('Recognizes Apple App Store hosts and rejects lookalikes or non-http schemes', () => {
+    expect(isAppStoreUrl('https://apps.apple.com/us/app/id6789140446?mt=12')).toBe(true);
+    expect(isAppStoreUrl('https://APPS.APPLE.COM/cn/app/locark/id6762795586')).toBe(true);
+    expect(isAppStoreUrl('https://itunes.apple.com/app/id123456')).toBe(true);
+    expect(isAppStoreUrl('http://apps.apple.com/us/app/id123456')).toBe(true);
+    expect(isAppStoreUrl('https://apps.apple.com.evil.example/us/app/id1')).toBe(false);
+    expect(isAppStoreUrl('https://example.com/apps.apple.com')).toBe(false);
+    expect(isAppStoreUrl('macappstore://apps.apple.com/us/app/id123456')).toBe(false);
+    expect(isAppStoreUrl('not a url')).toBe(false);
+    expect(isAppStoreUrl(null)).toBe(false);
+  });
+
+  it('Derives the link channel from downloadUrl, then GitHub, then homepage', () => {
+    expect(
+      linkChannel({
+        downloadUrl: 'https://apps.apple.com/us/app/id6789140446?mt=12',
+        homepage: 'https://locseek.example',
+        github: null
+      })
+    ).toBe('app_store');
+    expect(
+      linkChannel({
+        downloadUrl: 'https://lumen.app/download',
+        homepage: 'https://lumen.app',
+        github: { repo: 'lumen/lumen' }
+      })
+    ).toBe('website');
+    expect(linkChannel({ downloadUrl: null, homepage: 'https://lumen.app', github: { repo: 'lumen/lumen' } })).toBe(
+      'github'
+    );
+    expect(linkChannel({ downloadUrl: null, homepage: 'https://apps.apple.com/app/id1', github: null })).toBe(
+      'app_store'
+    );
+    expect(linkChannel({ downloadUrl: null, homepage: 'https://lumen.app', github: null })).toBe('website');
+    expect(linkChannel(null)).toBe('website');
   });
 });

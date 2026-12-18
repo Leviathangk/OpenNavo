@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { PackageDetail } from '@opennavo/api';
-import { formatDate, isThirdPartyTap, packageInstallState, toPackageSource } from '@opennavo/shared';
+import { formatDate, isThirdPartyTap, linkChannel, packageInstallState, toPackageSource } from '@opennavo/shared';
 import {
   displayUrl,
   OnButton,
@@ -80,11 +80,18 @@ const installedChip = computed(() => {
 
 const chips = computed<OnPackageHeaderChip[]>(() => {
   const link = props.detail?.link ?? props.local?.link;
+  const channel = linkChannel(link);
   const list: OnPackageHeaderChip[] = [
     props.kind === 'link'
       ? {
           key: 'kind',
-          label: t(link?.downloadUrl || !link?.github ? 'package.link.chip' : 'package.link.chipGithub'),
+          label: t(
+            channel === 'app_store'
+              ? 'package.link.chipAppStore'
+              : channel === 'github'
+                ? 'package.link.chipGithub'
+                : 'package.link.chip'
+          ),
           tone: 'success'
         }
       : { key: 'kind', label: props.kind === 'cask' ? 'Cask' : 'Formula' }
@@ -130,8 +137,12 @@ const stretchActions = computed(() => Boolean(linkHomepage.value));
 
 const meta = computed(() => {
   const parts: string[] = [];
-  if (props.kind === 'link')
-    return source.value ? t('package.link.meta', { source: source.value }) : t('package.link.notHosted');
+  if (props.kind === 'link') {
+    const channel = linkChannel(props.detail?.link ?? props.local?.link);
+    return source.value
+      ? t('package.link.meta', { source: source.value })
+      : t(channel === 'app_store' ? 'package.link.notHostedAppStore' : 'package.link.notHosted');
+  }
   if (installed.value?.installedAt)
     parts.push(
       t('package.installedAt', {

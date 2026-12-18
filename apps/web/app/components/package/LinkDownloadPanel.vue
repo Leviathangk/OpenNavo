@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { formatDate } from '~/utils/packageDate';
-import { selectAssets } from '@opennavo/shared';
+import { linkChannel, selectAssets } from '@opennavo/shared';
 import { OnButton } from '@opennavo/ui';
 import { trackEvent } from '~/utils/analytics';
 import { githubReleaseUrl, httpsUrl, linkNotes } from '~/utils/linkApp';
@@ -16,6 +16,7 @@ const { t, locale } = useI18n();
 const appLocale = computed(() => toAppLocale(locale.value));
 
 const official = computed(() => httpsUrl(props.link.downloadUrl));
+const isAppStore = computed(() => linkChannel(props.link) === 'app_store');
 const release = computed(() => props.link.github?.latest ?? null);
 const platform = useVisitorPlatform();
 // Only a Mac has a chip to match; anyone else, or a browser that does not say, gets the installers of both chips.
@@ -50,7 +51,7 @@ const note = computed(() => {
       rel="noopener noreferrer"
       @click="trackEvent('get_app')"
     >
-      {{ t('package.link.officialDownload') }}
+      {{ t(isAppStore ? 'package.link.appStoreDownload' : 'package.link.officialDownload') }}
     </OnButton>
     <template v-if="release">
       <p class="m-0 text-12px text-ink-tertiary">
@@ -93,6 +94,8 @@ const note = computed(() => {
       {{ t('package.link.githubReleases') }}
     </OnButton>
     <p v-if="notes" class="m-0 text-12px leading-[1.55] text-ink-secondary">{{ notes }}</p>
-    <p class="m-0 text-11.5px leading-[1.55] text-ink-tertiary">{{ t('package.link.notHosted') }}</p>
+    <p class="m-0 text-11.5px leading-[1.55] text-ink-tertiary">
+      {{ t(isAppStore ? 'package.link.notHostedAppStore' : 'package.link.notHosted') }}
+    </p>
   </section>
 </template>

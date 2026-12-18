@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { formatDate } from '~/utils/packageDate';
-import { BRAND } from '@opennavo/shared';
+import { BRAND, isAppStoreUrl } from '@opennavo/shared';
 import { displayUrl, OnIcon } from '@opennavo/ui';
 import { aroundDate, isoDate, isVerified, verifiedIdentities, verifiedPrices } from '~/utils/packageFacts';
 import type { FactEvidence, PackagePage } from '~/utils/packageFacts';
@@ -45,12 +45,15 @@ const closedIdentity = computed(() => {
 const closedChecked = computed(() => (closedIdentity.value ? checked(closedIdentity.value.evidence) : null));
 
 // Channels a verified record names; without one, the ones the catalog itself shows (Homebrew for casks,
-// the developer's download for link apps, a Mac App Store listing with a verified price).
+// Mac App Store or the developer's website for link apps, a Mac App Store listing with a verified price).
 const channels = computed(() => {
   const named = new Set(identities.value.flatMap(item => item.channels));
   if (!named.size) {
     if (props.pkg.kind === 'cask') named.add('homebrew');
-    if (props.pkg.kind === 'link' && props.pkg.link?.downloadUrl) named.add('vendor');
+    if (props.pkg.kind === 'link') {
+      if (props.pkg.link?.downloadUrl) named.add(isAppStoreUrl(props.pkg.link.downloadUrl) ? 'app_store' : 'vendor');
+      else if (!props.pkg.link?.github && isAppStoreUrl(props.pkg.link?.homepage)) named.add('app_store');
+    }
     if (verifiedPrices(props.pkg).some(price => price.channel === 'app_store')) named.add('app_store');
   }
   return (['homebrew', 'vendor', 'app_store'] as const)

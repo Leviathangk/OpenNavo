@@ -234,12 +234,15 @@
   "package": {
     "link": {
       "chip": "公式サイトからダウンロード",
+      "chipAppStore": "Mac App Store",
       "chipGithub": "GitHub",
       "meta": "ダウンロード元：{source} · OpenNavo はインストーラを配布していません",
       "notHosted": "OpenNavo はインストーラを配布していません。ダウンロードは開発元から直接行われます。",
+      "notHostedAppStore": "OpenNavo はインストーラを配布していません。ダウンロードは Mac App Store で行われます。",
       "homepage": "ウェブサイト",
       "downloadTitle": "ダウンロード",
       "officialDownload": "公式サイトでダウンロード",
+      "appStoreDownload": "Mac App Store でダウンロード",
       "release": "{version} · {time}に公開",
       "recommended": "おすすめ",
       "download": "ダウンロード",

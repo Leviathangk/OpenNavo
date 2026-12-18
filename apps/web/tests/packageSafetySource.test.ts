@@ -6,6 +6,8 @@ import { renderToString } from 'vue/server-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SITE_LOCALES } from '@opennavo/shared';
 import type { SiteLocale } from '@opennavo/shared';
+import LinkDownloadPanel from '../app/components/package/LinkDownloadPanel.vue';
+import PackageHeader from '../app/components/package/PackageHeader.vue';
 import PackageSafety from '../app/components/package/PackageSafety.vue';
 import type { PackagePage } from '../app/utils/packageFacts';
 import { siteMessage } from '../server/utils/siteCopy';
@@ -27,6 +29,7 @@ beforeEach(() => {
   vi.stubGlobal('toAppLocale', () => locale);
   vi.stubGlobal('useLocalePath', () => (path: string) => path);
   vi.stubGlobal('useClientHandoff', () => ({ openUrl: vi.fn() }));
+  vi.stubGlobal('useVisitorPlatform', () => ref(null));
 });
 afterEach(() => {
   mounted?.unmount();
@@ -121,7 +124,9 @@ describe('a verified closed-source identity', () => {
     );
     expect(withRepository.querySelector('[data-testid="package-safety-source"]')).toBeNull();
     const withOsi = await render(
-      withIdentity('no', { openSource: { url: 'https://github.com/acme/app', license: 'MIT' } as never })
+      withIdentity('no', {
+        openSource: { url: 'https://github.com/acme/app', license: 'MIT' } as never
+      })
     );
     expect(withOsi.querySelector('[data-testid="package-safety-source"]')).toBeNull();
   });
@@ -136,7 +141,11 @@ describe('a verified closed-source identity', () => {
           channels: [],
           openSource: 'yes',
           repositoryUrl: 'https://github.com/acme/open',
-          evidence: { status: 'verified', checkedAt: '2026-10-14T06:35:05Z', sourceUrl: 'https://example.com/open' }
+          evidence: {
+            status: 'verified',
+            checkedAt: '2026-10-14T06:35:05Z',
+            sourceUrl: 'https://example.com/open'
+          }
         }
       ]
     };
@@ -154,7 +163,11 @@ describe('a verified closed-source identity', () => {
           channels: [],
           openSource: 'unknown',
           repositoryUrl: 'https://github.com/acme/repo',
-          evidence: { status: 'verified', checkedAt: '2026-10-14T06:35:05Z', sourceUrl: 'https://example.com/repo' }
+          evidence: {
+            status: 'verified',
+            checkedAt: '2026-10-14T06:35:05Z',
+            sourceUrl: 'https://example.com/repo'
+          }
         }
       ]
     };
@@ -200,5 +213,132 @@ describe('client render', () => {
     mounted.mount(container);
     await nextTick();
     expect(container.querySelector('[data-testid="package-safety-source"]')?.textContent).toContain('Not public');
+  });
+});
+
+describe('link packages distributed via the Mac App Store', () => {
+  function linkPkg(downloadUrl: string): PackagePage {
+    const pkg = base();
+    return {
+      ...pkg,
+      kind: 'link',
+      token: 'locseek',
+      displayName: 'Locseek',
+      link: {
+        homepage: 'https://locseek.example',
+        downloadUrl,
+        github: null,
+        teamId: null,
+        pricing: 'paid',
+        notes: null,
+        adoptedByCask: null
+      },
+      facts: {
+        ...pkg.facts,
+        prices: [],
+        security: {
+          ...pkg.facts.security,
+          identities: []
+        }
+      }
+    } as unknown as PackagePage;
+  }
+
+  it('labels apps.apple.com links as Mac App Store in header, download panel and distribution', async () => {
+    const pkg = linkPkg('https://apps.apple.com/us/app/id6789140446?mt=12');
+    const html = await renderToString(
+      components(
+        createSSRApp({
+          render: () =>
+            h('div', [h(PackageHeader, { pkg }), h(LinkDownloadPanel, { link: pkg.link! }), h(PackageSafety, { pkg })])
+        })
+      )
+    );
+    const page = document.createElement('div');
+    page.innerHTML = html;
+
+    expect(page.textContent).toContain('Mac App Store');
+    expect(page.textContent).toContain('Download on the Mac App Store');
+    expect(page.textContent).toContain('OpenNavo hosts no installers; downloads open in the Mac App Store.');
+    expect(page.textContent).not.toContain('Website download');
+    expect(page.textContent).not.toContain('Download from Website');
+    expect(page.textContent).not.toContain('Official website');
+    expect(page.textContent).not.toContain('downloads come straight from the developer');
+
+    const safety = page.querySelector('[data-testid="package-safety"]')!;
+    const dist = [...safety.querySelectorAll('dt')].find(node => node.textContent?.trim() === 'Distribution');
+    expect(dist?.nextElementSibling?.textContent?.trim()).toBe('Mac App Store');
+  });
+
+  it('keeps website wording for non-App-Store link packages', async () => {
+    const pkg = linkPkg('https://locseek.example/download');
+    const html = await renderToString(
+      components(
+        createSSRApp({
+          render: () =>
+            h('div', [h(PackageHeader, { pkg }), h(LinkDownloadPanel, { link: pkg.link! }), h(PackageSafety, { pkg })])
+        })
+      )
+    );
+    const page = document.createElement('div');
+    page.innerHTML = html;
+
+    expect(page.textContent).toContain('Website download');
+    expect(page.textContent).toContain('Download from Website');
+    expect(page.textContent).toContain('OpenNavo hosts no installers; downloads come straight from the developer.');
+
+    const safety = page.querySelector('[data-testid="package-safety"]')!;
+    const dist = [...safety.querySelectorAll('dt')].find(node => node.textContent?.trim() === 'Distribution');
+    expect(dist?.nextElementSibling?.textContent?.trim()).toBe('Official website');
+  });
+
+  it('uses consistent Mac App Store wording when only homepage points at apps.apple.com', async () => {
+    const pkg = {
+      ...linkPkg('https://apps.apple.com/us/app/id6789140446?mt=12'),
+      link: {
+        homepage: 'https://apps.apple.com/us/app/id6789140446?mt=12',
+        downloadUrl: null,
+        github: null,
+        teamId: null,
+        pricing: 'paid',
+        notes: null,
+        adoptedByCask: null
+      }
+    } as unknown as PackagePage;
+    const html = await renderToString(
+      components(
+        createSSRApp({
+          render: () =>
+            h('div', [h(PackageHeader, { pkg }), h(LinkDownloadPanel, { link: pkg.link! }), h(PackageSafety, { pkg })])
+        })
+      )
+    );
+    const page = document.createElement('div');
+    page.innerHTML = html;
+
+    expect(page.textContent).toContain('Mac App Store');
+    expect(page.textContent).toContain('OpenNavo hosts no installers; downloads open in the Mac App Store.');
+    expect(page.textContent).not.toContain('downloads come straight from the developer');
+    const safety = page.querySelector('[data-testid="package-safety"]')!;
+    const dist = [...safety.querySelectorAll('dt')].find(node => node.textContent?.trim() === 'Distribution');
+    expect(dist?.nextElementSibling?.textContent?.trim()).toBe('Mac App Store');
+  });
+
+  it('has localized App Store link strings in every site locale', () => {
+    for (const code of SITE_LOCALES) {
+      const messages = JSON.parse(readFileSync(`i18n/locales/${code}.json`, 'utf8'));
+      const link = messages.package.link;
+      expect(link.chipAppStore, code).toBe('Mac App Store');
+      expect(link.appStoreDownload, code).toBeTruthy();
+      expect(link.notHostedAppStore, code).toBeTruthy();
+      expect(link.appStoreDownload, code).toContain('Mac App Store');
+      expect(link.notHostedAppStore, code).toContain('Mac App Store');
+      if (code !== 'en-US') {
+        expect(link.appStoreDownload, code).not.toBe('Download on the Mac App Store');
+        expect(link.notHostedAppStore, code).not.toBe(
+          'OpenNavo hosts no installers; downloads open in the Mac App Store.'
+        );
+      }
+    }
   });
 });

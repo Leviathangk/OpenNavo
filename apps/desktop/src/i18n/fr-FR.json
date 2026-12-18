@@ -234,12 +234,15 @@
   "package": {
     "link": {
       "chip": "Site officiel",
+      "chipAppStore": "Mac App Store",
       "chipGithub": "GitHub",
       "meta": "Téléchargements depuis {source} · OpenNavo n’héberge aucun fichier d’installation",
       "notHosted": "OpenNavo n’héberge aucun fichier d’installation : les téléchargements proviennent directement du développeur.",
+      "notHostedAppStore": "OpenNavo n’héberge aucun fichier d’installation : les téléchargements passent par le Mac App Store.",
       "homepage": "Site web",
       "downloadTitle": "Télécharger",
       "officialDownload": "Télécharger sur le site officiel",
+      "appStoreDownload": "Télécharger sur le Mac App Store",
       "release": "{version} · publication : {time}",
       "recommended": "recommandée",
       "download": "Télécharger",

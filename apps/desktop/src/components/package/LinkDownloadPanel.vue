@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { formatRelativeTime, selectAssets } from '@opennavo/shared';
+import { formatRelativeTime, linkChannel, selectAssets } from '@opennavo/shared';
 import type { MacChip } from '@opennavo/shared';
 import { OnButton } from '@opennavo/ui';
 import type { LinkInfo, LinkOpenTarget } from '@/ipc/bindings';
@@ -25,6 +25,7 @@ const toasts = useToasts();
 const { errorText } = usePackageState();
 
 const chip = computed<MacChip>(() => (['arm64', 'aarch64'].includes(env.info?.arch ?? 'arm64') ? 'arm64' : 'x86_64'));
+const isAppStore = computed(() => linkChannel(props.link) === 'app_store');
 const release = computed(() => props.link.github?.latest ?? null);
 // Only positively identified macOS installers that fit the chip are listed (shared with the website); when none can be
 // told apart everything is listed, so an odd file name never leaves the panel empty.
@@ -57,7 +58,7 @@ async function open(target: LinkOpenTarget) {
       {{ t('package.link.downloadTitle') }}
     </h2>
     <OnButton v-if="link.downloadUrl" variant="primary" icon="arrow-up-right" @click="open('download')">
-      {{ t('package.link.officialDownload') }}
+      {{ t(isAppStore ? 'package.link.appStoreDownload' : 'package.link.officialDownload') }}
     </OnButton>
     <template v-if="release">
       <p class="m-0 text-12px text-ink-tertiary">
@@ -109,7 +110,7 @@ async function open(target: LinkOpenTarget) {
       {{ notes }}
     </p>
     <p class="m-0 text-11.5px leading-[1.55] text-ink-tertiary">
-      {{ t('package.link.notHosted') }}
+      {{ t(isAppStore ? 'package.link.notHostedAppStore' : 'package.link.notHosted') }}
     </p>
   </section>
 </template>
