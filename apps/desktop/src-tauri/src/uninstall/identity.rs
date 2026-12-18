@@ -141,13 +141,19 @@ impl MetadataProbe for NativeProbe {
                         .and_then(plist::Value::as_string)
                         .unwrap_or("");
                     let base = Path::new(volume).join(location.trim_start_matches('/'));
-                    let output = command(
+                    let base_for_stream = base.clone();
+                    let files = crate::native_command::stream_stdout_lines(
                         "/usr/sbin/pkgutil",
                         &["--files", id],
-                        Duration::from_secs(3),
+                        Duration::from_secs(15),
+                        500_000,
+                        Vec::new(),
+                        move |files, line| {
+                            push_receipt_line(&base_for_stream, line, files);
+                            Ok(())
+                        },
                     )
                     .ok()?;
-                    let files = receipt_files(&base, &output.stdout);
                     if !files.iter().any(|p| p.starts_with(path)) {
                         return None;
                     }
@@ -189,21 +195,30 @@ impl MetadataProbe for NativeProbe {
         }
     }
 }
+fn push_receipt_line(base: &Path, line: &str, out: &mut Vec<PathBuf>) {
+    if line.trim().is_empty() {
+        return;
+    }
+    if Path::new(line).components().any(|c| {
+        matches!(
+            c,
+            std::path::Component::ParentDir | std::path::Component::RootDir
+        )
+    }) {
+        return;
+    }
+    let joined = base.join(line);
+    if joined != base {
+        out.push(joined);
+    }
+}
+#[cfg_attr(not(test), allow(dead_code))]
 fn receipt_files(base: &Path, output: &str) -> Vec<PathBuf> {
-    output
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .filter(|line| {
-            !Path::new(line).components().any(|c| {
-                matches!(
-                    c,
-                    std::path::Component::ParentDir | std::path::Component::RootDir
-                )
-            })
-        })
-        .map(|line| base.join(line))
-        .filter(|path| path != base)
-        .collect()
+    let mut files = Vec::new();
+    for line in output.lines() {
+        push_receipt_line(base, line, &mut files);
+    }
+    files
 }
 
 pub fn valid_identifier(id: &str) -> bool {
@@ -325,6 +340,15 @@ pub fn command(
     timeout: Duration,
 ) -> Result<crate::native_command::Output, AppError> {
     crate::native_command::output(program, args, timeout)?.success()
+}
+/// Fixed program and argument arrays whose exit status or leading diagnostics matter (never fails
+/// on large stdout/stderr; drains both streams while retaining up to 64 KiB of each).
+pub fn command_truncated(
+    program: &str,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<crate::native_command::Output, AppError> {
+    crate::native_command::output_truncated(program, args, timeout)?.success()
 }
 
 /// App Store metadata only; never opens an app or asks Spotlight to reindex it.

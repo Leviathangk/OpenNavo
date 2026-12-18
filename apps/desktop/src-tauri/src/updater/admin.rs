@@ -6,7 +6,7 @@ use crate::{
     appstore::install::{PrivilegedInstall, validate_staging},
     brew::env::Reason,
     uninstall::{
-        identity::command,
+        identity::{command, command_truncated},
         rules::{self, Snapshot},
     },
 };
@@ -162,76 +162,93 @@ pub fn apple_package_signature(output: &str) -> bool {
         && lines.contains(&"2. Apple Worldwide Developer Relations Certification Authority")
         && lines.contains(&"3. Apple Root CA")
 }
-/// App Store packages may install one app only. Reject distribution packages,
-/// scripts and payload paths outside the expected bundle even with an Apple
-/// signature; a signed operating-system package is not an App Store download.
-pub fn store_payload_scope(
-    info: &[u8],
-    payload: &str,
-    app: &Path,
-    bundle: &str,
-) -> Result<PathBuf, AppError> {
-    use quick_xml::{Reader, XmlVersion, events::Event};
-    if info.len() > 1024 * 1024
-        || payload.len() > 16 * 1024 * 1024
-        || !crate::appstore::valid_bundle_id(bundle)
-    {
-        return Err(protected("store_package_metadata"));
-    }
-    let mut reader = Reader::from_reader(info);
-    let mut location = None;
-    let mut matched = false;
-    loop {
-        match reader
-            .read_event()
-            .map_err(|_| protected("store_package_metadata"))?
-        {
-            Event::Start(e) | Event::Empty(e) => {
-                if e.name().as_ref() == "scripts" || e.name().as_ref() == "installer-gui-script" {
-                    return Err(protected("store_package_scripts"));
-                }
-                let mut attributes = std::collections::BTreeMap::new();
-                for attribute in e.attributes() {
-                    let attribute = attribute.map_err(|_| protected("store_package_metadata"))?;
-                    attributes.insert(
-                        attribute.key.as_ref().to_owned(),
-                        attribute
-                            .normalized_value(XmlVersion::Implicit1_0)
-                            .map_err(|_| protected("store_package_metadata"))?
-                            .into_owned(),
-                    );
-                }
-                if e.name().as_ref() == "pkg-info" {
-                    if location.is_some() {
-                        return Err(protected("store_package_components"));
-                    }
-                    location = attributes.get("install-location").cloned();
-                }
-                if e.name().as_ref() == "bundle"
-                    && attributes.get("id").is_some_and(|id| id == bundle)
-                {
-                    matched = true;
-                }
-            }
-            Event::DocType(_) => return Err(protected("store_package_metadata")),
-            Event::Eof => break,
-            _ => {}
+/// Streaming validator for App Store and fixed-location `.pkg` payloads.
+/// Checks `PackageInfo` metadata up front, then validates every payload path line in O(1) memory.
+#[derive(Debug)]
+pub struct StorePayloadValidator {
+    app: PathBuf,
+    app_contents: PathBuf,
+    apple_double: Option<PathBuf>,
+    location: PathBuf,
+    has_contents: bool,
+}
+impl StorePayloadValidator {
+    pub fn new(info: &[u8], app: &Path, bundle: &str) -> Result<Self, AppError> {
+        use quick_xml::{Reader, XmlVersion, events::Event};
+        if info.len() > 1024 * 1024 || !crate::appstore::valid_bundle_id(bundle) {
+            return Err(protected("store_package_metadata"));
         }
-    }
-    let location = location
-        .map(PathBuf::from)
-        .filter(|p| {
-            p.is_absolute()
-                && !p
-                    .components()
-                    .any(|c| matches!(c, std::path::Component::ParentDir))
+        let mut reader = Reader::from_reader(info);
+        let mut location = None;
+        let mut matched = false;
+        loop {
+            match reader
+                .read_event()
+                .map_err(|_| protected("store_package_metadata"))?
+            {
+                Event::Start(e) | Event::Empty(e) => {
+                    if e.name().as_ref() == "scripts" || e.name().as_ref() == "installer-gui-script"
+                    {
+                        return Err(protected("store_package_scripts"));
+                    }
+                    let mut attributes = std::collections::BTreeMap::new();
+                    for attribute in e.attributes() {
+                        let attribute =
+                            attribute.map_err(|_| protected("store_package_metadata"))?;
+                        attributes.insert(
+                            attribute.key.as_ref().to_owned(),
+                            attribute
+                                .normalized_value(XmlVersion::Implicit1_0)
+                                .map_err(|_| protected("store_package_metadata"))?
+                                .into_owned(),
+                        );
+                    }
+                    if e.name().as_ref() == "pkg-info" {
+                        if location.is_some() {
+                            return Err(protected("store_package_components"));
+                        }
+                        location = attributes.get("install-location").cloned();
+                    }
+                    if e.name().as_ref() == "bundle"
+                        && attributes.get("id").is_some_and(|id| id == bundle)
+                    {
+                        matched = true;
+                    }
+                }
+                Event::DocType(_) => return Err(protected("store_package_metadata")),
+                Event::Eof => break,
+                _ => {}
+            }
+        }
+        let location = location
+            .map(PathBuf::from)
+            .filter(|p| {
+                p.is_absolute()
+                    && !p
+                        .components()
+                        .any(|c| matches!(c, std::path::Component::ParentDir))
+            })
+            .ok_or_else(|| protected("store_package_location"))?;
+        if !matched || !app.starts_with(&location) {
+            return Err(protected("store_package_identity"));
+        }
+        // pkgbuild emits this one AppleDouble sibling for the bundle's resource
+        // forks/xattrs. It belongs to that exact app, never an arbitrary sibling.
+        let apple_double = app
+            .file_name()
+            .map(|name| app.with_file_name(format!("._{}", name.to_string_lossy())));
+        Ok(Self {
+            app: app.to_path_buf(),
+            app_contents: app.join("Contents"),
+            apple_double,
+            location,
+            has_contents: false,
         })
-        .ok_or_else(|| protected("store_package_location"))?;
-    if !matched || !app.starts_with(&location) {
-        return Err(protected("store_package_identity"));
     }
-    let mut has_contents = false;
-    for line in payload.lines().filter(|p| !p.is_empty()) {
+    pub fn push_line(&mut self, line: &str) -> Result<(), AppError> {
+        if line.is_empty() {
+            return Ok(());
+        }
         let relative = Path::new(line.trim_start_matches("./"));
         // Check the original path too: stripping './' must never hide traversal.
         if Path::new(line).components().any(|c| {
@@ -242,24 +259,37 @@ pub fn store_payload_scope(
         }) {
             return Err(protected("store_payload_path"));
         }
-        let target = location.join(relative);
-        // pkgbuild emits this one AppleDouble sibling for the bundle's resource
-        // forks/xattrs. It belongs to that exact app, never an arbitrary sibling.
-        let apple_double = app
-            .file_name()
-            .map(|name| app.with_file_name(format!("._{}", name.to_string_lossy())));
-        if !target.starts_with(app)
-            && !app.starts_with(&target)
-            && apple_double.as_ref() != Some(&target)
+        let target = self.location.join(relative);
+        if !target.starts_with(&self.app)
+            && !self.app.starts_with(&target)
+            && self.apple_double.as_ref() != Some(&target)
         {
             return Err(protected("store_payload_scope"));
         }
-        has_contents |= target.starts_with(app.join("Contents"));
+        self.has_contents |= target.starts_with(&self.app_contents);
+        Ok(())
     }
-    if !has_contents {
-        return Err(protected("store_payload_empty"));
+    pub fn finish(self) -> Result<PathBuf, AppError> {
+        if !self.has_contents {
+            return Err(protected("store_payload_empty"));
+        }
+        Ok(self.location)
     }
-    Ok(location)
+}
+/// App Store packages may install one app only. Reject distribution packages,
+/// scripts and payload paths outside the expected bundle even with an Apple
+/// signature; a signed operating-system package is not an App Store download.
+pub fn store_payload_scope(
+    info: &[u8],
+    payload: &str,
+    app: &Path,
+    bundle: &str,
+) -> Result<PathBuf, AppError> {
+    let mut validator = StorePayloadValidator::new(info, app, bundle)?;
+    for line in payload.lines() {
+        validator.push_line(line)?;
+    }
+    validator.finish()
 }
 /// Elements of the `Distribution` file Apple's packager emits for an App Store download.
 /// Nothing that can carry a script belongs here.
@@ -447,7 +477,7 @@ pub fn validate_store_package(
     work: &Path,
 ) -> Result<(), AppError> {
     let expanded = work.join("expanded");
-    command(
+    command_truncated(
         "/usr/sbin/pkgutil",
         &[
             "--expand",
@@ -461,12 +491,16 @@ pub fn validate_store_package(
     if !meta.is_file() || meta.is_symlink() || meta.len() > 1024 * 1024 {
         return Err(protected("store_package_metadata"));
     }
-    let payload = command(
+    let validator = StorePayloadValidator::new(&fs::read(info)?, app, bundle)?;
+    let validator = crate::native_command::stream_stdout_lines(
         "/usr/sbin/pkgutil",
         &["--payload-files", &pkg.to_string_lossy()],
         Duration::from_secs(120),
+        2_000_000,
+        validator,
+        |v, line| v.push_line(line),
     )?;
-    let location = store_payload_scope(&fs::read(info)?, &payload.stdout, app, bundle)?;
+    let location = validator.finish()?;
     if let Some((distribution, component)) = distribution {
         store_distribution_scope(&distribution, &component, &location)?;
     }
@@ -554,7 +588,7 @@ fn mas_install(request: &PrivilegedInstall, work: &Path) -> Result<(), AppError>
     request.validate_destination()?;
     // There is no arbitrary program, argument array, script or target volume in the
     // request. Only the root-owned verified copy reaches Apple's installer.
-    command(
+    command_truncated(
         "/usr/sbin/installer",
         &["-pkg", &pkg.to_string_lossy(), "-target", "/"],
         Duration::from_secs(900),
@@ -566,7 +600,7 @@ fn mas_install(request: &PrivilegedInstall, work: &Path) -> Result<(), AppError>
     {
         return Err(protected("installed_app_path"));
     }
-    command(
+    command_truncated(
         "/usr/bin/codesign",
         &[
             "--verify",
@@ -615,7 +649,7 @@ fn mas_install(request: &PrivilegedInstall, work: &Path) -> Result<(), AppError>
     file.sync_all()?;
     file.set_permissions(fs::Permissions::from_mode(0o644))?;
     fs::rename(&temp, &output)?; // New file was created by this root process: root:wheel, 0644.
-    command(
+    command_truncated(
         "/usr/bin/mdimport",
         &["-i", &request.app_path.to_string_lossy()],
         Duration::from_secs(60),
