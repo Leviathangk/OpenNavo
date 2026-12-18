@@ -12,6 +12,7 @@ import MonitorProcesses from '@/components/monitor/MonitorProcesses.vue';
 import { MODULE_ICONS, NONE, useMonitorFormat } from '@/components/monitor/meta';
 import { METRIC_COLOR_VARS } from '@/components/monitor/monitorTheme';
 import { useTrayWindowSize } from '@/composables/useTrayWindowSize';
+import { cachedFileSrc } from '@/stores/localApps';
 import { MODULES, useMonitorStore } from '@/stores/monitor';
 import type { DisplayModule } from '@/stores/monitor';
 
@@ -238,7 +239,13 @@ const top3Processes = computed(() =>
             <span>{{ t('monitor.modules.cpu') }}</span>
           </div>
           <div v-for="proc in top3Processes" :key="proc.pid" class="flex items-center gap-8px text-12px">
-            <OnAppIcon kind="cask" :token="proc.bundleId ?? proc.name" :name="proc.name" :size="20" />
+            <OnAppIcon
+              kind="cask"
+              :token="proc.bundleId ?? proc.name"
+              :name="proc.name"
+              :src="cachedFileSrc(proc.iconPath)"
+              :size="20"
+            />
             <span class="min-w-0 flex-1 truncate text-ink-primary">{{ proc.name }}</span>
             <b class="tabular-nums text-ink-primary">{{ f.percent(proc.cpu) }}</b>
           </div>

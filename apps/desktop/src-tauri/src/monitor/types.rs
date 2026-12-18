@@ -120,6 +120,8 @@ pub struct TrendProcessSummary {
     pub pid: u32,
     pub name: String,
     pub bundle_id: Option<String>,
+    #[serde(default)]
+    pub icon_path: Option<String>,
     pub kind: ProcessKind,
     pub count: u32,
     pub cpu: MonitorNumber,
@@ -424,6 +426,8 @@ pub struct NetworkConnection {
     pub pid: u32,
     pub process_name: String,
     pub bundle_id: Option<String>,
+    #[serde(default)]
+    pub icon_path: Option<String>,
     pub kind: ProcessKind,
     pub protocol: ConnectionProtocol,
     pub ipv6: bool,

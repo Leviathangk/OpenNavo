@@ -9,6 +9,7 @@ pub mod engine;
 pub mod extras;
 pub mod fan;
 pub mod health;
+pub mod icons;
 pub mod menubar;
 pub mod native;
 mod observers;
@@ -108,10 +109,14 @@ pub fn register_window<R: tauri::Runtime>(
 pub fn install(app: &tauri::AppHandle) -> Result<(), AppError> {
     use std::sync::Arc;
     use tauri::Manager;
-    let settings = app
-        .state::<Arc<crate::core::DesktopCore>>()
-        .current_settings()?;
-    let collector = native::NativeCollector::new()?;
+    let core = app.state::<Arc<crate::core::DesktopCore>>();
+    let settings = core.current_settings()?;
+    let icons = Arc::new(icons::IconResolver::new(
+        core.database.clone(),
+        core.data_dir.join("logs/local-app-icons"),
+    ));
+    app.manage(icons.clone());
+    let collector = native::NativeCollector::with_icons(Some(icons))?;
     let sampler = sampler::Sampler::new(
         Box::new(collector),
         settings.monitor_menu_bar,

@@ -57,7 +57,7 @@ pub fn group_for(path: Option<&str>, name: &str) -> Group {
     }
 }
 #[cfg(target_os = "macos")]
-fn executable_path(pid: i32) -> Option<String> {
+pub(crate) fn executable_path(pid: i32) -> Option<String> {
     // PROC_PIDPATHINFO_MAXSIZE is 4 * MAXPATHLEN.
     let mut buffer = [0u8; 4096];
     let length =
@@ -209,6 +209,10 @@ fn identity(app: &objc2_app_kit::NSRunningApplication, own_user: bool) -> AppIde
 }
 #[cfg(target_os = "macos")]
 pub fn list() -> Option<Vec<RawProcess>> {
+    list_with_icons(None)
+}
+#[cfg(target_os = "macos")]
+pub fn list_with_icons(icons: Option<&super::icons::IconResolver>) -> Option<Vec<RawProcess>> {
     use nix::libc;
     let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
     if count <= 0 {
@@ -318,6 +322,12 @@ pub fn list() -> Option<Vec<RawProcess>> {
             executable_path,
         );
         let group_key = Some(group.key.to_string());
+        let icon_path = icons.and_then(|resolver| {
+            resolver.resolve(
+                ident.as_ref().map(|a| a.path.as_str()),
+                exec_path.as_deref(),
+            )
+        });
         output.push(RawProcess {
             started,
             cpu_ns,
@@ -336,7 +346,7 @@ pub fn list() -> Option<Vec<RawProcess>> {
                 } else {
                     None
                 },
-                icon_path: None,
+                icon_path,
                 executable_path: exec_path,
                 started_at: (started > 0).then_some((started / 1000) as i64),
                 group_key,

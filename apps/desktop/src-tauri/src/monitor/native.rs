@@ -69,6 +69,7 @@ pub struct NativeCollector {
     volumes: super::volume_cache::VolumeCache,
     #[cfg(target_os = "macos")]
     mount_media: std::collections::BTreeMap<String, (u64, Option<super::extras::MediaInfo>)>,
+    icons: Option<std::sync::Arc<super::icons::IconResolver>>,
     origin: std::time::Instant,
 }
 impl NativeCollector {
@@ -81,6 +82,11 @@ impl NativeCollector {
         Ok(())
     }
     pub fn new() -> Result<Self, AppError> {
+        Self::with_icons(None)
+    }
+    pub fn with_icons(
+        icons: Option<std::sync::Arc<super::icons::IconResolver>>,
+    ) -> Result<Self, AppError> {
         let mut system = system::read(&NativeSystemSource)?;
         #[cfg(target_os = "macos")]
         if let Some(name) = cf::product_name() {
@@ -110,6 +116,7 @@ impl NativeCollector {
             volumes: super::volume_cache::VolumeCache::default(),
             #[cfg(target_os = "macos")]
             mount_media: Default::default(),
+            icons,
             origin: std::time::Instant::now(),
         })
     }
@@ -233,7 +240,9 @@ impl Collector for NativeCollector {
                 },
                 // Read before the list, so it names the moment the process figures start from.
                 processes_at: processes.then(Capture::now),
-                processes: processes.then(super::procs::list).flatten(),
+                processes: processes
+                    .then(|| super::procs::list_with_icons(self.icons.as_deref()))
+                    .flatten(),
                 ..Frame::default()
             })
         }

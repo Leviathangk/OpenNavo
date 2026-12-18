@@ -80,12 +80,13 @@ export function usePackageIdentity() {
       if (app) return localApp(app).icon;
     }
     const entry = names.lookup(kind, token);
+    const localCask = kind === 'cask' ? localApps.findCask(token) : undefined;
     const name = entry ? pick(entry.displayName, entry.name, entry.sourceLocale) : (fallback ?? token);
     return {
       kind,
       token,
       name,
-      src: entry?.iconUrl ?? null,
+      src: entry?.iconUrl ?? localAppIcon(localCask) ?? null,
       accent: entry?.accentColor ?? null
     };
   }

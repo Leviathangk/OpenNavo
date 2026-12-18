@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { OnAppIcon, OnSegmented } from '@opennavo/ui';
 import type { ConnectionProtocol, ConnectionState, NetworkConnection } from '@/ipc/bindings';
+import { cachedFileSrc, localAppIcon, useLocalAppsStore } from '@/stores/localApps';
 import { useMonitorStore } from '@/stores/monitor';
 import { NONE } from './meta';
 
@@ -26,6 +27,11 @@ const emit = defineEmits<{
 
 const { t, locale } = useI18n();
 const store = useMonitorStore();
+const localApps = useLocalAppsStore();
+
+function iconSrc(iconPath: string | null | undefined, bundleId: string | null | undefined) {
+  return cachedFileSrc(iconPath) ?? (bundleId ? localAppIcon(localApps.findByBundleId(bundleId)) : null);
+}
 
 const IPV6_TAG = 'v6';
 const stateFilter = ref<'all' | 'listen' | 'established'>('all');
@@ -126,11 +132,19 @@ const grouped = computed(() => {
     bucket.push(conn);
     byApp.set(conn.processName, bucket);
   }
-  return [...byApp.entries()].map(([app, items]) => ({ app, items }));
+  return [...byApp.entries()].map(([app, items]) => {
+    const iconSource = items.find(c => c.iconPath) ?? items.find(c => c.bundleId) ?? items[0];
+    return {
+      app,
+      items,
+      bundleId: iconSource?.bundleId ?? null,
+      iconPath: iconSource?.iconPath ?? null
+    };
+  });
 });
 
 type ConnectionTableRow =
-  | { kind: 'group'; key: string; app: string; count: number }
+  | { kind: 'group'; key: string; app: string; count: number; bundleId: string | null; iconPath: string | null }
   | { kind: 'conn'; key: string; conn: NetworkConnection };
 
 const visibleRows = computed<ConnectionTableRow[]>(() => {
@@ -145,7 +159,14 @@ const visibleRows = computed<ConnectionTableRow[]>(() => {
   if (props.viewMode === 'app') {
     const out: ConnectionTableRow[] = [];
     for (const group of grouped.value) {
-      out.push({ kind: 'group', key: `grp:${group.app}`, app: group.app, count: group.items.length });
+      out.push({
+        kind: 'group',
+        key: `grp:${group.app}`,
+        app: group.app,
+        count: group.items.length,
+        bundleId: group.bundleId,
+        iconPath: group.iconPath
+      });
       for (const conn of group.items) {
         out.push({ kind: 'conn', key: keyFor(conn), conn });
       }
@@ -278,11 +299,13 @@ function stateLabel(conn: NetworkConnection) {
               :key="row.key"
               v-memo="
                 row.kind === 'group'
-                  ? [row.kind, row.app, row.count]
+                  ? [row.kind, row.app, row.count, row.bundleId, row.iconPath, iconSrc(row.iconPath, row.bundleId)]
                   : [
                       row.kind,
                       row.conn.processName,
                       row.conn.bundleId,
+                      row.conn.iconPath,
+                      iconSrc(row.conn.iconPath, row.conn.bundleId),
                       row.conn.pid,
                       row.conn.protocol,
                       row.conn.ipv6,
@@ -304,7 +327,13 @@ function stateLabel(conn: NetworkConnection) {
             >
               <td v-if="row.kind === 'group'" colspan="8" class="h-31px pl-12px pr-10px">
                 <div class="flex items-center gap-7px">
-                  <i class="block h-7px w-7px rounded-[2px]" style="background: var(--on-m-net)" />
+                  <OnAppIcon
+                    kind="cask"
+                    :token="row.bundleId ?? row.app"
+                    :name="row.app"
+                    :src="iconSrc(row.iconPath, row.bundleId)"
+                    :size="20"
+                  />
                   <span>{{ row.app }}</span>
                   <span class="rounded-full bg-surface-raised px-6px text-10.5px leading-16px tabular-nums">
                     {{ row.count }}
@@ -318,6 +347,7 @@ function stateLabel(conn: NetworkConnection) {
                       kind="cask"
                       :token="row.conn.bundleId ?? row.conn.processName"
                       :name="row.conn.processName"
+                      :src="iconSrc(row.conn.iconPath, row.conn.bundleId)"
                       :size="20"
                     />
                     <span class="truncate font-500 text-ink-primary">{{ row.conn.processName }}</span>

@@ -46,6 +46,7 @@ fn summarize_top_processes(sample: &MonitorSample) -> Option<Vec<TrendProcessSum
                     pid: p.pid,
                     name: p.name.clone(),
                     bundle_id: p.bundle_id.clone(),
+                    icon_path: p.icon_path.clone(),
                     kind: p.kind,
                     count: p.count,
                     cpu: p.cpu,

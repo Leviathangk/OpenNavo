@@ -85,7 +85,9 @@ const skipped = computed(() => {
 });
 
 function icon(group: Pick<CleanupGroup, 'appId' | 'bundleId' | 'title'> & { id?: string }) {
-  const app = group.appId ? localApps.find(group.appId) : undefined;
+  const app =
+    (group.appId ? localApps.find(group.appId) : undefined) ??
+    (group.bundleId ? localApps.findByBundleId(group.bundleId) : undefined);
   if (app) return localApp(app).icon;
   return {
     kind: 'cask' as const,

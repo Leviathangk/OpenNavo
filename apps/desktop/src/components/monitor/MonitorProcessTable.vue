@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { cachedFileSrc } from '@/stores/localApps';
+import { cachedFileSrc, localAppIcon, useLocalAppsStore } from '@/stores/localApps';
 import { OnAppIcon, OnButton, OnChip, OnConfirm, OnIcon } from '@opennavo/ui';
 import type { ProcessInfo, ProcessKind } from '@/ipc/bindings';
 import { usePackageState } from '@/composables/usePackageState';
@@ -41,6 +41,7 @@ const emit = defineEmits<{
 
 const { t, locale } = useI18n();
 const store = useMonitorStore();
+const localApps = useLocalAppsStore();
 const toasts = useToasts();
 const f = useMonitorFormat();
 const { errorText } = usePackageState();
@@ -345,6 +346,7 @@ function processRowMemo(row: VisibleProcessRow): unknown[] {
       p.kind,
       p.isSelf,
       p.iconPath,
+      iconSrc(p),
       p.bundleId,
       p.quittable,
       p.executablePath,
@@ -368,6 +370,7 @@ function processRowMemo(row: VisibleProcessRow): unknown[] {
       p.kind,
       p.isSelf,
       p.iconPath,
+      iconSrc(p),
       p.bundleId,
       p.quittable,
       p.executablePath,
@@ -389,6 +392,7 @@ function processRowMemo(row: VisibleProcessRow): unknown[] {
     p.kind,
     p.isSelf,
     p.iconPath,
+    iconSrc(p),
     p.bundleId,
     p.quittable,
     p.executablePath,
@@ -549,7 +553,7 @@ const primaryVolume = computed(() => {
 });
 
 function iconSrc(p: ProcessInfo) {
-  return cachedFileSrc(p.iconPath);
+  return cachedFileSrc(p.iconPath) ?? (p.bundleId ? localAppIcon(localApps.findByBundleId(p.bundleId)) : null);
 }
 
 function cpuTooltip(p: ProcessInfo) {
