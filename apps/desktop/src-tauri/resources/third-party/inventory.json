@@ -1,7 +1,7 @@
 {
   "formatVersion": 1,
   "lockDigests": {
-    "pnpm-lock.yaml": "83f73b5e9345abccdc751568b4869f574ca52c1f9fc2e2ce91b50346b7e55d63",
+    "pnpm-lock.yaml": "fa7c4a7d665d292e76dc89937bb0b02b2b8a08ab70076396cac4f4be5f367317",
     "apps/server/go.mod": "554915407738f963b53afdf98bb498d88d10f3d056094907b693bca01b3b3357",
     "apps/server/go.sum": "8ee06132a41ce0c1f2952a34a43a23b3c0e4d5391379872d9f1325a64f301635",
     "apps/mcp/uv.lock": "7cf1c9389ae8f28702b943baabd723ab3badbc21fbfcee5d816cb2b431718220",
@@ -16405,26 +16405,6 @@
     {
       "ecosystem": "npm",
       "name": "@emnapi/core",
-      "version": "1.10.0",
-      "license": "MIT",
-      "url": "https://www.npmjs.com/package/@emnapi/core/v/1.10.0",
-      "scope": "runtime-candidate",
-      "evidence": {
-        "source": "npm exact-version registry and integrity-verified tarball",
-        "url": "https://registry.npmjs.org/%40emnapi%2Fcore/1.10.0",
-        "lockIntegrity": "sha512-yq6OkJ4p82CAfPl0u9mQebQHKPJkY7WrIuk205cTYnYe+k2Z8YBh11FrbRG/H6ihirqcacOgl2BIO8oyMQLeXw=="
-      },
-      "licenseFiles": [
-        {
-          "source": "package/LICENSE",
-          "path": "licenses/2088f55c6731498410b20c95ebd345ed4a4a800bf74c0fba4d282fd2a021daaa.txt",
-          "sha256": "2088f55c6731498410b20c95ebd345ed4a4a800bf74c0fba4d282fd2a021daaa"
-        }
-      ]
-    },
-    {
-      "ecosystem": "npm",
-      "name": "@emnapi/core",
       "version": "1.11.2",
       "license": "MIT",
       "url": "https://www.npmjs.com/package/@emnapi/core/v/1.11.2",
@@ -16444,15 +16424,15 @@
     },
     {
       "ecosystem": "npm",
-      "name": "@emnapi/runtime",
-      "version": "1.10.0",
+      "name": "@emnapi/core",
+      "version": "2.0.0-beta.2",
       "license": "MIT",
-      "url": "https://www.npmjs.com/package/@emnapi/runtime/v/1.10.0",
+      "url": "https://www.npmjs.com/package/@emnapi/core/v/2.0.0-beta.2",
       "scope": "runtime-candidate",
       "evidence": {
         "source": "npm exact-version registry and integrity-verified tarball",
-        "url": "https://registry.npmjs.org/%40emnapi%2Fruntime/1.10.0",
-        "lockIntegrity": "sha512-ewvYlk86xUoGI0zQRNq/mC+16R1QeDlKQy21Ki3oSYXNgLb45GV1P6A0M+/s6nyCuNDqe5VpaY84BzXGwVbwFA=="
+        "url": "https://registry.npmjs.org/%40emnapi%2Fcore/2.0.0-beta.2",
+        "lockIntegrity": "sha512-MzCVoWtcg4Pm2B3je5mMvYMvj3MmBKw+fU7vbsJc9/iT8ip6/eYIHo/Dsm/mr+wsHB6SEyJDuxB09Yy6r/8+4A=="
       },
       "licenseFiles": [
         {
@@ -16504,15 +16484,15 @@
     },
     {
       "ecosystem": "npm",
-      "name": "@emnapi/wasi-threads",
-      "version": "1.2.1",
+      "name": "@emnapi/runtime",
+      "version": "2.0.0-beta.2",
       "license": "MIT",
-      "url": "https://www.npmjs.com/package/@emnapi/wasi-threads/v/1.2.1",
+      "url": "https://www.npmjs.com/package/@emnapi/runtime/v/2.0.0-beta.2",
       "scope": "runtime-candidate",
       "evidence": {
         "source": "npm exact-version registry and integrity-verified tarball",
-        "url": "https://registry.npmjs.org/%40emnapi%2Fwasi-threads/1.2.1",
-        "lockIntegrity": "sha512-uTII7OYF+/Mes/MrcIOYp5yOtSMLBWSIoLPpcgwipoiKbli6k322tcoFsxoIIxPDqW01SQGAgko4EzZi2BNv2w=="
+        "url": "https://registry.npmjs.org/%40emnapi%2Fruntime/2.0.0-beta.2",
+        "lockIntegrity": "sha512-JcrSPzPvZuNZvJqPTF9Fw25LbOJ8avzFVlaf2grmH4Cku0oGP47tRgqPZadcfj3YoZMHkFVnCYFbQM8I+i5QEw=="
       },
       "licenseFiles": [
         {
@@ -16533,6 +16513,26 @@
         "source": "npm exact-version registry and integrity-verified tarball",
         "url": "https://registry.npmjs.org/%40emnapi%2Fwasi-threads/1.2.2",
         "lockIntegrity": "sha512-c95qOXkHdydNKhscBTebqEC1CVAZpyqOfVfBzQ1qgzyl3gfeldUjIggDbIZgDKsHLgnsM+igH7TJ/eAasaVuMA=="
+      },
+      "licenseFiles": [
+        {
+          "source": "package/LICENSE",
+          "path": "licenses/2088f55c6731498410b20c95ebd345ed4a4a800bf74c0fba4d282fd2a021daaa.txt",
+          "sha256": "2088f55c6731498410b20c95ebd345ed4a4a800bf74c0fba4d282fd2a021daaa"
+        }
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@emnapi/wasi-threads",
+      "version": "2.2.0",
+      "license": "MIT",
+      "url": "https://www.npmjs.com/package/@emnapi/wasi-threads/v/2.2.0",
+      "scope": "runtime-candidate",
+      "evidence": {
+        "source": "npm exact-version registry and integrity-verified tarball",
+        "url": "https://registry.npmjs.org/%40emnapi%2Fwasi-threads/2.2.0",
+        "lockIntegrity": "sha512-JP7OYH38Q7+pyTAe14raZHLQIK7BDKbdwji+Xi3pcd/6QkJYQH3SX4wu6EplGrGJWRepoNzedfm0G3B9Z4e9Rw=="
       },
       "licenseFiles": [
         {
@@ -19241,6 +19241,27 @@
     },
     {
       "ecosystem": "npm",
+      "name": "@napi-rs/wasm-runtime",
+      "version": "1.2.6",
+      "license": "MIT",
+      "url": "https://www.npmjs.com/package/@napi-rs/wasm-runtime/v/1.2.6",
+      "scope": "runtime-candidate",
+      "evidence": {
+        "source": "npm exact-version registry and integrity-verified tarball",
+        "url": "https://registry.npmjs.org/%40napi-rs%2Fwasm-runtime/1.2.6",
+        "lockIntegrity": "sha512-mRyDmEw9/fCDXCGfL1sbgIw/GUK0PVxRW4YwgPN61F3LQ+fSyoBFarJVzgGyhF6kRzEQZ0FejDqm4WLXSeqQmw==",
+        "licenseTextSource": "https://raw.githubusercontent.com/napi-rs/napi-rs/4fff029f67693d08be0ff16818eb9ead2637a99e/LICENSE"
+      },
+      "licenseFiles": [
+        {
+          "source": "https://raw.githubusercontent.com/napi-rs/napi-rs/4fff029f67693d08be0ff16818eb9ead2637a99e/LICENSE",
+          "path": "licenses/3f1ce66533302df3a32edbfdfc0b78f0dd34659e4c1f5817162e5ea3c2297215.txt",
+          "sha256": "3f1ce66533302df3a32edbfdfc0b78f0dd34659e4c1f5817162e5ea3c2297215"
+        }
+      ]
+    },
+    {
+      "ecosystem": "npm",
       "name": "@nodable/entities",
       "version": "3.1.0",
       "license": "MIT",
@@ -20462,26 +20483,6 @@
     {
       "ecosystem": "npm",
       "name": "@oxc-project/types",
-      "version": "0.133.0",
-      "license": "MIT",
-      "url": "https://www.npmjs.com/package/@oxc-project/types/v/0.133.0",
-      "scope": "runtime-candidate",
-      "evidence": {
-        "source": "npm package.json",
-        "url": "https://registry.npmjs.org/%40oxc-project%2Ftypes/0.133.0",
-        "lockIntegrity": "sha512-KzkdCd6Uxqnf6l3HOw1xfatAlUURA0g14cvBYFyJ5SaNOQbOUvBr9PKArcPcrNIeRsBdgcUzOGrhKveVpvOIGA=="
-      },
-      "licenseFiles": [
-        {
-          "source": "LICENSE",
-          "path": "licenses/95ced5ecf1133fbf41d409b5555c86c344f83f3b019926057ddbc07cfdcc27b3.txt",
-          "sha256": "95ced5ecf1133fbf41d409b5555c86c344f83f3b019926057ddbc07cfdcc27b3"
-        }
-      ]
-    },
-    {
-      "ecosystem": "npm",
-      "name": "@oxc-project/types",
       "version": "0.141.0",
       "license": "MIT",
       "url": "https://www.npmjs.com/package/@oxc-project/types/v/0.141.0",
@@ -20522,14 +20523,14 @@
     {
       "ecosystem": "npm",
       "name": "@oxc-project/types",
-      "version": "0.152.0",
+      "version": "0.156.0",
       "license": "MIT",
-      "url": "https://www.npmjs.com/package/@oxc-project/types/v/0.152.0",
+      "url": "https://www.npmjs.com/package/@oxc-project/types/v/0.156.0",
       "scope": "runtime-candidate",
       "evidence": {
         "source": "npm package.json",
-        "url": "https://registry.npmjs.org/%40oxc-project%2Ftypes/0.152.0",
-        "lockIntegrity": "sha512-oM/5rLBm2tPkg0iBgkH/FOeR3PCDpY19GTgAZjMFM8h9WI9VW7cLgzp6nwtarYKmovavIQZ+Fe/RKX/8C8O/Rw=="
+        "url": "https://registry.npmjs.org/%40oxc-project%2Ftypes/0.156.0",
+        "lockIntegrity": "sha512-1Duyg48TdJNdyhEB8Xn1L36bT9Pv6GUtlKjHxOys8xkaF/rQq3XJE+bAurSK/AgIz5mGFsb77cn9Pb20+WCScw=="
       },
       "licenseFiles": [
         {
@@ -22015,15 +22016,15 @@
     {
       "ecosystem": "npm",
       "name": "@rolldown/binding-android-arm-eabi",
-      "version": "1.2.12",
+      "version": "1.2.19",
       "license": "MIT",
-      "url": "https://www.npmjs.com/package/@rolldown/binding-android-arm-eabi/v/1.2.12",
+      "url": "https://www.npmjs.com/package/@rolldown/binding-android-arm-eabi/v/1.2.19",
       "scope": "runtime-candidate",
       "evidence": {
         "source": "npm exact-version registry and integrity-verified tarball",
-        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-android-arm-eabi/1.2.12",
-        "lockIntegrity": "sha512-dB/a1214qKfHMXCpgqR4OZT+jS4kTyEXbQGJPqzobt5EwH5rX080pxE37alt3RzvR1bf1Yz/yGqRfrYAxuPw0A==",
-        "licenseTextSource": "Same-version distribution wrapper rolldown@1.2.12"
+        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-android-arm-eabi/1.2.19",
+        "lockIntegrity": "sha512-e+Ebe0WT+9tbXmNKPIiC8YrWAHYwug3m6i4p3rZGGulfZri1jtI4HslT+OZnFf/OIHowWF71DTlHwXBP2SiA7A==",
+        "licenseTextSource": "Same-version distribution wrapper rolldown@1.2.19"
       },
       "licenseFiles": [
         {
@@ -22036,36 +22037,15 @@
     {
       "ecosystem": "npm",
       "name": "@rolldown/binding-android-arm64",
-      "version": "1.0.3",
+      "version": "1.2.19",
       "license": "MIT",
-      "url": "https://www.npmjs.com/package/@rolldown/binding-android-arm64/v/1.0.3",
+      "url": "https://www.npmjs.com/package/@rolldown/binding-android-arm64/v/1.2.19",
       "scope": "runtime-candidate",
       "evidence": {
         "source": "npm exact-version registry and integrity-verified tarball",
-        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-android-arm64/1.0.3",
-        "lockIntegrity": "sha512-454rs7jHngixp/NMxd5srYD57OnzSlZ/eFTETjORQHLwJG1lRtmNOJcBerZlfu4GjKqeq8aCCIQrMdHyhI51Hw==",
-        "licenseTextSource": "Same-version distribution wrapper rolldown@1.0.3"
-      },
-      "licenseFiles": [
-        {
-          "source": "LICENSE",
-          "path": "licenses/23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734.txt",
-          "sha256": "23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734"
-        }
-      ]
-    },
-    {
-      "ecosystem": "npm",
-      "name": "@rolldown/binding-android-arm64",
-      "version": "1.2.12",
-      "license": "MIT",
-      "url": "https://www.npmjs.com/package/@rolldown/binding-android-arm64/v/1.2.12",
-      "scope": "runtime-candidate",
-      "evidence": {
-        "source": "npm exact-version registry and integrity-verified tarball",
-        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-android-arm64/1.2.12",
-        "lockIntegrity": "sha512-7KHFgQ5VJxIHcLlrwrc3Xbds7oTNQT7Pgi9gQCJKrd2VGab/UksIOYp6VD8MzCstGxOKMgNamPwUCfxPdP1OHg==",
-        "licenseTextSource": "Same-version distribution wrapper rolldown@1.2.12"
+        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-android-arm64/1.2.19",
+        "lockIntegrity": "sha512-hOombrTJ+szt2ciEzS7oCA78lMPBgF5UMQWCJIyNfnrI7GLl8HYoFqCnpL2gcPOaXMqryGCU5ExdQKyDDcC+yA==",
+        "licenseTextSource": "Same-version distribution wrapper rolldown@1.2.19"
       },
       "licenseFiles": [
         {
@@ -22078,36 +22058,15 @@
     {
       "ecosystem": "npm",
       "name": "@rolldown/binding-darwin-arm64",
-      "version": "1.0.3",
+      "version": "1.2.19",
       "license": "MIT",
-      "url": "https://www.npmjs.com/package/@rolldown/binding-darwin-arm64/v/1.0.3",
+      "url": "https://www.npmjs.com/package/@rolldown/binding-darwin-arm64/v/1.2.19",
       "scope": "runtime-candidate",
       "evidence": {
         "source": "npm package.json",
-        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-darwin-arm64/1.0.3",
-        "lockIntegrity": "sha512-PcAhP+ynjURNyy8SKGl5DQP94aGuB/7JrXJb/t7P+hanXvQVMWzUvRRhBAcg/lNRadBhoUPqSoP4xw5tR/KBEA==",
-        "licenseTextSource": "Same-version distribution wrapper rolldown@1.0.3"
-      },
-      "licenseFiles": [
-        {
-          "source": "LICENSE",
-          "path": "licenses/23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734.txt",
-          "sha256": "23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734"
-        }
-      ]
-    },
-    {
-      "ecosystem": "npm",
-      "name": "@rolldown/binding-darwin-arm64",
-      "version": "1.2.12",
-      "license": "MIT",
-      "url": "https://www.npmjs.com/package/@rolldown/binding-darwin-arm64/v/1.2.12",
-      "scope": "runtime-candidate",
-      "evidence": {
-        "source": "npm package.json",
-        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-darwin-arm64/1.2.12",
-        "lockIntegrity": "sha512-3YIhqHD96nA5SaYNRBR16HnGv4oavZvXfD/ayHM+oYZ0WD/8lBAtf6zQua4kEyAvpqrluKXl0lnOBoiNby7x9w==",
-        "licenseTextSource": "Same-version distribution wrapper rolldown@1.2.12"
+        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-darwin-arm64/1.2.19",
+        "lockIntegrity": "sha512-XoMA2pwCKGTQzUjPgtRwkedH4WmXhdIPKT6l6oOxd1PUbNodGI6DcBekgN7EC//+x3pfBYX/qL1gNmZAqivw5g==",
+        "licenseTextSource": "Same-version distribution wrapper rolldown@1.2.19"
       },
       "licenseFiles": [
         {
@@ -22120,36 +22079,15 @@
     {
       "ecosystem": "npm",
       "name": "@rolldown/binding-darwin-x64",
-      "version": "1.0.3",
+      "version": "1.2.19",
       "license": "MIT",
-      "url": "https://www.npmjs.com/package/@rolldown/binding-darwin-x64/v/1.0.3",
+      "url": "https://www.npmjs.com/package/@rolldown/binding-darwin-x64/v/1.2.19",
       "scope": "runtime-candidate",
       "evidence": {
         "source": "npm exact-version registry and integrity-verified tarball",
-        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-darwin-x64/1.0.3",
-        "lockIntegrity": "sha512-9YpfeUvSE2RS7wysJ81uOZkXJz7f7Q55H2Gvp3VEw/EsahqDtrphrZ0EwDLK5vvKOzaCrBsjF8JmnMLcUt78Gg==",
-        "licenseTextSource": "Same-version distribution wrapper rolldown@1.0.3"
-      },
-      "licenseFiles": [
-        {
-          "source": "LICENSE",
-          "path": "licenses/23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734.txt",
-          "sha256": "23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734"
-        }
-      ]
-    },
-    {
-      "ecosystem": "npm",
-      "name": "@rolldown/binding-darwin-x64",
-      "version": "1.2.12",
-      "license": "MIT",
-      "url": "https://www.npmjs.com/package/@rolldown/binding-darwin-x64/v/1.2.12",
-      "scope": "runtime-candidate",
-      "evidence": {
-        "source": "npm exact-version registry and integrity-verified tarball",
-        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-darwin-x64/1.2.12",
-        "lockIntegrity": "sha512-UuuJ35MFw4gmFOrE9pEqIV+K3syIKveph+Qc1/ljHZVdoDW4pz/JHR/eMVom+TZGl/5OOvGJOWaOCVt3ZfqhxA==",
-        "licenseTextSource": "Same-version distribution wrapper rolldown@1.2.12"
+        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-darwin-x64/1.2.19",
+        "lockIntegrity": "sha512-zo8EsSSwMZCY/e+fRnGaX02YGgvJD0yvhNi/9hpGPA2MJ9ZF8dPCw75UGfpI6OpQ/myR/dIYmogRvqiZD0TrXg==",
+        "licenseTextSource": "Same-version distribution wrapper rolldown@1.2.19"
       },
       "licenseFiles": [
         {
@@ -22162,36 +22100,15 @@
     {
       "ecosystem": "npm",
       "name": "@rolldown/binding-freebsd-x64",
-      "version": "1.0.3",
+      "version": "1.2.19",
       "license": "MIT",
-      "url": "https://www.npmjs.com/package/@rolldown/binding-freebsd-x64/v/1.0.3",
+      "url": "https://www.npmjs.com/package/@rolldown/binding-freebsd-x64/v/1.2.19",
       "scope": "runtime-candidate",
       "evidence": {
         "source": "npm exact-version registry and integrity-verified tarball",
-        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-freebsd-x64/1.0.3",
-        "lockIntegrity": "sha512-yB1IlAsSNHncV6SCTL27/MVGR5htvQsoGxIv5KMGXALp+Ll1wYsn+x98M9MW7qa+NdSbvrrY7ANI4wLJ0n1e6g==",
-        "licenseTextSource": "Same-version distribution wrapper rolldown@1.0.3"
-      },
-      "licenseFiles": [
-        {
-          "source": "LICENSE",
-          "path": "licenses/23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734.txt",
-          "sha256": "23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734"
-        }
-      ]
-    },
-    {
-      "ecosystem": "npm",
-      "name": "@rolldown/binding-freebsd-x64",
-      "version": "1.2.12",
-      "license": "MIT",
-      "url": "https://www.npmjs.com/package/@rolldown/binding-freebsd-x64/v/1.2.12",
-      "scope": "runtime-candidate",
-      "evidence": {
-        "source": "npm exact-version registry and integrity-verified tarball",
-        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-freebsd-x64/1.2.12",
-        "lockIntegrity": "sha512-uMvssit0a4W+/7D8CbHUvG719mH3R2jwXAlh/XcPvuHTE0g++LymF88DCGNX0HM2rBOn0xrzgXktIB6fLSJBTQ==",
-        "licenseTextSource": "Same-version distribution wrapper rolldown@1.2.12"
+        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-freebsd-x64/1.2.19",
+        "lockIntegrity": "sha512-O8ISAOfI1nj7AuBPd30FSF47z7f7lzlk5poQVGgiikvQuGEBFYvW8ki+UEnT+YJPnNGjQzn304klt4O9FUE7mA==",
+        "licenseTextSource": "Same-version distribution wrapper rolldown@1.2.19"
       },
       "licenseFiles": [
         {
@@ -22204,36 +22121,15 @@
     {
       "ecosystem": "npm",
       "name": "@rolldown/binding-linux-arm-gnueabihf",
-      "version": "1.0.3",
+      "version": "1.2.19",
       "license": "MIT",
-      "url": "https://www.npmjs.com/package/@rolldown/binding-linux-arm-gnueabihf/v/1.0.3",
+      "url": "https://www.npmjs.com/package/@rolldown/binding-linux-arm-gnueabihf/v/1.2.19",
       "scope": "runtime-candidate",
       "evidence": {
         "source": "npm exact-version registry and integrity-verified tarball",
-        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-linux-arm-gnueabihf/1.0.3",
-        "lockIntegrity": "sha512-Yi30IVAAfLUCy2MseFjbB1jAMDl1VMCAas5StnYp8da9+CKvMd2H2cbEjWcw5NPaPqzvYkVIaF1nNUG+b7u/sw==",
-        "licenseTextSource": "Same-version distribution wrapper rolldown@1.0.3"
-      },
-      "licenseFiles": [
-        {
-          "source": "LICENSE",
-          "path": "licenses/23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734.txt",
-          "sha256": "23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734"
-        }
-      ]
-    },
-    {
-      "ecosystem": "npm",
-      "name": "@rolldown/binding-linux-arm-gnueabihf",
-      "version": "1.2.12",
-      "license": "MIT",
-      "url": "https://www.npmjs.com/package/@rolldown/binding-linux-arm-gnueabihf/v/1.2.12",
-      "scope": "runtime-candidate",
-      "evidence": {
-        "source": "npm exact-version registry and integrity-verified tarball",
-        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-linux-arm-gnueabihf/1.2.12",
-        "lockIntegrity": "sha512-XcFu0R0xWnwzSf4IQgFH1rJIckPN1pLy2R+4r9IDB7Yfu/ys9cVqfa4pBrMHj7a3gl8mIR4nRNPg0e5IvEVs6g==",
-        "licenseTextSource": "Same-version distribution wrapper rolldown@1.2.12"
+        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-linux-arm-gnueabihf/1.2.19",
+        "lockIntegrity": "sha512-/lYCba5NO0yq4S0jGMH8QTBtkvQxoXjoQWzF5BcWp9MjB9jxVRD1GQDNofkVjcOj30DWyhLIN/4Oe60JKzaONw==",
+        "licenseTextSource": "Same-version distribution wrapper rolldown@1.2.19"
       },
       "licenseFiles": [
         {
@@ -22246,36 +22142,15 @@
     {
       "ecosystem": "npm",
       "name": "@rolldown/binding-linux-arm64-gnu",
-      "version": "1.0.3",
+      "version": "1.2.19",
       "license": "MIT",
-      "url": "https://www.npmjs.com/package/@rolldown/binding-linux-arm64-gnu/v/1.0.3",
+      "url": "https://www.npmjs.com/package/@rolldown/binding-linux-arm64-gnu/v/1.2.19",
       "scope": "runtime-candidate",
       "evidence": {
         "source": "npm exact-version registry and integrity-verified tarball",
-        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-linux-arm64-gnu/1.0.3",
-        "lockIntegrity": "sha512-jsO7R8To+AdlYgUmN5sHSCZbfhtMBkO0WUx8iORQnPcMMdgr7qM2DQmMwgabs3GhNztdmoKkMKQFHD6DTMCIQw==",
-        "licenseTextSource": "Same-version distribution wrapper rolldown@1.0.3"
-      },
-      "licenseFiles": [
-        {
-          "source": "LICENSE",
-          "path": "licenses/23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734.txt",
-          "sha256": "23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734"
-        }
-      ]
-    },
-    {
-      "ecosystem": "npm",
-      "name": "@rolldown/binding-linux-arm64-gnu",
-      "version": "1.2.12",
-      "license": "MIT",
-      "url": "https://www.npmjs.com/package/@rolldown/binding-linux-arm64-gnu/v/1.2.12",
-      "scope": "runtime-candidate",
-      "evidence": {
-        "source": "npm exact-version registry and integrity-verified tarball",
-        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-linux-arm64-gnu/1.2.12",
-        "lockIntegrity": "sha512-260UrKgn8tz39ak+SMDOirKzr7V04M9dWPw5llW00SwBivCZoWcRBKV1d8cXnRkUmSZA3BdiUmBHWk7734Ulpw==",
-        "licenseTextSource": "Same-version distribution wrapper rolldown@1.2.12"
+        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-linux-arm64-gnu/1.2.19",
+        "lockIntegrity": "sha512-pm/apFMBnSbFb3O6nG5pHO1iqHhZrjGDFEjSm+ot9J17XXPvH9L90y5h+jgfHCE+Qdlsvy8qKEcU4VKxgjD+vA==",
+        "licenseTextSource": "Same-version distribution wrapper rolldown@1.2.19"
       },
       "licenseFiles": [
         {
@@ -22288,36 +22163,15 @@
     {
       "ecosystem": "npm",
       "name": "@rolldown/binding-linux-arm64-musl",
-      "version": "1.0.3",
+      "version": "1.2.19",
       "license": "MIT",
-      "url": "https://www.npmjs.com/package/@rolldown/binding-linux-arm64-musl/v/1.0.3",
+      "url": "https://www.npmjs.com/package/@rolldown/binding-linux-arm64-musl/v/1.2.19",
       "scope": "runtime-candidate",
       "evidence": {
         "source": "npm exact-version registry and integrity-verified tarball",
-        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-linux-arm64-musl/1.0.3",
-        "lockIntegrity": "sha512-VWkUHwWriDciit80wleYwKILoR/KMvxh/IdwS/paX+ZgpuRpCrKLUdadJbc0NpBEiyhpYawsJ73j9aCvOH+f7Q==",
-        "licenseTextSource": "Same-version distribution wrapper rolldown@1.0.3"
-      },
-      "licenseFiles": [
-        {
-          "source": "LICENSE",
-          "path": "licenses/23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734.txt",
-          "sha256": "23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734"
-        }
-      ]
-    },
-    {
-      "ecosystem": "npm",
-      "name": "@rolldown/binding-linux-arm64-musl",
-      "version": "1.2.12",
-      "license": "MIT",
-      "url": "https://www.npmjs.com/package/@rolldown/binding-linux-arm64-musl/v/1.2.12",
-      "scope": "runtime-candidate",
-      "evidence": {
-        "source": "npm exact-version registry and integrity-verified tarball",
-        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-linux-arm64-musl/1.2.12",
-        "lockIntegrity": "sha512-5YK1I9SqDkbPgc1IA8BgDl34suqUS2q0KWnBrirm0E51YjOs6eo6dV6jbQfNE/argHRSvd0QUGgtpIoYx+WWpw==",
-        "licenseTextSource": "Same-version distribution wrapper rolldown@1.2.12"
+        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-linux-arm64-musl/1.2.19",
+        "lockIntegrity": "sha512-K1SmQp3FFichn8oqrNIwvFoZ5wcvjC7goBzpaMNvLf9FZc+QB/QvLmnpJZgAAGHiD980tP8FZZnXk2K94rvlxg==",
+        "licenseTextSource": "Same-version distribution wrapper rolldown@1.2.19"
       },
       "licenseFiles": [
         {
@@ -22330,36 +22184,15 @@
     {
       "ecosystem": "npm",
       "name": "@rolldown/binding-linux-ppc64-gnu",
-      "version": "1.0.3",
+      "version": "1.2.19",
       "license": "MIT",
-      "url": "https://www.npmjs.com/package/@rolldown/binding-linux-ppc64-gnu/v/1.0.3",
+      "url": "https://www.npmjs.com/package/@rolldown/binding-linux-ppc64-gnu/v/1.2.19",
       "scope": "runtime-candidate",
       "evidence": {
         "source": "npm exact-version registry and integrity-verified tarball",
-        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-linux-ppc64-gnu/1.0.3",
-        "lockIntegrity": "sha512-5f1laC0SlIR0yDbFCd8acUhvJIag6N3zC5P7oUPN6wX0aOma+uKJ0wBDH5aq7I1PVI2ttTlhJwzwRIBnLiSGEg==",
-        "licenseTextSource": "Same-version distribution wrapper rolldown@1.0.3"
-      },
-      "licenseFiles": [
-        {
-          "source": "LICENSE",
-          "path": "licenses/23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734.txt",
-          "sha256": "23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734"
-        }
-      ]
-    },
-    {
-      "ecosystem": "npm",
-      "name": "@rolldown/binding-linux-ppc64-gnu",
-      "version": "1.2.12",
-      "license": "MIT",
-      "url": "https://www.npmjs.com/package/@rolldown/binding-linux-ppc64-gnu/v/1.2.12",
-      "scope": "runtime-candidate",
-      "evidence": {
-        "source": "npm exact-version registry and integrity-verified tarball",
-        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-linux-ppc64-gnu/1.2.12",
-        "lockIntegrity": "sha512-Rkcrmp7eFRg74yL5fXEU91JEWbdEPLevWwGtXpmhbjlD1StScbWTmO94Bhly+Mo+ketKYkdmM1vNUKeWSlx8cQ==",
-        "licenseTextSource": "Same-version distribution wrapper rolldown@1.2.12"
+        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-linux-ppc64-gnu/1.2.19",
+        "lockIntegrity": "sha512-I0xwD57jP/3A7+5UPZin2w8Y7XHEmEM5zqpYZOcQ45MlNW6tUJUziymV3yRr7rL4vwyfEcRsRksC4a7Kc08p5Q==",
+        "licenseTextSource": "Same-version distribution wrapper rolldown@1.2.19"
       },
       "licenseFiles": [
         {
@@ -22372,36 +22205,15 @@
     {
       "ecosystem": "npm",
       "name": "@rolldown/binding-linux-s390x-gnu",
-      "version": "1.0.3",
+      "version": "1.2.19",
       "license": "MIT",
-      "url": "https://www.npmjs.com/package/@rolldown/binding-linux-s390x-gnu/v/1.0.3",
+      "url": "https://www.npmjs.com/package/@rolldown/binding-linux-s390x-gnu/v/1.2.19",
       "scope": "runtime-candidate",
       "evidence": {
         "source": "npm exact-version registry and integrity-verified tarball",
-        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-linux-s390x-gnu/1.0.3",
-        "lockIntegrity": "sha512-Iq4ko0r4XsgbrF/LunNgHtAGLRRVE2kXonAXQ/MV0mC6jQpMOhW1SvtZja2EhC/kd05++bP78dsqBeIQyYJ6Yg==",
-        "licenseTextSource": "Same-version distribution wrapper rolldown@1.0.3"
-      },
-      "licenseFiles": [
-        {
-          "source": "LICENSE",
-          "path": "licenses/23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734.txt",
-          "sha256": "23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734"
-        }
-      ]
-    },
-    {
-      "ecosystem": "npm",
-      "name": "@rolldown/binding-linux-s390x-gnu",
-      "version": "1.2.12",
-      "license": "MIT",
-      "url": "https://www.npmjs.com/package/@rolldown/binding-linux-s390x-gnu/v/1.2.12",
-      "scope": "runtime-candidate",
-      "evidence": {
-        "source": "npm exact-version registry and integrity-verified tarball",
-        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-linux-s390x-gnu/1.2.12",
-        "lockIntegrity": "sha512-qvK4DuAsQc2BSjlx+Xr+IzOIvvxbGZqxFwdWfG6F518Erj0GGISyQbJ6pIappnOxlNPzNHvo/L0BwB30GZ+zVw==",
-        "licenseTextSource": "Same-version distribution wrapper rolldown@1.2.12"
+        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-linux-s390x-gnu/1.2.19",
+        "lockIntegrity": "sha512-BrtEHT24SNXj9HiXqy+s/kXiSiQGt6EKCPUlRirAoIioVxKGnbXBUEkbZASAei7iZJB0/Ynm+0JP00Ipx7AnSw==",
+        "licenseTextSource": "Same-version distribution wrapper rolldown@1.2.19"
       },
       "licenseFiles": [
         {
@@ -22414,36 +22226,15 @@
     {
       "ecosystem": "npm",
       "name": "@rolldown/binding-linux-x64-gnu",
-      "version": "1.0.3",
+      "version": "1.2.19",
       "license": "MIT",
-      "url": "https://www.npmjs.com/package/@rolldown/binding-linux-x64-gnu/v/1.0.3",
+      "url": "https://www.npmjs.com/package/@rolldown/binding-linux-x64-gnu/v/1.2.19",
       "scope": "runtime-candidate",
       "evidence": {
         "source": "npm exact-version registry and integrity-verified tarball",
-        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-linux-x64-gnu/1.0.3",
-        "lockIntegrity": "sha512-B8m6tD5+/N5FeNQFbKlLA/2yVq9ycQP1SeedyEYYKWBNR3ZQbkvIUcNnDNM03lO1l5F2roiiFJGgvoLLyZXtSg==",
-        "licenseTextSource": "Same-version distribution wrapper rolldown@1.0.3"
-      },
-      "licenseFiles": [
-        {
-          "source": "LICENSE",
-          "path": "licenses/23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734.txt",
-          "sha256": "23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734"
-        }
-      ]
-    },
-    {
-      "ecosystem": "npm",
-      "name": "@rolldown/binding-linux-x64-gnu",
-      "version": "1.2.12",
-      "license": "MIT",
-      "url": "https://www.npmjs.com/package/@rolldown/binding-linux-x64-gnu/v/1.2.12",
-      "scope": "runtime-candidate",
-      "evidence": {
-        "source": "npm exact-version registry and integrity-verified tarball",
-        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-linux-x64-gnu/1.2.12",
-        "lockIntegrity": "sha512-Q9uLBO53Xd4QIq1WOycVQyPP1O4HhraEV2qqb3uTrnVw6QZih9duY4vNXOivL1xoUS1/z+W8eF4NMfl2a8Sdjw==",
-        "licenseTextSource": "Same-version distribution wrapper rolldown@1.2.12"
+        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-linux-x64-gnu/1.2.19",
+        "lockIntegrity": "sha512-rm75/9DkHKeU2WnA8w4X94WGYgLlDCFCfkQC+4bguVJmC/jvDRv2B+2wLOYhyE0fVuv7//Ckk39OoOufyCu76Q==",
+        "licenseTextSource": "Same-version distribution wrapper rolldown@1.2.19"
       },
       "licenseFiles": [
         {
@@ -22456,36 +22247,15 @@
     {
       "ecosystem": "npm",
       "name": "@rolldown/binding-linux-x64-musl",
-      "version": "1.0.3",
+      "version": "1.2.19",
       "license": "MIT",
-      "url": "https://www.npmjs.com/package/@rolldown/binding-linux-x64-musl/v/1.0.3",
+      "url": "https://www.npmjs.com/package/@rolldown/binding-linux-x64-musl/v/1.2.19",
       "scope": "runtime-candidate",
       "evidence": {
         "source": "npm exact-version registry and integrity-verified tarball",
-        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-linux-x64-musl/1.0.3",
-        "lockIntegrity": "sha512-pSdpdUJHkuCxun9LE7jvgUB9qsRgaiyNNCX7m/AvHTcq67AiT/Yhoxvw5zPfhrM8k/BfP8ce/hMOpthKDpEUow==",
-        "licenseTextSource": "Same-version distribution wrapper rolldown@1.0.3"
-      },
-      "licenseFiles": [
-        {
-          "source": "LICENSE",
-          "path": "licenses/23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734.txt",
-          "sha256": "23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734"
-        }
-      ]
-    },
-    {
-      "ecosystem": "npm",
-      "name": "@rolldown/binding-linux-x64-musl",
-      "version": "1.2.12",
-      "license": "MIT",
-      "url": "https://www.npmjs.com/package/@rolldown/binding-linux-x64-musl/v/1.2.12",
-      "scope": "runtime-candidate",
-      "evidence": {
-        "source": "npm exact-version registry and integrity-verified tarball",
-        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-linux-x64-musl/1.2.12",
-        "lockIntegrity": "sha512-3IBxWFMjbOZskDPKv8Lf9BCnahlKuHthWkYnyIxOH/QcJrFcS4EmcenthApkwr/5+nEqZlLzeYbxeMaX7A5u4g==",
-        "licenseTextSource": "Same-version distribution wrapper rolldown@1.2.12"
+        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-linux-x64-musl/1.2.19",
+        "lockIntegrity": "sha512-irh/4+iYFM4GAzpluDErgjz89bj6NDtqqMAG/6O1LG38Ed3NpyebzCpcVNkFW8uhy+/3/BocUvnXDR33CXWe9A==",
+        "licenseTextSource": "Same-version distribution wrapper rolldown@1.2.19"
       },
       "licenseFiles": [
         {
@@ -22498,36 +22268,15 @@
     {
       "ecosystem": "npm",
       "name": "@rolldown/binding-openharmony-arm64",
-      "version": "1.0.3",
+      "version": "1.2.19",
       "license": "MIT",
-      "url": "https://www.npmjs.com/package/@rolldown/binding-openharmony-arm64/v/1.0.3",
+      "url": "https://www.npmjs.com/package/@rolldown/binding-openharmony-arm64/v/1.2.19",
       "scope": "runtime-candidate",
       "evidence": {
         "source": "npm exact-version registry and integrity-verified tarball",
-        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-openharmony-arm64/1.0.3",
-        "lockIntegrity": "sha512-OXXS3RKJgX2uLwM+gYyuH5omcH8fL1LJs96pZGgtetVCahON57+d4SJHzTgZiOjxgGkSnpXpOsWuPDGAKAigEg==",
-        "licenseTextSource": "Same-version distribution wrapper rolldown@1.0.3"
-      },
-      "licenseFiles": [
-        {
-          "source": "LICENSE",
-          "path": "licenses/23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734.txt",
-          "sha256": "23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734"
-        }
-      ]
-    },
-    {
-      "ecosystem": "npm",
-      "name": "@rolldown/binding-openharmony-arm64",
-      "version": "1.2.12",
-      "license": "MIT",
-      "url": "https://www.npmjs.com/package/@rolldown/binding-openharmony-arm64/v/1.2.12",
-      "scope": "runtime-candidate",
-      "evidence": {
-        "source": "npm exact-version registry and integrity-verified tarball",
-        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-openharmony-arm64/1.2.12",
-        "lockIntegrity": "sha512-xtX61xg4LKPkPWilZU1ynKClz5Gj4bf74LML4r3eVLWumKnGjoEr1OSHQhMdbBDoYTi+yjrujvpZe2pUnqCrrA==",
-        "licenseTextSource": "Same-version distribution wrapper rolldown@1.2.12"
+        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-openharmony-arm64/1.2.19",
+        "lockIntegrity": "sha512-+KWTWNoPt+CfSq94CiceWu3yPE+QzkaG+phPyz9G60tmZLwfQkcA4AeksafzvJAw4pvg1mcd5a1TkUqVv0s4JA==",
+        "licenseTextSource": "Same-version distribution wrapper rolldown@1.2.19"
       },
       "licenseFiles": [
         {
@@ -22540,15 +22289,15 @@
     {
       "ecosystem": "npm",
       "name": "@rolldown/binding-wasm32-wasi",
-      "version": "1.0.3",
+      "version": "1.2.19",
       "license": "MIT",
-      "url": "https://www.npmjs.com/package/@rolldown/binding-wasm32-wasi/v/1.0.3",
+      "url": "https://www.npmjs.com/package/@rolldown/binding-wasm32-wasi/v/1.2.19",
       "scope": "runtime-candidate",
       "evidence": {
         "source": "npm exact-version registry and integrity-verified tarball",
-        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-wasm32-wasi/1.0.3",
-        "lockIntegrity": "sha512-JTtb8BWFynicNSoPrehsCzBtOKjZ6jhMiPFEmOiuXg1Fl8dn2KHQob+GuPSGR0dryQa1PQJbzjF3dqO/whhjLg==",
-        "licenseTextSource": "Same-version distribution wrapper rolldown@1.0.3"
+        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-wasm32-wasi/1.2.19",
+        "lockIntegrity": "sha512-7EH+skOsl5qpWnK0vzamgJFhOv1cwxQpsxm8tI883K9fur5c27p8q87fzEO6BbBPabA2/+s/zR63/pLc137iOg==",
+        "licenseTextSource": "Same-version distribution wrapper rolldown@1.2.19"
       },
       "licenseFiles": [
         {
@@ -22561,36 +22310,15 @@
     {
       "ecosystem": "npm",
       "name": "@rolldown/binding-win32-arm64-msvc",
-      "version": "1.0.3",
+      "version": "1.2.19",
       "license": "MIT",
-      "url": "https://www.npmjs.com/package/@rolldown/binding-win32-arm64-msvc/v/1.0.3",
+      "url": "https://www.npmjs.com/package/@rolldown/binding-win32-arm64-msvc/v/1.2.19",
       "scope": "runtime-candidate",
       "evidence": {
         "source": "npm exact-version registry and integrity-verified tarball",
-        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-win32-arm64-msvc/1.0.3",
-        "lockIntegrity": "sha512-gEdFFEN70A/jxb2svrWsN3aDL7OUtmvlOy+6fa2jxG8K0wQ1ZbdeLGnidov6Yu5/733dI5ySfzFlQ/cb0bSz1g==",
-        "licenseTextSource": "Same-version distribution wrapper rolldown@1.0.3"
-      },
-      "licenseFiles": [
-        {
-          "source": "LICENSE",
-          "path": "licenses/23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734.txt",
-          "sha256": "23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734"
-        }
-      ]
-    },
-    {
-      "ecosystem": "npm",
-      "name": "@rolldown/binding-win32-arm64-msvc",
-      "version": "1.2.12",
-      "license": "MIT",
-      "url": "https://www.npmjs.com/package/@rolldown/binding-win32-arm64-msvc/v/1.2.12",
-      "scope": "runtime-candidate",
-      "evidence": {
-        "source": "npm exact-version registry and integrity-verified tarball",
-        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-win32-arm64-msvc/1.2.12",
-        "lockIntegrity": "sha512-At7fPB6PCaIjzgIhEZFxuT+BBFqiQibJDT4d3PhiR3f4E7bbMZF4aKblbFfEM3sETRDd1YiQx/+U/g/B/ou5Ew==",
-        "licenseTextSource": "Same-version distribution wrapper rolldown@1.2.12"
+        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-win32-arm64-msvc/1.2.19",
+        "lockIntegrity": "sha512-3Q1Yg1Q7tEvBWoZf5rFvG/GKZQPgwfru+p4wBajDfJFBs0SHCpL++dfTjW9gyAKd1T7ZpIYvdaUax7Pa/IhFVQ==",
+        "licenseTextSource": "Same-version distribution wrapper rolldown@1.2.19"
       },
       "licenseFiles": [
         {
@@ -22603,36 +22331,15 @@
     {
       "ecosystem": "npm",
       "name": "@rolldown/binding-win32-x64-msvc",
-      "version": "1.0.3",
+      "version": "1.2.19",
       "license": "MIT",
-      "url": "https://www.npmjs.com/package/@rolldown/binding-win32-x64-msvc/v/1.0.3",
+      "url": "https://www.npmjs.com/package/@rolldown/binding-win32-x64-msvc/v/1.2.19",
       "scope": "runtime-candidate",
       "evidence": {
         "source": "npm exact-version registry and integrity-verified tarball",
-        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-win32-x64-msvc/1.0.3",
-        "lockIntegrity": "sha512-eXB7CHuaQdqmJcc3koCNtNPmT/bj2gc999kUFgBxG8Ac0NdgXc4rkCHhqrgrhN3zddvvvrgzj1e90SuSfmyIXA==",
-        "licenseTextSource": "Same-version distribution wrapper rolldown@1.0.3"
-      },
-      "licenseFiles": [
-        {
-          "source": "LICENSE",
-          "path": "licenses/23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734.txt",
-          "sha256": "23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734"
-        }
-      ]
-    },
-    {
-      "ecosystem": "npm",
-      "name": "@rolldown/binding-win32-x64-msvc",
-      "version": "1.2.12",
-      "license": "MIT",
-      "url": "https://www.npmjs.com/package/@rolldown/binding-win32-x64-msvc/v/1.2.12",
-      "scope": "runtime-candidate",
-      "evidence": {
-        "source": "npm exact-version registry and integrity-verified tarball",
-        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-win32-x64-msvc/1.2.12",
-        "lockIntegrity": "sha512-WIw2haVKwjuYdXkHaoC0mF8Le71TuCBxjrdKqLbJGctbBABj+ClfmNvtbOnzpq3RokNo5+V1qhtSzJyXorsklQ==",
-        "licenseTextSource": "Same-version distribution wrapper rolldown@1.2.12"
+        "url": "https://registry.npmjs.org/%40rolldown%2Fbinding-win32-x64-msvc/1.2.19",
+        "lockIntegrity": "sha512-y/sqRRc6d7hECzOFc5n3LSeqctmIp9mMjY1Kq4s14uLPd/LZ4z7i1zrW6fMtp2mPeuQIC4e6ULMcwQzMomqQag==",
+        "licenseTextSource": "Same-version distribution wrapper rolldown@1.2.19"
       },
       "licenseFiles": [
         {
@@ -32864,6 +32571,26 @@
     {
       "ecosystem": "npm",
       "name": "nanoid",
+      "version": "3.3.20",
+      "license": "MIT",
+      "url": "https://www.npmjs.com/package/nanoid/v/3.3.20",
+      "scope": "runtime-candidate",
+      "evidence": {
+        "source": "npm package.json",
+        "url": "https://registry.npmjs.org/nanoid/3.3.20",
+        "lockIntegrity": "sha512-uKdg2G3GNCKQn9byYOpxbGqrT2fGO5KRt5J/8b3pok8rT6qxGWF6hxMyJiEYtAf+FVyYuD9hRaDqX5uPFYJ4ZQ=="
+      },
+      "licenseFiles": [
+        {
+          "source": "LICENSE",
+          "path": "licenses/da4db1480d9beea3483a2eda5c53b22238d0827d57da162b48f122e04d2d9987.txt",
+          "sha256": "da4db1480d9beea3483a2eda5c53b22238d0827d57da162b48f122e04d2d9987"
+        }
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "nanoid",
       "version": "5.1.16",
       "license": "MIT",
       "url": "https://www.npmjs.com/package/nanoid/v/5.1.16",
@@ -34340,6 +34067,26 @@
     },
     {
       "ecosystem": "npm",
+      "name": "postcss",
+      "version": "8.5.35",
+      "license": "MIT",
+      "url": "https://www.npmjs.com/package/postcss/v/8.5.35",
+      "scope": "runtime-candidate",
+      "evidence": {
+        "source": "npm package.json",
+        "url": "https://registry.npmjs.org/postcss/8.5.35",
+        "lockIntegrity": "sha512-BcO2AITrmcLMT9E6ePMePF2b8zIO3bDQrwcojnCZFncJ0V5cdITS09TOST7mj1wm/lCCMPmwkYUX3kY5zdLifA=="
+      },
+      "licenseFiles": [
+        {
+          "source": "LICENSE",
+          "path": "licenses/5be1f3465bba68a626777f984878814aaf35e7ef8e9fd314d469bcf887050fb8.txt",
+          "sha256": "5be1f3465bba68a626777f984878814aaf35e7ef8e9fd314d469bcf887050fb8"
+        }
+      ]
+    },
+    {
+      "ecosystem": "npm",
       "name": "postcss-calc",
       "version": "10.1.1",
       "license": "MIT",
@@ -35541,34 +35288,14 @@
     {
       "ecosystem": "npm",
       "name": "rolldown",
-      "version": "1.0.3",
+      "version": "1.2.19",
       "license": "MIT",
-      "url": "https://www.npmjs.com/package/rolldown/v/1.0.3",
+      "url": "https://www.npmjs.com/package/rolldown/v/1.2.19",
       "scope": "runtime-candidate",
       "evidence": {
         "source": "npm package.json",
-        "url": "https://registry.npmjs.org/rolldown/1.0.3",
-        "lockIntegrity": "sha512-i00lAJ2ks1BYr7rjNjKC7BcqAS7nVfiT3QX1SI5aY+AFHblCmaUf9OE9dbdzDvW6dJxbi2ZCZiy9v3CcwOiX3g=="
-      },
-      "licenseFiles": [
-        {
-          "source": "LICENSE",
-          "path": "licenses/23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734.txt",
-          "sha256": "23ecfff35a5a2e80d92142f75228912c3b1abc4b5a8337a821ff4397e2f9f734"
-        }
-      ]
-    },
-    {
-      "ecosystem": "npm",
-      "name": "rolldown",
-      "version": "1.2.12",
-      "license": "MIT",
-      "url": "https://www.npmjs.com/package/rolldown/v/1.2.12",
-      "scope": "runtime-candidate",
-      "evidence": {
-        "source": "npm package.json",
-        "url": "https://registry.npmjs.org/rolldown/1.2.12",
-        "lockIntegrity": "sha512-8wafseiaG80xmXSfqidUNqZcylTlhmPZZt+za2m+js2sFZ8dTNlhIOV2WcbIPx2hgwPBJpEUGFAMZ9bgBBLTSQ=="
+        "url": "https://registry.npmjs.org/rolldown/1.2.19",
+        "lockIntegrity": "sha512-QIiV1J9d0pzN4jeeTH4sjPy0AZ6cAy2cG0ExeoE1+U8Rvj+hR3gYkokx0YbeUNGlZqiQJJ2utcETe0oKXwzsuA=="
       },
       "licenseFiles": [
         {
@@ -36527,6 +36254,26 @@
         "source": "npm package.json",
         "url": "https://registry.npmjs.org/source-map-js/1.2.2",
         "lockIntegrity": "sha512-KGj/8Y43x35aZVDtt+J4mK1hoLGHULMYfSkODJNQjNDC3oW1PqPoxMwo0pLUsWM/UEGzON/NxeHywEfNXNP3Vw=="
+      },
+      "licenseFiles": [
+        {
+          "source": "LICENSE",
+          "path": "licenses/6cb0631f71c7749763fd3dd1d5bee52dd1070ec17f2edc1710079ad070bd2fbd.txt",
+          "sha256": "6cb0631f71c7749763fd3dd1d5bee52dd1070ec17f2edc1710079ad070bd2fbd"
+        }
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "source-map-js",
+      "version": "1.3.0",
+      "license": "BSD-3-Clause",
+      "url": "https://www.npmjs.com/package/source-map-js/v/1.3.0",
+      "scope": "runtime-candidate",
+      "evidence": {
+        "source": "npm package.json",
+        "url": "https://registry.npmjs.org/source-map-js/1.3.0",
+        "lockIntegrity": "sha512-pdUVfIWcK0kCgK831ibqkZDcL7I9zljjOu0TQFnA+fiQ6y1CYqYB7RkTOHHO45FGMg5P/Mvk/+4ToQ7gAYAL5Q=="
       },
       "licenseFiles": [
         {
@@ -38327,40 +38074,20 @@
     {
       "ecosystem": "npm",
       "name": "vite",
-      "version": "8.0.16",
+      "version": "8.3.8",
       "license": "MIT",
-      "url": "https://www.npmjs.com/package/vite/v/8.0.16",
+      "url": "https://www.npmjs.com/package/vite/v/8.3.8",
       "scope": "runtime-candidate",
       "evidence": {
         "source": "npm package.json",
-        "url": "https://registry.npmjs.org/vite/8.0.16",
-        "lockIntegrity": "sha512-h9bXPmJichP5fLmVQo3PyaGSDE2n3aPuomeAlVRm0JLmt4rY6zmPKd59HYI4LNW8oTK7tlTsuC7l/m7awx9Jcw=="
+        "url": "https://registry.npmjs.org/vite/8.3.8",
+        "lockIntegrity": "sha512-LzOn3h9rG/0vhLdXrV4yJ4QFA9eEoqCl+Yx+kGJd7aB9w6nfNgVHKSYwLPZUHrz4ZGa+t+kXjV9itvcHDLQouA=="
       },
       "licenseFiles": [
         {
           "source": "LICENSE.md",
-          "path": "licenses/21d9391f0a581d83e5f4faceac10136ef6b90588ef10ef7fb681a228044cc562.txt",
-          "sha256": "21d9391f0a581d83e5f4faceac10136ef6b90588ef10ef7fb681a228044cc562"
-        }
-      ]
-    },
-    {
-      "ecosystem": "npm",
-      "name": "vite",
-      "version": "8.3.2",
-      "license": "MIT",
-      "url": "https://www.npmjs.com/package/vite/v/8.3.2",
-      "scope": "runtime-candidate",
-      "evidence": {
-        "source": "npm package.json",
-        "url": "https://registry.npmjs.org/vite/8.3.2",
-        "lockIntegrity": "sha512-SQr1x6W5vVSbROg7vsyXIaxK9b0G7zsT68acdWWRmnBUsgDieLCRG+Rep9WdZgcposvv/GSnr4GUUBqB3vXq6w=="
-      },
-      "licenseFiles": [
-        {
-          "source": "LICENSE.md",
-          "path": "licenses/a47172e44a86a7e2cd1c16282341f7726ec60caafe3a6166fe3e0602005b6fa6.txt",
-          "sha256": "a47172e44a86a7e2cd1c16282341f7726ec60caafe3a6166fe3e0602005b6fa6"
+          "path": "licenses/a22152baa1aef74402443008e767e7c689a524c0909d19b0431d97f5ab066a13.txt",
+          "sha256": "a22152baa1aef74402443008e767e7c689a524c0909d19b0431d97f5ab066a13"
         }
       ]
     },
