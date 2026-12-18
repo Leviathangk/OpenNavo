@@ -188,11 +188,14 @@
   "package": {
     "link": {
       "chip": "官網下載",
+      "chipAppStore": "Mac App Store",
       "chipGithub": "GitHub",
       "meta": "下載網址來自 {source} · OpenNavo 不託管安裝包",
       "notHosted": "OpenNavo 不託管安裝包，下載直接來自開發者。",
+      "notHostedAppStore": "OpenNavo 不託管安裝包，下載透過 Mac App Store 完成。",
       "downloadTitle": "下載",
       "officialDownload": "前往官網下載",
+      "appStoreDownload": "前往 Mac App Store 下載",
       "goDownload": "前往下載",
       "release": "{version} · {time}釋出",
       "download": "下載",

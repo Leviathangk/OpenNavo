@@ -51,7 +51,7 @@ pub fn observe(path: &Path, assess: bool) -> Result<Observation, AppError> {
     let path_text = path
         .to_str()
         .ok_or_else(|| fail("E_UPDATE_IDENTITY", "bundle_path"))?;
-    let verification = crate::native_command::output(
+    let verification = crate::native_command::output_truncated(
         "/usr/bin/codesign",
         &[
             "--verify",
@@ -145,7 +145,7 @@ pub fn observe(path: &Path, assess: bool) -> Result<Observation, AppError> {
 }
 
 pub fn assess_notarization(path: &Path, kind: &str) -> Result<bool, AppError> {
-    let output = crate::native_command::output(
+    let output = crate::native_command::output_truncated(
         "/usr/sbin/spctl",
         &[
             "--assess",
@@ -195,7 +195,7 @@ fn notarization_result(
 
 impl Inspector for NativeInspector {
     fn inspect(&self, path: &Path) -> Result<Identity, AppError> {
-        let output = crate::native_command::output(
+        let output = crate::native_command::output_truncated(
             "/usr/bin/codesign",
             &[
                 "--verify",
@@ -234,7 +234,7 @@ impl Inspector for NativeInspector {
         // codesign treats a plain -R argument as a file name. The leading '='
         // selects literal requirement source, preserving its quotes/comments.
         let literal = format!("={requirement}");
-        let result = crate::native_command::output(
+        let result = crate::native_command::output_truncated(
             "/usr/bin/codesign",
             &[
                 "--verify",

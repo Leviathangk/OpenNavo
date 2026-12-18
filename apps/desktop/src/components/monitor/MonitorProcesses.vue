@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { cachedFileSrc } from '@/stores/localApps';
+import { cachedFileSrc, localAppIcon, useLocalAppsStore } from '@/stores/localApps';
 import { OnAppIcon, OnButton, OnConfirm, OnSegmented } from '@opennavo/ui';
 import type { ProcessInfo } from '@/ipc/bindings';
 import { usePackageState } from '@/composables/usePackageState';
@@ -37,6 +37,7 @@ const emit = defineEmits<{ 'update:sort': [sort: ProcessSort] }>();
 
 const { t } = useI18n();
 const store = useMonitorStore();
+const localApps = useLocalAppsStore();
 const toasts = useToasts();
 const f = useMonitorFormat();
 const { errorText } = usePackageState();
@@ -139,7 +140,8 @@ const coresText = (entry: ProcessInfo) => {
   if (order.value !== 'cpu' || !cores.value || entry.cpu * cores.value < 0.05) return '';
   return t('monitor.processes.cores', { value: f.decimal(entry.cpu * cores.value, 1) });
 };
-const icon = (entry: ProcessInfo) => cachedFileSrc(entry.iconPath);
+const icon = (entry: ProcessInfo) =>
+  cachedFileSrc(entry.iconPath) ?? (entry.bundleId ? localAppIcon(localApps.findByBundleId(entry.bundleId)) : null);
 const tag = (entry: ProcessInfo) =>
   entry.kind === 'system'
     ? t('monitor.processes.system')

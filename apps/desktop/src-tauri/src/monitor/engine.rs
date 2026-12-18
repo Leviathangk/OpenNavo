@@ -695,6 +695,9 @@ fn merge_groups(rows: &[(ProcessInfo, Group)]) -> Vec<ProcessInfo> {
                     merged.name = label.to_string();
                 }
                 merged.bundle_id = main.and_then(|p| p.bundle_id.clone());
+                if merged.icon_path.is_none() {
+                    merged.icon_path = members.iter().find_map(|p| p.icon_path.clone());
+                }
                 merged.cpu = ratio(members.iter().map(|p| f64::from(p.cpu)).sum());
                 merged.memory_bytes = members
                     .iter()

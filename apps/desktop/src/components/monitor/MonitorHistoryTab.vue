@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { OnAppIcon, OnChip, OnSegmented } from '@opennavo/ui';
 import type { MonitorTrendPoint, TrendProcessSummary } from '@/ipc/bindings';
+import { cachedFileSrc, localAppIcon, useLocalAppsStore } from '@/stores/localApps';
 import { useMonitorStore } from '@/stores/monitor';
 import { drawCanvasSpark, prepareMonotoneCurve, replayMonotoneCurve, setupHiDpiCanvas } from './canvasChart';
 import { NONE, useMonitorFormat } from './meta';
@@ -26,7 +27,12 @@ const props = defineProps<{
 
 const { t } = useI18n();
 const store = useMonitorStore();
+const localApps = useLocalAppsStore();
 const f = useMonitorFormat();
+
+function iconSrc(proc: TrendProcessSummary) {
+  return cachedFileSrc(proc.iconPath) ?? (proc.bundleId ? localAppIcon(localApps.findByBundleId(proc.bundleId)) : null);
+}
 
 const metric = ref<HistoryMetricKey>('cpu');
 const overlay = ref<HistoryOverlay>('temp');
@@ -345,6 +351,9 @@ const snapshotProcesses = computed<TrendProcessSummary[]>(() => {
         netCnt: 0,
         hits: 0
       };
+      if (!acc.base.iconPath && proc.iconPath) {
+        acc.base = { ...acc.base, iconPath: proc.iconPath };
+      }
       acc.cpuSum += proc.cpu;
       acc.memSum += proc.memoryBytes;
       if (proc.diskBytesPerSec != null) {
@@ -830,7 +839,13 @@ function onMinimapClick(event: MouseEvent) {
             <tr v-for="proc in snapshotProcesses" :key="`${proc.pid}-${proc.name}`" class="on-mon-proc-row text-12.5px">
               <td class="h-34px overflow-hidden text-ellipsis whitespace-nowrap pl-14px pr-10px">
                 <div class="flex min-w-0 items-center gap-8px">
-                  <OnAppIcon kind="cask" :token="proc.bundleId ?? proc.name" :name="proc.name" :size="20" />
+                  <OnAppIcon
+                    kind="cask"
+                    :token="proc.bundleId ?? proc.name"
+                    :name="proc.name"
+                    :src="iconSrc(proc)"
+                    :size="20"
+                  />
                   <span class="truncate font-500 text-ink-primary">{{ proc.name }}</span>
                   <span
                     v-if="proc.count > 1"

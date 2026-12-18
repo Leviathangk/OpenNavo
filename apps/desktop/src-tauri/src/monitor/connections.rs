@@ -73,30 +73,32 @@ fn c_str_buf(buf: &[u8]) -> String {
 }
 
 #[cfg(target_os = "macos")]
-type CachedConnections = (std::time::Instant, Vec<NetworkConnection>);
+type CachedConnections = (std::time::Instant, bool, Vec<NetworkConnection>);
 
 #[cfg(target_os = "macos")]
-pub fn list() -> Vec<NetworkConnection> {
+pub fn list(icons: Option<&super::icons::IconResolver>) -> Vec<NetworkConnection> {
     use std::{
         sync::Mutex,
         time::{Duration, Instant},
     };
     static CACHE: Mutex<Option<CachedConnections>> = Mutex::new(None);
+    let has_icons = icons.is_some();
     if let Ok(guard) = CACHE.lock()
-        && let Some((at, items)) = guard.as_ref()
+        && let Some((at, cached_icons, items)) = guard.as_ref()
+        && *cached_icons == has_icons
         && at.elapsed() < Duration::from_millis(1200)
     {
         return items.clone();
     }
-    let fresh = scan_macos();
+    let fresh = scan_macos(icons);
     if let Ok(mut guard) = CACHE.lock() {
-        *guard = Some((Instant::now(), fresh.clone()));
+        *guard = Some((Instant::now(), has_icons, fresh.clone()));
     }
     fresh
 }
 
 #[cfg(target_os = "macos")]
-fn scan_macos() -> Vec<NetworkConnection> {
+fn scan_macos(icons: Option<&super::icons::IconResolver>) -> Vec<NetworkConnection> {
     use libc::{
         PROC_PIDLISTFDS, PROC_PIDTBSDINFO, PROX_FDTYPE_SOCKET, proc_bsdinfo, proc_fdinfo,
         proc_listallpids, proc_pidinfo,
@@ -117,6 +119,7 @@ fn scan_macos() -> Vec<NetworkConnection> {
 
     struct AppMeta {
         bundle_id: Option<String>,
+        bundle_path: Option<String>,
         kind: ProcessKind,
         localized_name: Option<String>,
     }
@@ -131,8 +134,11 @@ fn scan_macos() -> Vec<NetworkConnection> {
                     .bundleURL()
                     .and_then(|u| u.path())
                     .map(|s| s.to_string())
-                    .unwrap_or_default();
-                let kind = if app_path.starts_with("/System/Library/") {
+                    .filter(|s| !s.is_empty());
+                let kind = if app_path
+                    .as_deref()
+                    .is_some_and(|p| p.starts_with("/System/Library/"))
+                {
                     ProcessKind::System
                 } else if a.activationPolicy()
                     == objc2_app_kit::NSApplicationActivationPolicy::Regular
@@ -145,6 +151,7 @@ fn scan_macos() -> Vec<NetworkConnection> {
                     a.processIdentifier(),
                     AppMeta {
                         bundle_id: a.bundleIdentifier().map(|s| s.to_string()),
+                        bundle_path: app_path,
                         kind,
                         localized_name: a.localizedName().map(|s| s.to_string()),
                     },
@@ -207,9 +214,22 @@ fn scan_macos() -> Vec<NetworkConnection> {
             }
         }
         let fd_count = (filled as usize / fd_elem_size).min(fds.len());
+        if !fds[..fd_count]
+            .iter()
+            .any(|fd| fd.proc_fdtype == PROX_FDTYPE_SOCKET as u32)
+        {
+            continue;
+        }
 
         let app = by_pid.get(&pid);
         let bundle_id = app.and_then(|a| a.bundle_id.clone());
+        let bundle_path = app.and_then(|a| a.bundle_path.as_deref());
+        let icon_path = icons.and_then(|resolver| {
+            resolver.resolve(bundle_path, None).or_else(|| {
+                let exec_path = super::procs::executable_path(pid);
+                resolver.resolve(None, exec_path.as_deref())
+            })
+        });
         let kind = app.map(|a| a.kind).unwrap_or(ProcessKind::Background);
         let process_name = app
             .and_then(|a| a.localized_name.clone())
@@ -255,6 +275,7 @@ fn scan_macos() -> Vec<NetworkConnection> {
                 pid: pid as u32,
                 process_name: process_name.clone(),
                 bundle_id: bundle_id.clone(),
+                icon_path: icon_path.clone(),
                 kind,
                 protocol,
                 ipv6: info.ipv6 != 0,
@@ -271,7 +292,7 @@ fn scan_macos() -> Vec<NetworkConnection> {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn list() -> Vec<NetworkConnection> {
+pub fn list(_icons: Option<&super::icons::IconResolver>) -> Vec<NetworkConnection> {
     Vec::new()
 }
 
@@ -289,6 +310,7 @@ mod tests {
             pid,
             process_name: format!("proc-{pid}"),
             bundle_id: None,
+            icon_path: None,
             kind: ProcessKind::Background,
             protocol,
             ipv6: false,

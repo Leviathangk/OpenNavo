@@ -1,6 +1,9 @@
 use crate::{
     AppError,
-    uninstall::{identity::command, rules},
+    uninstall::{
+        identity::{command, command_truncated},
+        rules,
+    },
 };
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -217,7 +220,7 @@ pub fn extract_zip_artifact(
     }
     use std::os::unix::fs::DirBuilderExt;
     fs::DirBuilder::new().mode(0o700).create(destination)?;
-    command(
+    command_truncated(
         "/usr/bin/ditto",
         &[
             "-x",
@@ -273,14 +276,14 @@ pub fn extract_dmg_artifact(
     struct Detach(PathBuf);
     impl Drop for Detach {
         fn drop(&mut self) {
-            let _ = command(
+            let _ = command_truncated(
                 "/usr/bin/hdiutil",
                 &["detach", &self.0.to_string_lossy()],
                 Duration::from_secs(30),
             );
         }
     }
-    let mounted = command(
+    let mounted = command_truncated(
         "/usr/bin/hdiutil",
         &[
             "attach",
@@ -297,7 +300,7 @@ pub fn extract_dmg_artifact(
     let _detach = Detach(mount.clone());
     let app = artifact_in(&mount, package)?;
     let output = destination.join(app.file_name().ok_or_else(|| fail("dmg_app_name"))?);
-    command(
+    command_truncated(
         "/usr/bin/ditto",
         &[
             "--rsrc",

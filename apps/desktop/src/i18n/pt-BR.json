@@ -234,12 +234,15 @@
   "package": {
     "link": {
       "chip": "Download pelo site",
+      "chipAppStore": "Mac App Store",
       "chipGithub": "GitHub",
       "meta": "Os downloads vêm de {source} · O OpenNavo não hospeda instaladores",
       "notHosted": "O OpenNavo não hospeda instaladores; os downloads vêm direto do desenvolvedor.",
+      "notHostedAppStore": "O OpenNavo não hospeda instaladores; os downloads abrem na Mac App Store.",
       "homepage": "Site",
       "downloadTitle": "Download",
       "officialDownload": "Baixar pelo site",
+      "appStoreDownload": "Baixar na Mac App Store",
       "release": "{version} · lançada {time}",
       "recommended": "Recomendado",
       "download": "Baixar",

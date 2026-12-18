@@ -87,6 +87,25 @@ pub fn build_posture(
     developer_mode: Option<bool>,
     indicator_item: IphonePostureItem,
 ) -> Vec<IphonePostureItem> {
+    build_posture_with_details(
+        profile_count,
+        None,
+        custom_cert_count,
+        None,
+        developer_mode,
+        indicator_item,
+    )
+}
+
+/// Build the 4 read-only posture items with optional detail summaries (e.g., discovered profile/CA names).
+pub fn build_posture_with_details(
+    profile_count: Option<u32>,
+    profile_detail: Option<String>,
+    custom_cert_count: Option<u32>,
+    cert_detail: Option<String>,
+    developer_mode: Option<bool>,
+    indicator_item: IphonePostureItem,
+) -> Vec<IphonePostureItem> {
     vec![
         IphonePostureItem {
             id: "mdm_profiles".into(),
@@ -97,7 +116,7 @@ pub fn build_posture(
             },
             count: profile_count.unwrap_or(0),
             backup_at: None,
-            detail: None,
+            detail: profile_detail,
         },
         IphonePostureItem {
             id: "root_certs".into(),
@@ -108,7 +127,7 @@ pub fn build_posture(
             },
             count: custom_cert_count.unwrap_or(0),
             backup_at: None,
-            detail: None,
+            detail: cert_detail,
         },
         IphonePostureItem {
             id: "developer_mode".into(),

@@ -1,6 +1,33 @@
 // Which of a link app's release files suit a Mac (store/security plan §4). OpenNavo hosts nothing: this only decides what
 // the download panel lists, from the file names the developer chose. Pure, shared by the website and the desktop app.
 
+/** Where a link package's primary download comes from, derived from its download address. */
+export type LinkChannel = 'app_store' | 'github' | 'website';
+
+/** Whether a URL points to Apple's App Store host (`apps.apple.com` or legacy `itunes.apple.com`). */
+export function isAppStoreUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return host === 'apps.apple.com' || host === 'itunes.apple.com';
+  } catch {
+    return false;
+  }
+}
+
+/** Derive the display channel for a link package from its download URL, GitHub repo, or homepage. */
+export function linkChannel(
+  link: { downloadUrl?: string | null; github?: unknown; homepage?: string | null } | null | undefined
+): LinkChannel {
+  if (isAppStoreUrl(link?.downloadUrl)) return 'app_store';
+  if (link?.downloadUrl) return 'website';
+  if (link?.github) return 'github';
+  if (isAppStoreUrl(link?.homepage)) return 'app_store';
+  return 'website';
+}
+
 /** The chips a Mac has. */
 export type MacChip = 'arm64' | 'x86_64';
 

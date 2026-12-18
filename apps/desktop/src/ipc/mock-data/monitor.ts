@@ -200,7 +200,7 @@ const PROCESSES: MockProcess[] = [
     isSelf: true
   }
 ];
-const CONNECTIONS: NetworkConnection[] = [
+const CONNECTIONS: Omit<NetworkConnection, 'iconPath'>[] = [
   {
     pid: 4021,
     processName: 'OpenNavo',
@@ -681,6 +681,7 @@ export function createMonitorMock({ tickMs, flags, settings, updateSettings }: M
           pid: p.pid,
           name: p.name,
           bundleId: p.bundleId,
+          iconPath: null,
           kind: p.kind,
           count: p.group === 'Google Chrome' ? 3 : 1,
           cpu: clamp(p.cpu * factor, 0.005, 0.92),
@@ -708,7 +709,8 @@ export function createMonitorMock({ tickMs, flags, settings, updateSettings }: M
         };
       }).filter((_, index) => index < 300 || index >= 420);
     },
-    monitor_connections: (): NetworkConnection[] => CONNECTIONS.filter(c => processes.some(p => p.pid === c.pid)),
+    monitor_connections: (): NetworkConnection[] =>
+      CONNECTIONS.filter(c => processes.some(p => p.pid === c.pid)).map(c => ({ ...c, iconPath: null })),
     monitor_reveal_process: () => null,
     monitor_unsubscribe: args => {
       views.delete(args.view as MonitorView);

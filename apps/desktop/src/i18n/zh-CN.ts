@@ -234,12 +234,15 @@ export default {
   package: {
     link: {
       chip: '官网下载',
+      chipAppStore: 'Mac App Store',
       chipGithub: 'GitHub',
       meta: '下载地址来自 {source} · OpenNavo 不托管安装包',
       notHosted: 'OpenNavo 不托管安装包，下载直接来自开发者。',
+      notHostedAppStore: 'OpenNavo 不托管安装包，下载通过 Mac App Store 完成。',
       homepage: '主页',
       downloadTitle: '下载',
       officialDownload: '前往官网下载',
+      appStoreDownload: '前往 Mac App Store 下载',
       release: '{version} · {time}发布',
       recommended: '推荐',
       download: '下载',

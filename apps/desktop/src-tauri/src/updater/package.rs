@@ -7,7 +7,11 @@ use super::{
 };
 use crate::{
     AppError,
-    uninstall::{execute::move_exclusive, identity::command, rules::Snapshot},
+    uninstall::{
+        execute::move_exclusive,
+        identity::{command, command_truncated},
+        rules::Snapshot,
+    },
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -199,7 +203,7 @@ fn extract(path: &Path, destination: &Path) -> Result<(), AppError> {
     use std::os::unix::fs::DirBuilderExt;
     fs::DirBuilder::new().mode(0o700).create(destination)?;
     // BSD tar refuses '..' and traversing symlinks by default. Never pass -P/-U.
-    command(
+    command_truncated(
         "/usr/bin/tar",
         &[
             "--no-same-owner",
@@ -240,15 +244,25 @@ pub fn payload(
     regular(&info, 1024 * 1024)?;
     let payload = destination.join("Payload");
     regular(&payload, 1024 * 1024 * 1024)?;
-    let listing = command(
-        "/usr/bin/tar",
-        &["-tf", &payload.to_string_lossy()],
-        Duration::from_secs(60),
-    )
-    .map_err(|e| e.context("E_UPDATE_ARCHIVE", "pkg_listing_failed"))?;
     let info = fs::read(info)?;
     fixed_location_metadata(&info)?;
-    let location = admin::store_payload_scope(&info, listing.stdout.trim(), installed, bundle)?;
+    let validator = admin::StorePayloadValidator::new(&info, installed, bundle)?;
+    let validator = crate::native_command::stream_stdout_lines(
+        "/usr/bin/tar",
+        &["-tf", &payload.to_string_lossy()],
+        Duration::from_secs(120),
+        2_000_000,
+        validator,
+        |v, line| v.push_line(line),
+    )
+    .map_err(|e| {
+        if e.code == "E_PROTECTED" {
+            e
+        } else {
+            e.context("E_UPDATE_ARCHIVE", "pkg_listing_failed")
+        }
+    })?;
+    let location = validator.finish()?;
     let root = destination.join("files");
     extract(&payload, &root)?;
     let app = root.join(
@@ -269,7 +283,7 @@ pub trait Installer: Send + Sync {
 struct NativeInstaller;
 impl Installer for NativeInstaller {
     fn install(&self, pkg: &Path) -> Result<(), AppError> {
-        command(
+        command_truncated(
             "/usr/sbin/installer",
             &["-pkg", &pkg.to_string_lossy(), "-target", "/"],
             Duration::from_secs(900),

@@ -104,9 +104,10 @@ pub struct Service {
     forwards_op_lock: Mutex<()>,
     /// Tracks active backup operations per UDID & target directory to prevent concurrent clobbering.
     active_backups: Mutex<HashSet<String>>,
-    /// Short-TTL per-UDID cache for `ideviceinfo` probes so `list_devices` + `overview` +
-    /// `cleanup_scan` reuse facts without spawning duplicate subprocess bursts.
-    facts_cache: Mutex<HashMap<String, (Instant, ProbedDeviceFacts)>>,
+    /// Short-TTL per-(UDID, via_usb) cache for device probes so `list_devices` + `overview` +
+    /// `cleanup_scan` reuse facts without spawning duplicate subprocess bursts, while never letting
+    /// a Wi-Fi probe shadow USB-only Lockdown TLS / MCInstall probes.
+    facts_cache: Mutex<HashMap<(String, bool), (Instant, ProbedDeviceFacts)>>,
 }
 
 impl Service {
@@ -250,16 +251,42 @@ impl Service {
         saw_network
     }
 
-    fn probed_device_facts(&self, udid: &str, network: bool) -> ProbedDeviceFacts {
-        if let Ok(cache) = self.facts_cache.lock()
-            && let Some((ts, cached)) = cache.get(udid)
-            && ts.elapsed() < DEVICE_FACTS_CACHE_TTL
-        {
-            return cached.clone();
+    fn usb_device_id(&self, udid: &str) -> Option<u32> {
+        usbmux::list_usbmux_devices()
+            .ok()?
+            .into_iter()
+            .find_map(|d| {
+                (d.serial_number == udid && !d.connection_type.eq_ignore_ascii_case("Network"))
+                    .then_some(d.device_id)
+            })
+    }
+
+    fn probed_device_facts(
+        &self,
+        udid: &str,
+        device_id: Option<u32>,
+        network: bool,
+    ) -> ProbedDeviceFacts {
+        let via_usb = !network && device_id.is_some();
+        let key = (udid.to_owned(), via_usb);
+        if let Ok(cache) = self.facts_cache.lock() {
+            if let Some((ts, cached)) = cache.get(&key)
+                && ts.elapsed() < DEVICE_FACTS_CACHE_TTL
+            {
+                return cached.clone();
+            }
+            // A fresh USB probe is a strict superset of Wi-Fi; a Wi-Fi lookup may reuse USB,
+            // while a USB lookup must never reuse a Wi-Fi-only cached result.
+            if !via_usb
+                && let Some((ts, cached)) = cache.get(&(udid.to_owned(), true))
+                && ts.elapsed() < DEVICE_FACTS_CACHE_TTL
+            {
+                return cached.clone();
+            }
         }
-        let fresh = probe_device_facts(udid, network);
+        let fresh = probe_device_facts(udid, device_id, network);
         if let Ok(mut cache) = self.facts_cache.lock() {
-            cache.insert(udid.to_owned(), (Instant::now(), fresh.clone()));
+            cache.insert(key, (Instant::now(), fresh.clone()));
         }
         fresh
     }
@@ -267,7 +294,8 @@ impl Service {
     #[allow(dead_code)]
     fn invalidate_device_facts(&self, udid: &str) {
         if let Ok(mut cache) = self.facts_cache.lock() {
-            cache.remove(udid);
+            cache.remove(&(udid.to_owned(), false));
+            cache.remove(&(udid.to_owned(), true));
         }
     }
 
@@ -275,7 +303,10 @@ impl Service {
     fn list_devices_with_facts(
         &self,
     ) -> Result<Vec<(IphoneDeviceSummary, ProbedDeviceFacts)>, AppError> {
-        let raw = usbmux::list_usbmux_devices()?;
+        let mut raw = usbmux::list_usbmux_devices()?;
+        // Probe USB entries before Wi-Fi entries when the same device is present on both
+        // transports so USB-only probes are never skipped or shadowed by Wi-Fi results.
+        raw.sort_by_key(|d| d.connection_type.eq_ignore_ascii_case("Network"));
         let snapshots = self.list_backup_snapshots().unwrap_or_default();
         let mut out = Vec::new();
         for dev in raw {
@@ -312,10 +343,14 @@ impl Service {
                 .filter(|s| s.udid == dev.serial_number)
                 .map(|s| s.created_at)
                 .max();
-            // Probe real device facts when paired & `ideviceinfo` is available; leave unprobed values `None`
-            // (never fabricate `0`, never derive `wifi_sync_enabled` from connection type, never assume iCloud Photos).
+            // Probe real device facts when paired (pure-Rust lockdown TLS over USB, with CLI fallback);
+            // leave unprobed values `None` (never fabricate `0`, never assume Wi-Fi sync or iCloud Photos).
             let probed = if paired {
-                self.probed_device_facts(&dev.serial_number, is_network)
+                self.probed_device_facts(
+                    &dev.serial_number,
+                    (!is_network).then_some(dev.device_id),
+                    is_network,
+                )
             } else {
                 ProbedDeviceFacts::default()
             };
@@ -359,11 +394,13 @@ impl Service {
     /// Build the Overview & Health payload for a connected device, reusing the facts probed during discovery.
     pub fn overview(&self, udid: &str) -> Result<IphoneOverview, AppError> {
         usbmux::validate_udid(udid)?;
-        let (mut device, probed) = self
-            .list_devices_with_facts()?
-            .into_iter()
-            .find(|(d, _)| d.udid == udid)
+        let all = self.list_devices_with_facts()?;
+        let idx = all
+            .iter()
+            .position(|(d, _)| d.udid == udid && d.connection == IphoneConnectionKind::Usb)
+            .or_else(|| all.iter().position(|(d, _)| d.udid == udid))
             .ok_or_else(|| AppError::new("E_NOT_FOUND", "iphone_device_not_found"))?;
+        let (mut device, probed) = all.into_iter().nth(idx).unwrap();
 
         let battery_history = self.battery_history(udid)?;
         let backup_root = self.resolved_backup_root();
@@ -387,11 +424,22 @@ impl Service {
         // Honest posture: only mark items Ok/Warn/Info when genuinely probed; otherwise report Unknown.
         let indicator_item =
             indicators::match_indicators(&[], &Default::default(), latest_encrypted_at);
-        let posture = indicators::build_posture(None, None, probed.developer_mode, indicator_item);
+        let posture = indicators::build_posture_with_details(
+            probed.profile_count,
+            probed.profile_detail,
+            probed.custom_cert_count,
+            probed.cert_detail,
+            probed.developer_mode,
+            indicator_item,
+        );
+        if let Some(ref b) = probed.battery {
+            device.battery_percent = Some(b.current_percent);
+            device.is_charging = Some(b.is_charging);
+        }
 
         Ok(IphoneOverview {
             device,
-            battery: None,
+            battery: probed.battery,
             battery_history,
             storage,
             posture,
@@ -798,7 +846,7 @@ impl Service {
         let network = self.device_uses_network(udid);
         let recovery_dir = self.resolved_recovery_dir().display().to_string();
         let apps = self.list_apps(udid).unwrap_or_default();
-        let probed = self.probed_device_facts(udid, network);
+        let probed = self.probed_device_facts(udid, self.usb_device_id(udid), network);
         // Only copy/probe crash logs & enumerate DCIM media when `deep == true` (entering Cleanup tab
         // or explicit rescan); background startup/device-load shallow scans NEVER copy over USB.
         let (crash_items, logs_unavailable_reason) = if deep {
@@ -2642,9 +2690,34 @@ struct ProbedDeviceFacts {
     system_data_bytes: Option<u64>,
     battery_percent: Option<u8>,
     is_charging: Option<bool>,
+    battery: Option<IphoneBatteryHealth>,
     wifi_sync_enabled: Option<bool>,
     developer_mode: Option<bool>,
+    profile_count: Option<u32>,
+    profile_detail: Option<String>,
+    custom_cert_count: Option<u32>,
+    cert_detail: Option<String>,
     storage_segments: Vec<IphoneStorageSegment>,
+}
+
+fn plist_u64(val: &plist::Value) -> Option<u64> {
+    val.as_unsigned_integer()
+        .or_else(|| val.as_signed_integer().and_then(|v| u64::try_from(v).ok()))
+}
+
+fn plist_i64(val: &plist::Value) -> Option<i64> {
+    val.as_signed_integer().or_else(|| {
+        val.as_unsigned_integer()
+            .and_then(|v| i64::try_from(v).ok())
+    })
+}
+
+fn dict_u64(dict: &plist::Dictionary, key: &str) -> Option<u64> {
+    dict.get(key).and_then(plist_u64)
+}
+
+fn dict_i64(dict: &plist::Dictionary, key: &str) -> Option<i64> {
+    dict.get(key).and_then(plist_i64)
 }
 
 fn query_ideviceinfo_plist(udid: &str, network: bool, domain: &str) -> Option<plist::Dictionary> {
@@ -2655,90 +2728,580 @@ fn query_ideviceinfo_plist(udid: &str, network: bool, domain: &str) -> Option<pl
         .into_dictionary()
 }
 
-/// Probe real device properties via `ideviceinfo` (when available). Every missing/inaccessible
-/// field stays `None` so callers never fabricate constants.
-fn probe_device_facts(udid: &str, network: bool) -> ProbedDeviceFacts {
-    let mut facts = ProbedDeviceFacts::default();
-    if usbmux::find_safe_tool("ideviceinfo").is_none() {
-        return facts;
+fn query_ideviceinfo_key_u64(
+    udid: &str,
+    network: bool,
+    domain: &str,
+    key: &str,
+    timeout: Duration,
+) -> Option<u64> {
+    let args = usbmux::device_helper_args(udid, network, &["-q", domain, "-k", key]);
+    let out = usbmux::run_helper_arg_array_with_timeout("ideviceinfo", &args, timeout).ok()?;
+    out.trim().parse::<u64>().ok()
+}
+
+fn query_ideviceinfo_key_bool(udid: &str, network: bool, domain: &str, key: &str) -> Option<bool> {
+    let args = usbmux::device_helper_args(udid, network, &["-q", domain, "-k", key]);
+    let out =
+        usbmux::run_helper_arg_array_with_timeout("ideviceinfo", &args, Duration::from_secs(5))
+            .ok()?;
+    match out.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" | "yes" => Some(true),
+        "false" | "0" | "no" => Some(false),
+        _ => None,
     }
+}
 
-    if let Some(disk) = query_ideviceinfo_plist(udid, network, "com.apple.disk_usage") {
-        let total = disk
-            .get("TotalDiskCapacity")
-            .and_then(|v| v.as_unsigned_integer());
-        let avail = disk
-            .get("TotalDataAvailable")
-            .and_then(|v| v.as_unsigned_integer());
-        let photos_u = disk
-            .get("PhotoUsage")
-            .and_then(|v| v.as_unsigned_integer())
-            .unwrap_or(0);
-        let apps_u = disk
-            .get("MobileApplicationUsage")
-            .and_then(|v| v.as_unsigned_integer())
-            .unwrap_or(0);
-        let media_u = disk
-            .get("MediaUsage")
-            .and_then(|v| v.as_unsigned_integer())
-            .unwrap_or(0);
-        let reserved = disk
-            .get("AmountDataReserved")
-            .and_then(|v| v.as_unsigned_integer());
+#[derive(Default)]
+struct StorageProbeValues {
+    total_disk: Option<u64>,
+    total_data: Option<u64>,
+    amount_data_avail: Option<u64>,
+    total_data_avail: Option<u64>,
+    photos_u: Option<u64>,
+    apps_u: Option<u64>,
+    media_u: Option<u64>,
+}
 
-        facts.capacity_bytes = total;
-        facts.available_bytes = avail;
-        if let (Some(t), Some(a)) = (total, avail) {
-            let used = t.saturating_sub(a);
+fn populate_storage_facts(facts: &mut ProbedDeviceFacts, v: StorageProbeValues) {
+    let capacity = v.total_disk.or(v.total_data).or(facts.capacity_bytes);
+    // On modern iOS APFS volumes, `AmountDataAvailable` reflects real free space while
+    // `TotalDataAvailable` can over-report by hundreds of GB (purgeable/unallocated space).
+    let available = v
+        .amount_data_avail
+        .or(v.total_data_avail)
+        .or(facts.available_bytes);
+    facts.capacity_bytes = capacity;
+    facts.available_bytes = available;
+    let has_any_breakdown = v.photos_u.is_some() || v.apps_u.is_some() || v.media_u.is_some();
+    if let (Some(cap), Some(avail)) = (capacity, available)
+        && has_any_breakdown
+    {
+        let used = cap.saturating_sub(avail);
+        let mut segs = Vec::new();
+        if let Some(photos_u) = v.photos_u
+            && photos_u > 0
+        {
+            segs.push(IphoneStorageSegment {
+                key: "photos".into(),
+                bytes: photos_u,
+            });
+        }
+        if let Some(apps_u) = v.apps_u
+            && apps_u > 0
+        {
+            segs.push(IphoneStorageSegment {
+                key: "apps".into(),
+                bytes: apps_u,
+            });
+        }
+        if let Some(media_u) = v.media_u
+            && media_u > 0
+        {
+            segs.push(IphoneStorageSegment {
+                key: "media".into(),
+                bytes: media_u,
+            });
+        }
+        // Only derive residual "system data" when all three breakdown queries actually succeeded;
+        // otherwise unprobed photos/apps/media would be falsely attributed to system data.
+        if let (Some(photos_u), Some(apps_u), Some(media_u)) = (v.photos_u, v.apps_u, v.media_u) {
             let known = photos_u.saturating_add(apps_u).saturating_add(media_u);
-            let sys = reserved.unwrap_or_else(|| used.saturating_sub(known));
+            let sys = used.saturating_sub(known);
             facts.system_data_bytes = Some(sys);
-            let mut segs = Vec::new();
-            if photos_u > 0 {
-                segs.push(IphoneStorageSegment {
-                    key: "photos".into(),
-                    bytes: photos_u,
-                });
-            }
-            if apps_u > 0 {
-                segs.push(IphoneStorageSegment {
-                    key: "apps".into(),
-                    bytes: apps_u,
-                });
-            }
-            if media_u > 0 {
-                segs.push(IphoneStorageSegment {
-                    key: "media".into(),
-                    bytes: media_u,
-                });
-            }
             if sys > 0 {
                 segs.push(IphoneStorageSegment {
                     key: "system_data".into(),
                     bytes: sys,
                 });
             }
-            facts.storage_segments = segs;
+        } else {
+            facts.system_data_bytes = None;
         }
+        facts.storage_segments = segs;
+    }
+}
+
+/// Parse an `AppleSmartBattery` IORegistry dictionary (from `diagnostics_relay` or `idevicediagnostics`)
+/// into real battery health readings. Never fabricates cycle counts, capacities, battery percent, or temperature.
+fn parse_smart_battery_health(
+    ioreg: &plist::Dictionary,
+    fallback_percent: Option<u8>,
+    fallback_charging: Option<bool>,
+) -> Option<IphoneBatteryHealth> {
+    let batt_data = ioreg.get("BatteryData").and_then(|v| v.as_dictionary());
+    let cycle_count = dict_u64(ioreg, "CycleCount")
+        .or_else(|| batt_data.and_then(|d| dict_u64(d, "CycleCount")))?
+        as u32;
+    let design_mah = dict_u64(ioreg, "DesignCapacity")
+        .or_else(|| batt_data.and_then(|d| dict_u64(d, "DesignCapacity")))?
+        as u32;
+    let nominal_mah = dict_u64(ioreg, "NominalChargeCapacity")
+        .or_else(|| batt_data.and_then(|d| dict_u64(d, "NominalChargeCapacity")))
+        .or_else(|| dict_u64(ioreg, "AppleRawMaxCapacity"))
+        .or_else(|| batt_data.and_then(|d| dict_u64(d, "AppleRawMaxCapacity")))
+        .or_else(|| batt_data.and_then(|d| dict_u64(d, "FullChargeCapacity")))?
+        as u32;
+    if design_mah == 0 || nominal_mah == 0 {
+        return None;
+    }
+    let health_percent = ((nominal_mah as f64 / design_mah as f64) * 100.0).clamp(0.0, 150.0);
+    // Require a real observed charge percentage instead of fabricating 0% (which would also be
+    // persisted to battery history when the user clicks "Record today").
+    let current_percent = dict_u64(ioreg, "CurrentCapacity")
+        .or_else(|| batt_data.and_then(|d| dict_u64(d, "CurrentCapacity")))
+        .map(|n| n.min(100) as u8)
+        .or(fallback_percent)?;
+    let is_charging = ioreg
+        .get("IsCharging")
+        .and_then(|v| v.as_boolean())
+        .or(fallback_charging)
+        .unwrap_or(false);
+    // Apple reports battery temperature in centi-degrees Celsius (e.g., 2950 -> 29.5 °C).
+    let temperature_c = dict_u64(ioreg, "Temperature")
+        .or_else(|| batt_data.and_then(|d| dict_u64(d, "Temperature")))
+        .filter(|&raw| (100..=10_000).contains(&raw))
+        .map(|raw| raw as f64 / 100.0);
+    let power_watts = batt_data
+        .and_then(|d| dict_i64(d, "BatteryPower"))
+        .or_else(|| {
+            ioreg
+                .get("PowerTelemetryData")
+                .and_then(|v| v.as_dictionary())
+                .and_then(|d| dict_i64(d, "BatteryPower"))
+        })
+        .filter(|&mw| mw != 0)
+        .map(|mw| mw.unsigned_abs() as f64 / 1000.0)
+        .or_else(|| {
+            let mv = dict_u64(ioreg, "Voltage")?;
+            let ma = dict_i64(ioreg, "InstantAmperage")
+                .or_else(|| dict_i64(ioreg, "Amperage"))?
+                .unsigned_abs();
+            (mv > 0 && ma > 0).then(|| (mv as f64 * ma as f64) / 1_000_000.0)
+        });
+
+    Some(IphoneBatteryHealth {
+        cycle_count,
+        nominal_mah,
+        design_mah,
+        health_percent,
+        current_percent,
+        is_charging,
+        temperature_c,
+        power_watts,
+    })
+}
+
+struct ProbedProfiles {
+    profile_count: u32,
+    profile_detail: Option<String>,
+    custom_cert_count: Option<u32>,
+    cert_detail: Option<String>,
+}
+
+fn format_name_preview(names: &[String]) -> Option<String> {
+    if names.is_empty() {
+        return None;
+    }
+    const MAX_SHOWN: usize = 4;
+    if names.len() <= MAX_SHOWN {
+        Some(names.join(" · "))
+    } else {
+        Some(format!(
+            "{} +{}",
+            names[..MAX_SHOWN].join(" · "),
+            names.len() - MAX_SHOWN
+        ))
+    }
+}
+
+/// Parse `com.apple.mobile.MCInstall` `GetProfileList` response into honest profile counts.
+/// Note: iOS requires manually enabling full trust in Settings -> About -> Certificate Trust
+/// Settings for installed root certificate profiles (Apple HT204477 / 102390). Because
+/// `GetProfileList` only reports installed profile metadata and not actual Trust Store state,
+/// `custom_cert_count` stays `None` (`Unknown`) rather than guessing from profile names.
+fn parse_mcinstall_profiles(resp: &plist::Dictionary) -> Option<ProbedProfiles> {
+    if resp.get("Status").and_then(|v| v.as_string()) != Some("Acknowledged") {
+        return None;
+    }
+    let ordered: Vec<&str> = resp
+        .get("OrderedIdentifiers")
+        .and_then(|v| v.as_array())
+        .map(|arr| arr.iter().filter_map(|v| v.as_string()).collect())
+        .unwrap_or_default();
+    if ordered.is_empty() {
+        return Some(ProbedProfiles {
+            profile_count: 0,
+            profile_detail: None,
+            custom_cert_count: None,
+            cert_detail: None,
+        });
+    }
+    let metadata = resp.get("ProfileMetadata").and_then(|v| v.as_dictionary());
+    let mut all_names = Vec::with_capacity(ordered.len());
+    for id in &ordered {
+        let meta = metadata
+            .and_then(|m| m.get(id))
+            .and_then(|v| v.as_dictionary());
+        let display = meta
+            .and_then(|m| m.get("PayloadDisplayName"))
+            .and_then(|v| v.as_string())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(id)
+            .to_owned();
+        all_names.push(display);
+    }
+    Some(ProbedProfiles {
+        profile_count: ordered.len() as u32,
+        profile_detail: format_name_preview(&all_names),
+        custom_cert_count: None,
+        cert_detail: None,
+    })
+}
+
+struct ProbeSession<'a> {
+    device_id: u32,
+    udid: &'a str,
+    inner: Option<usbmux::LockdownTlsSession>,
+    reconnects_left: u8,
+}
+
+impl<'a> ProbeSession<'a> {
+    fn connect(device_id: u32, udid: &'a str) -> Option<Self> {
+        let inner = usbmux::LockdownTlsSession::connect(device_id, udid)?;
+        Some(Self {
+            device_id,
+            udid,
+            inner: Some(inner),
+            reconnects_left: 2,
+        })
     }
 
-    if let Some(batt) = query_ideviceinfo_plist(udid, network, "com.apple.mobile.battery") {
-        facts.battery_percent = batt
-            .get("BatteryCurrentCapacity")
-            .and_then(|v| v.as_unsigned_integer())
-            .map(|n| n.min(100) as u8);
+    fn ensure(&mut self) -> Option<&mut usbmux::LockdownTlsSession> {
+        if self.inner.as_ref().is_some_and(|s| s.is_alive()) {
+            return self.inner.as_mut();
+        }
+        // Previous request timed out or desynced and poisoned its socket; open a fresh session
+        // (up to a small cap) rather than ever reading stale replies off the old connection.
+        self.inner = None;
+        if self.reconnects_left == 0 {
+            return None;
+        }
+        self.reconnects_left -= 1;
+        self.inner = usbmux::LockdownTlsSession::connect(self.device_id, self.udid);
+        self.inner.as_mut().filter(|s| s.is_alive())
+    }
+
+    fn get_value(
+        &mut self,
+        domain: Option<&str>,
+        key: Option<&str>,
+        timeout: Duration,
+    ) -> Option<plist::Value> {
+        self.ensure()?.get_value(domain, key, timeout)
+    }
+
+    fn connect_service(
+        &mut self,
+        service: &str,
+        timeout: Duration,
+    ) -> Option<usbmux::LockdownServiceStream> {
+        self.ensure()?.connect_service(service, timeout)
+    }
+}
+
+fn probe_via_lockdown_tls(
+    device_id: u32,
+    udid: &str,
+    facts: &mut ProbedDeviceFacts,
+) -> StorageProbeValues {
+    let Some(mut session) = ProbeSession::connect(device_id, udid) else {
+        return StorageProbeValues::default();
+    };
+
+    let fast = Duration::from_secs(4);
+    // Query individual disk_usage keys: querying the whole `com.apple.disk_usage` domain triggers
+    // `CalculateDiskUsage` + 50KB `NANDInfo` and stalls iOS lockdownd for 30-60+ seconds.
+    let total_disk = session
+        .get_value(
+            Some("com.apple.disk_usage"),
+            Some("TotalDiskCapacity"),
+            fast,
+        )
+        .and_then(|v| plist_u64(&v));
+    let total_data = session
+        .get_value(
+            Some("com.apple.disk_usage"),
+            Some("TotalDataCapacity"),
+            fast,
+        )
+        .and_then(|v| plist_u64(&v));
+    let amount_avail = session
+        .get_value(
+            Some("com.apple.disk_usage"),
+            Some("AmountDataAvailable"),
+            fast,
+        )
+        .and_then(|v| plist_u64(&v));
+    let total_avail = if amount_avail.is_none() {
+        session
+            .get_value(
+                Some("com.apple.disk_usage"),
+                Some("TotalDataAvailable"),
+                fast,
+            )
+            .and_then(|v| plist_u64(&v))
+    } else {
+        None
+    };
+    let apps_u = session
+        .get_value(
+            Some("com.apple.disk_usage"),
+            Some("MobileApplicationUsage"),
+            fast,
+        )
+        .and_then(|v| plist_u64(&v));
+    let photos_u = session
+        .get_value(
+            Some("com.apple.disk_usage.factory"),
+            Some("PhotoUsage"),
+            Duration::from_secs(8),
+        )
+        .and_then(|v| plist_u64(&v));
+    let media_u = session
+        .get_value(
+            Some("com.apple.disk_usage.factory"),
+            Some("MediaUsage"),
+            fast,
+        )
+        .and_then(|v| plist_u64(&v));
+    let storage = StorageProbeValues {
+        total_disk,
+        total_data,
+        amount_data_avail: amount_avail,
+        total_data_avail: total_avail,
+        photos_u,
+        apps_u,
+        media_u,
+    };
+    populate_storage_facts(
+        facts,
+        StorageProbeValues {
+            total_disk: storage.total_disk,
+            total_data: storage.total_data,
+            amount_data_avail: storage.amount_data_avail,
+            total_data_avail: storage.total_data_avail,
+            photos_u: storage.photos_u,
+            apps_u: storage.apps_u,
+            media_u: storage.media_u,
+        },
+    );
+
+    if let Some(batt) = session
+        .get_value(Some("com.apple.mobile.battery"), None, fast)
+        .and_then(|v| v.into_dictionary())
+    {
+        facts.battery_percent = dict_u64(&batt, "BatteryCurrentCapacity").map(|n| n.min(100) as u8);
         facts.is_charging = batt.get("BatteryIsCharging").and_then(|v| v.as_boolean());
     }
 
-    if let Some(wifi) = query_ideviceinfo_plist(udid, network, "com.apple.mobile.wireless_lockdown")
+    if let Some(wifi) = session
+        .get_value(Some("com.apple.mobile.wireless_lockdown"), None, fast)
+        .and_then(|v| v.into_dictionary())
     {
         facts.wifi_sync_enabled = wifi
             .get("EnableWifiConnections")
             .and_then(|v| v.as_boolean());
     }
 
-    if let Some(amfi) = query_ideviceinfo_plist(udid, network, "com.apple.security.mac.amfi") {
-        facts.developer_mode = amfi.get("DeveloperModeStatus").and_then(|v| v.as_boolean());
+    facts.developer_mode = session
+        .get_value(
+            Some("com.apple.security.mac.amfi"),
+            Some("DeveloperModeStatus"),
+            fast,
+        )
+        .and_then(|v| v.as_boolean());
+
+    if let Some(mut diag) =
+        session.connect_service("com.apple.mobile.diagnostics_relay", Duration::from_secs(6))
+    {
+        let mut req = plist::Dictionary::new();
+        req.insert("Request".into(), plist::Value::String("IORegistry".into()));
+        req.insert(
+            "EntryName".into(),
+            plist::Value::String("AppleSmartBattery".into()),
+        );
+        if let Ok(resp) = diag.rpc(&plist::Value::Dictionary(req))
+            && let Some(ioreg) = resp
+                .as_dictionary()
+                .and_then(|d| d.get("Diagnostics"))
+                .and_then(|v| v.as_dictionary())
+                .and_then(|d| d.get("IORegistry"))
+                .and_then(|v| v.as_dictionary())
+        {
+            apply_smart_battery_health(facts, ioreg);
+        }
+    }
+
+    if let Some(mut mc) =
+        session.connect_service("com.apple.mobile.MCInstall", Duration::from_secs(6))
+    {
+        let mut req = plist::Dictionary::new();
+        req.insert(
+            "RequestType".into(),
+            plist::Value::String("GetProfileList".into()),
+        );
+        if let Ok(resp) = mc.rpc(&plist::Value::Dictionary(req))
+            && let Some(dict) = resp.as_dictionary()
+            && let Some(profs) = parse_mcinstall_profiles(dict)
+        {
+            facts.profile_count = Some(profs.profile_count);
+            facts.profile_detail = profs.profile_detail;
+            facts.custom_cert_count = profs.custom_cert_count;
+            facts.cert_detail = profs.cert_detail;
+        }
+    }
+
+    storage
+}
+
+/// Apply parsed `AppleSmartBattery` readings and keep summary `battery_percent` / `is_charging`
+/// synchronized with `facts.battery` so summary cards and Overview always agree.
+fn apply_smart_battery_health(facts: &mut ProbedDeviceFacts, ioreg: &plist::Dictionary) {
+    facts.battery = parse_smart_battery_health(ioreg, facts.battery_percent, facts.is_charging);
+    if let Some(ref b) = facts.battery {
+        facts.battery_percent = Some(b.current_percent);
+        facts.is_charging = Some(b.is_charging);
+    }
+}
+
+/// Probe real device properties via direct `usbmuxd` lockdown TLS (USB) with `ideviceinfo` /
+/// `idevicediagnostics` CLI fallbacks (Wi-Fi or fallback). Every missing/inaccessible field stays
+/// `None` so callers never fabricate constants.
+fn probe_device_facts(udid: &str, device_id: Option<u32>, network: bool) -> ProbedDeviceFacts {
+    let mut facts = ProbedDeviceFacts::default();
+    let mut storage = if let Some(id) = device_id
+        && !network
+    {
+        probe_via_lockdown_tls(id, udid, &mut facts)
+    } else {
+        StorageProbeValues::default()
+    };
+
+    if usbmux::find_safe_tool("ideviceinfo").is_some() {
+        let fast = Duration::from_secs(5);
+        let need_cap = storage.total_disk.is_none() && storage.total_data.is_none();
+        let need_avail = storage.amount_data_avail.is_none() && storage.total_data_avail.is_none();
+        let need_breakdown =
+            storage.apps_u.is_none() || storage.photos_u.is_none() || storage.media_u.is_none();
+        if need_cap || need_avail || need_breakdown {
+            if need_cap {
+                storage.total_disk = query_ideviceinfo_key_u64(
+                    udid,
+                    network,
+                    "com.apple.disk_usage",
+                    "TotalDiskCapacity",
+                    fast,
+                );
+                if storage.total_disk.is_none() {
+                    storage.total_data = query_ideviceinfo_key_u64(
+                        udid,
+                        network,
+                        "com.apple.disk_usage",
+                        "TotalDataCapacity",
+                        fast,
+                    );
+                }
+            }
+            if need_avail {
+                storage.amount_data_avail = query_ideviceinfo_key_u64(
+                    udid,
+                    network,
+                    "com.apple.disk_usage",
+                    "AmountDataAvailable",
+                    fast,
+                );
+                if storage.amount_data_avail.is_none() {
+                    storage.total_data_avail = query_ideviceinfo_key_u64(
+                        udid,
+                        network,
+                        "com.apple.disk_usage",
+                        "TotalDataAvailable",
+                        fast,
+                    );
+                }
+            }
+            if storage.apps_u.is_none() {
+                storage.apps_u = query_ideviceinfo_key_u64(
+                    udid,
+                    network,
+                    "com.apple.disk_usage",
+                    "MobileApplicationUsage",
+                    fast,
+                );
+            }
+            if storage.photos_u.is_none() {
+                storage.photos_u = query_ideviceinfo_key_u64(
+                    udid,
+                    network,
+                    "com.apple.disk_usage.factory",
+                    "PhotoUsage",
+                    Duration::from_secs(8),
+                );
+            }
+            if storage.media_u.is_none() {
+                storage.media_u = query_ideviceinfo_key_u64(
+                    udid,
+                    network,
+                    "com.apple.disk_usage.factory",
+                    "MediaUsage",
+                    fast,
+                );
+            }
+            populate_storage_facts(&mut facts, storage);
+        }
+
+        if facts.battery_percent.is_none()
+            && let Some(batt) = query_ideviceinfo_plist(udid, network, "com.apple.mobile.battery")
+        {
+            facts.battery_percent =
+                dict_u64(&batt, "BatteryCurrentCapacity").map(|n| n.min(100) as u8);
+            facts.is_charging = batt.get("BatteryIsCharging").and_then(|v| v.as_boolean());
+        }
+
+        if facts.wifi_sync_enabled.is_none()
+            && let Some(wifi) =
+                query_ideviceinfo_plist(udid, network, "com.apple.mobile.wireless_lockdown")
+        {
+            facts.wifi_sync_enabled = wifi
+                .get("EnableWifiConnections")
+                .and_then(|v| v.as_boolean());
+        }
+
+        if facts.developer_mode.is_none() {
+            facts.developer_mode = query_ideviceinfo_key_bool(
+                udid,
+                network,
+                "com.apple.security.mac.amfi",
+                "DeveloperModeStatus",
+            );
+        }
+    }
+
+    if facts.battery.is_none() && usbmux::find_safe_tool("idevicediagnostics").is_some() {
+        let args = usbmux::device_helper_args(udid, network, &["ioregentry", "AppleSmartBattery"]);
+        if let Ok(xml) = usbmux::run_helper_arg_array_with_timeout(
+            "idevicediagnostics",
+            &args,
+            Duration::from_secs(8),
+        ) && let Ok(val) = plist::from_bytes::<plist::Value>(xml.as_bytes())
+            && let Some(ioreg) = val
+                .as_dictionary()
+                .and_then(|d| d.get("IORegistry"))
+                .and_then(|v| v.as_dictionary())
+        {
+            apply_smart_battery_health(&mut facts, ioreg);
+        }
     }
 
     facts
@@ -3245,15 +3808,16 @@ mod tests {
     }
 
     #[test]
-    fn device_facts_cache_reuses_within_ttl_and_invalidates() {
+    fn device_facts_cache_reuses_within_ttl_and_separates_wifi_from_usb() {
         let tmp = tempfile::tempdir().unwrap();
         let db = Database::open(&tmp.path().join("opennavo.db")).unwrap();
         let settings = Arc::new(RwLock::new(Settings::default()));
         let svc = Service::new(db, settings, tmp.path().to_path_buf(), Arc::new(|_| {}));
         let udid = "00008140-001A2B3C4D5E6F00";
 
+        // Seed a Wi-Fi cache entry (via_usb = false, profile_count = None).
         svc.facts_cache.lock().unwrap().insert(
-            udid.to_owned(),
+            (udid.to_owned(), false),
             (
                 Instant::now(),
                 ProbedDeviceFacts {
@@ -3262,21 +3826,56 @@ mod tests {
                     system_data_bytes: Some(12_000_000_000),
                     battery_percent: Some(88),
                     is_charging: Some(true),
+                    battery: None,
                     wifi_sync_enabled: Some(true),
                     developer_mode: Some(false),
+                    profile_count: None,
+                    profile_detail: None,
+                    custom_cert_count: None,
+                    cert_detail: None,
                     storage_segments: vec![],
                 },
             ),
         );
 
-        // Cached entry must be served without invoking `ideviceinfo`.
-        let cached = svc.probed_device_facts(udid, false);
-        assert_eq!(cached.capacity_bytes, Some(256_000_000_000));
-        assert_eq!(cached.wifi_sync_enabled, Some(true));
-        assert_eq!(cached.developer_mode, Some(false));
+        // Wi-Fi lookup hits the Wi-Fi entry without invoking `ideviceinfo`.
+        let cached_wifi = svc.probed_device_facts(udid, None, true);
+        assert_eq!(cached_wifi.capacity_bytes, Some(256_000_000_000));
+        assert_eq!(cached_wifi.profile_count, None);
 
+        // Seed a USB cache entry (via_usb = true, with USB-only profile_count).
+        svc.facts_cache.lock().unwrap().insert(
+            (udid.to_owned(), true),
+            (
+                Instant::now(),
+                ProbedDeviceFacts {
+                    capacity_bytes: Some(256_000_000_000),
+                    available_bytes: Some(42_000_000_000),
+                    system_data_bytes: Some(12_000_000_000),
+                    battery_percent: Some(88),
+                    is_charging: Some(true),
+                    battery: None,
+                    wifi_sync_enabled: Some(true),
+                    developer_mode: Some(false),
+                    profile_count: Some(2),
+                    profile_detail: Some("Corp Wi-Fi".into()),
+                    custom_cert_count: None,
+                    cert_detail: None,
+                    storage_segments: vec![],
+                },
+            ),
+        );
+
+        // USB lookup must hit the USB entry (not the Wi-Fi entry).
+        let cached_usb = svc.probed_device_facts(udid, Some(42), false);
+        assert_eq!(cached_usb.profile_count, Some(2));
+        assert_eq!(cached_usb.profile_detail.as_deref(), Some("Corp Wi-Fi"));
+
+        // Invalidating removes both USB and Wi-Fi cache entries for this UDID.
         svc.invalidate_device_facts(udid);
-        assert!(!svc.facts_cache.lock().unwrap().contains_key(udid));
+        let map = svc.facts_cache.lock().unwrap();
+        assert!(!map.contains_key(&(udid.to_owned(), false)));
+        assert!(!map.contains_key(&(udid.to_owned(), true)));
     }
 
     #[test]
@@ -3438,5 +4037,188 @@ mod tests {
                 .warnings
                 .contains(&"provisioning_profile_expired".to_owned())
         );
+    }
+
+    #[test]
+    fn storage_battery_and_mcinstall_parsers_handle_real_ios_payloads() {
+        // 1) Storage prefers AmountDataAvailable over inflated TotalDataAvailable and derives real system_data.
+        let mut facts = ProbedDeviceFacts::default();
+        populate_storage_facts(
+            &mut facts,
+            StorageProbeValues {
+                total_disk: Some(512_000_000_000),
+                total_data: Some(502_136_856_576),
+                amount_data_avail: Some(57_541_496_832),
+                total_data_avail: Some(385_936_523_264),
+                photos_u: Some(22_052_791_110),
+                apps_u: Some(236_169_822_208),
+                media_u: Some(0),
+            },
+        );
+        assert_eq!(facts.capacity_bytes, Some(512_000_000_000));
+        assert_eq!(facts.available_bytes, Some(57_541_496_832));
+        let expected_sys = 512_000_000_000 - 57_541_496_832 - 22_052_791_110 - 236_169_822_208;
+        assert_eq!(facts.system_data_bytes, Some(expected_sys));
+        assert_eq!(facts.storage_segments.len(), 3);
+
+        // 1b) If any category breakdown probe fails (None), do NOT fold unprobed used space into system_data.
+        let mut partial = ProbedDeviceFacts::default();
+        populate_storage_facts(
+            &mut partial,
+            StorageProbeValues {
+                total_disk: Some(512_000_000_000),
+                total_data: None,
+                amount_data_avail: Some(57_541_496_832),
+                total_data_avail: None,
+                photos_u: None,
+                apps_u: Some(236_169_822_208),
+                media_u: None,
+            },
+        );
+        assert_eq!(partial.capacity_bytes, Some(512_000_000_000));
+        assert_eq!(partial.available_bytes, Some(57_541_496_832));
+        assert_eq!(partial.system_data_bytes, None);
+        assert_eq!(partial.storage_segments.len(), 1);
+        assert_eq!(partial.storage_segments[0].key, "apps");
+
+        // 1c) A failed fallback (all None) must NOT overwrite previously probed storage values.
+        let mut cap_only = ProbedDeviceFacts::default();
+        populate_storage_facts(
+            &mut cap_only,
+            StorageProbeValues {
+                total_disk: Some(512_000_000_000),
+                ..Default::default()
+            },
+        );
+        populate_storage_facts(&mut cap_only, StorageProbeValues::default());
+        assert_eq!(cap_only.capacity_bytes, Some(512_000_000_000));
+        assert_eq!(cap_only.available_bytes, None);
+
+        // 2) AppleSmartBattery IORegistry parser reads nested BatteryData without fabricating temperature or 0% charge.
+        let mut bd = plist::Dictionary::new();
+        bd.insert("DesignCapacity".into(), plist::Value::Integer(4395.into()));
+        bd.insert(
+            "NominalChargeCapacity".into(),
+            plist::Value::Integer(3567.into()),
+        );
+        bd.insert("BatteryPower".into(), plist::Value::Integer(4158.into()));
+        let mut ioreg = plist::Dictionary::new();
+        ioreg.insert("CycleCount".into(), plist::Value::Integer(1344.into()));
+        ioreg.insert("CurrentCapacity".into(), plist::Value::Integer(90.into()));
+        ioreg.insert("IsCharging".into(), plist::Value::Boolean(true));
+        ioreg.insert("BatteryData".into(), plist::Value::Dictionary(bd));
+        let health = parse_smart_battery_health(&ioreg, Some(84), Some(false)).unwrap();
+        assert_eq!(health.cycle_count, 1344);
+        assert_eq!(health.design_mah, 4395);
+        assert_eq!(health.nominal_mah, 3567);
+        assert!((health.health_percent - 81.1604).abs() < 0.01);
+        assert_eq!(health.current_percent, 90);
+        assert!(health.is_charging);
+        assert_eq!(health.temperature_c, None);
+        assert!((health.power_watts.unwrap() - 4.158).abs() < 0.001);
+
+        // apply_smart_battery_health must synchronize summary fields with facts.battery even when
+        // an earlier lockdownd battery probe reported slightly different values.
+        let mut synced = ProbedDeviceFacts {
+            battery_percent: Some(84),
+            is_charging: Some(false),
+            ..Default::default()
+        };
+        apply_smart_battery_health(&mut synced, &ioreg);
+        assert_eq!(synced.battery_percent, Some(90));
+        assert_eq!(synced.is_charging, Some(true));
+        assert_eq!(synced.battery.as_ref().unwrap().current_percent, 90);
+        assert!(synced.battery.as_ref().unwrap().is_charging);
+
+        // Missing CurrentCapacity and missing fallback_percent must NOT fabricate 0%.
+        let mut ioreg_no_pct = ioreg.clone();
+        ioreg_no_pct.remove("CurrentCapacity");
+        assert!(parse_smart_battery_health(&ioreg_no_pct, None, None).is_none());
+        let with_fallback = parse_smart_battery_health(&ioreg_no_pct, Some(84), None).unwrap();
+        assert_eq!(with_fallback.current_percent, 84);
+
+        // 3) MCInstall GetProfileList reports profile counts honestly, and leaves root_certs Unknown
+        // (None) because installing a certificate profile does not imply full SSL/TLS trust is enabled.
+        let mut empty = plist::Dictionary::new();
+        empty.insert("Status".into(), plist::Value::String("Acknowledged".into()));
+        empty.insert("OrderedIdentifiers".into(), plist::Value::Array(vec![]));
+        let parsed_empty = parse_mcinstall_profiles(&empty).unwrap();
+        assert_eq!(parsed_empty.profile_count, 0);
+        assert_eq!(parsed_empty.custom_cert_count, None);
+
+        let mut meta_map = plist::Dictionary::new();
+        let mut ca_meta = plist::Dictionary::new();
+        ca_meta.insert(
+            "PayloadDisplayName".into(),
+            plist::Value::String("OarChat Dev CA".into()),
+        );
+        ca_meta.insert(
+            "PayloadDescription".into(),
+            plist::Value::String("安装后需在“证书信任设置”中开启完全信任".into()),
+        );
+        meta_map.insert(
+            "com.example.dev.ca".into(),
+            plist::Value::Dictionary(ca_meta),
+        );
+        let mut opaque_meta = plist::Dictionary::new();
+        opaque_meta.insert(
+            "PayloadDisplayName".into(),
+            plist::Value::String("Corp Wi-Fi".into()),
+        );
+        meta_map.insert(
+            "com.example.wifi".into(),
+            plist::Value::Dictionary(opaque_meta),
+        );
+        let mut populated = plist::Dictionary::new();
+        populated.insert("Status".into(), plist::Value::String("Acknowledged".into()));
+        populated.insert(
+            "OrderedIdentifiers".into(),
+            plist::Value::Array(vec![
+                plist::Value::String("com.example.dev.ca".into()),
+                plist::Value::String("com.example.wifi".into()),
+            ]),
+        );
+        populated.insert("ProfileMetadata".into(), plist::Value::Dictionary(meta_map));
+        let parsed = parse_mcinstall_profiles(&populated).unwrap();
+        assert_eq!(parsed.profile_count, 2);
+        assert_eq!(parsed.custom_cert_count, None);
+        assert_eq!(
+            parsed.profile_detail.as_deref(),
+            Some("OarChat Dev CA · Corp Wi-Fi")
+        );
+        assert_eq!(parsed.cert_detail, None);
+    }
+
+    #[test]
+    #[ignore = "requires a live USB-attached paired iOS device"]
+    fn live_usb_probe_returns_storage_battery_and_posture() {
+        let devs = usbmux::list_usbmux_devices().unwrap();
+        let usb = devs
+            .into_iter()
+            .find(|d| !d.connection_type.eq_ignore_ascii_case("Network"))
+            .expect("attach an iPhone over USB");
+        let start = Instant::now();
+        let mut facts = ProbedDeviceFacts::default();
+        probe_via_lockdown_tls(usb.device_id, &usb.serial_number, &mut facts);
+        let elapsed = start.elapsed();
+        eprintln!(
+            "live TLS probe in {:?}: cap={:?} avail={:?} sys={:?} segs={:?} batt={:?} dev_mode={:?} profs={:?} ({:?}) certs={:?} ({:?})",
+            elapsed,
+            facts.capacity_bytes,
+            facts.available_bytes,
+            facts.system_data_bytes,
+            facts.storage_segments,
+            facts.battery,
+            facts.developer_mode,
+            facts.profile_count,
+            facts.profile_detail,
+            facts.custom_cert_count,
+            facts.cert_detail,
+        );
+        assert!(facts.capacity_bytes.is_some());
+        assert!(facts.available_bytes.is_some());
+        assert!(facts.battery.is_some());
+        assert!(facts.profile_count.is_some());
+        assert!(facts.developer_mode.is_some());
     }
 }

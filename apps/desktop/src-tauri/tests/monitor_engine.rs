@@ -3625,3 +3625,38 @@ fn ambiguous_pending_eligibility_is_independent_of_collection_order() {
         }
     }
 }
+
+#[test]
+fn merged_groups_and_trend_snapshots_preserve_process_icon_paths() {
+    let mut engine = Engine::new(system(), frame(0));
+    let app_key = "app:/Applications/WeChat.app";
+    let mut main = grouped(100, "WeChat", app_key, "WeChat", 1.0, 400);
+    main.info.kind = ProcessKind::App;
+    main.info.bundle_id = Some("com.tencent.xinWeChat".into());
+    main.info.icon_path = None;
+    let mut helper = grouped(101, "WeChat Helper", app_key, "WeChat", 2.0, 200);
+    helper.info.kind = ProcessKind::Background;
+    helper.info.icon_path = Some("/cache/wechat-normalized-v1.png".into());
+
+    let sample = capture_step(&mut engine, 1, 90, capture(10, 1000), vec![main, helper]);
+    let groups = sample.process_groups.unwrap();
+    let wechat = groups.iter().find(|p| p.name == "WeChat").unwrap();
+    assert_eq!(
+        wechat.icon_path.as_deref(),
+        Some("/cache/wechat-normalized-v1.png")
+    );
+
+    let points = engine.trend.points();
+    assert!(!points.is_empty());
+    let trend_wechat = points
+        .last()
+        .unwrap()
+        .top_processes
+        .iter()
+        .find(|p| p.name == "WeChat")
+        .unwrap();
+    assert_eq!(
+        trend_wechat.icon_path.as_deref(),
+        Some("/cache/wechat-normalized-v1.png")
+    );
+}

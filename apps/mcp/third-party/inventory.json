@@ -5,7 +5,7 @@
     "apps/server/go.mod": "554915407738f963b53afdf98bb498d88d10f3d056094907b693bca01b3b3357",
     "apps/server/go.sum": "8ee06132a41ce0c1f2952a34a43a23b3c0e4d5391379872d9f1325a64f301635",
     "apps/mcp/uv.lock": "7cf1c9389ae8f28702b943baabd723ab3badbc21fbfcee5d816cb2b431718220",
-    "apps/desktop/src-tauri/Cargo.lock": "2d2687a4e9d13c7a9af48f0dc1ce34c63f6f87c246edbd584b0e0db9b76c96d5",
+    "apps/desktop/src-tauri/Cargo.lock": "09d73527fe84e929c7d8ba51fa25cbad332a01f77ffd9ef05ce059a2ef1788ef",
     "apps/desktop/native/firewall/core/Cargo.lock": "22bdb9a96ef3b8a62249637d81060826ff82e3eff3e158125d51e269c35bd798",
     "docs/legal/native/manifest.json": "b8cf0b19e5afcd79b31fbaa03eb3fe0ded2844c9851979df8cb7a88991a27573",
     "apps/desktop/native/store/upstream.json": "c85b3ebf2515718f8b066febf42d4f5ffe609941f2957cc8bd73f348a828e9c8",

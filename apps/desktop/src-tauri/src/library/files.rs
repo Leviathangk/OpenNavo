@@ -117,7 +117,7 @@ pub fn cached_icon(database: &Database, path: &Path) -> Result<Option<String>, A
         Ok(cached.filter(|p| p.ends_with("-normalized-v1.png") && Path::new(p).is_file()))
     })
 }
-fn icon_mtime(path: &Path) -> Result<i64, AppError> {
+pub(crate) fn icon_mtime(path: &Path) -> Result<i64, AppError> {
     Ok(mtime(path)?.max(mtime(&path.join("Contents/Info.plist")).unwrap_or(0)))
 }
 fn icns(path: &Path) -> Result<image::DynamicImage, AppError> {

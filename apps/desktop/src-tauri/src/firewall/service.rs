@@ -731,7 +731,8 @@ impl Service {
         let Some((database, cache)) = &self.icons else {
             return;
         };
-        let path = app.bundle_path.as_deref().unwrap_or(&app.path);
+        let raw_path = app.bundle_path.as_deref().unwrap_or(&app.path);
+        let path = crate::monitor::icons::outermost_app_bundle_str(raw_path).unwrap_or(raw_path);
         let Ok(mut icons) = self.icon_cache.lock() else {
             return;
         };

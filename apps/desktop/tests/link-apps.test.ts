@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ref } from 'vue';
 import { toBrewfile } from '@opennavo/shared';
 import { createOnUi } from '@opennavo/ui';
+import DetailHeader from '@/components/package/DetailHeader.vue';
 import LinkDownloadPanel from '@/components/package/LinkDownloadPanel.vue';
 import { i18n } from '@/i18n';
 import { commands, unwrap } from '@/ipc/client';
@@ -155,6 +156,58 @@ describe('Link download panel', () => {
     expect(open).toHaveBeenCalledWith('lumen-notes', {
       asset: 'Lumen-2.4.1-arm64.dmg'
     });
+  });
+
+  it('Labels apps.apple.com link packages as Mac App Store in the desktop header and download panel', async () => {
+    const { pinia, router } = await setup('/package/link/locseek');
+    const storeLink = {
+      homepage: 'https://locseek.example/',
+      downloadUrl: 'https://apps.apple.com/us/app/id6789140446?mt=12',
+      github: null,
+      teamId: null,
+      pricing: 'paid' as const,
+      notes: null,
+      adoptedByCask: null
+    };
+    const header = mount(DetailHeader, {
+      props: {
+        kind: 'link',
+        token: 'locseek',
+        detail: {
+          kind: 'link',
+          token: 'locseek',
+          displayName: 'Locseek',
+          names: [],
+          version: '1.0',
+          homepage: 'https://locseek.example/',
+          link: storeLink
+        } as never
+      },
+      global: { plugins: [pinia, router, i18n, ui] }
+    });
+    const panel = mount(LinkDownloadPanel, {
+      props: { token: 'locseek', link: storeLink },
+      global: { plugins: [pinia, router, i18n, ui] }
+    });
+    wrappers.push(header, panel);
+    await flushPromises();
+
+    expect(header.text()).toContain('Mac App Store');
+    expect(header.text()).not.toContain('官网下载');
+    expect(panel.text()).toContain('前往 Mac App Store 下载');
+    expect(panel.text()).toContain('OpenNavo 不托管安装包，下载通过 Mac App Store 完成。');
+    expect(panel.text()).not.toContain('前往官网下载');
+
+    // Homepage-only App Store links must also keep header and download panel copy consistent.
+    const homepageOnly = { ...storeLink, homepage: storeLink.downloadUrl, downloadUrl: null };
+    const panelHomepageOnly = mount(LinkDownloadPanel, {
+      props: { token: 'locseek', link: homepageOnly },
+      global: { plugins: [pinia, router, i18n, ui] }
+    });
+    wrappers.push(panelHomepageOnly);
+    await flushPromises();
+    expect(panelHomepageOnly.text()).toContain('OpenNavo 不托管安装包，下载通过 Mac App Store 完成。');
+    expect(panelHomepageOnly.text()).not.toContain('下载直接来自开发者');
   });
 });
 

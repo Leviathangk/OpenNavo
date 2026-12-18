@@ -185,6 +185,43 @@ fn apple_signed_packages_are_still_scoped_to_the_requested_app() {
     assert!(store_payload_scope(scripts, payload, app, "test.opennavo.Fixture").is_err());
 }
 
+#[test]
+fn large_app_store_payload_streams_past_4mib_and_still_rejects_escapes() {
+    use opennavo_desktop_lib::{native_command, updater::admin::StorePayloadValidator};
+    let info = br#"<pkg-info install-location="/Applications"><bundle-version><bundle id="com.kingsoft.wpsoffice.mac" path="wpsoffice.app"/></bundle-version></pkg-info>"#;
+    let app = std::path::Path::new("/Applications/wpsoffice.app");
+    // Stream > 5.5 MiB of valid payload lines (past the old 4 MiB native_command::LIMIT).
+    let validator = StorePayloadValidator::new(info, app, "com.kingsoft.wpsoffice.mac").unwrap();
+    let validator = native_command::stream_stdout_lines(
+        "/usr/bin/awk",
+        &[
+            "BEGIN { print \"./wpsoffice.app\"; for (i = 0; i < 90000; i++) printf \"./wpsoffice.app/Contents/Resources/templates/file-%012d.wpt\\n\", i }",
+        ],
+        Duration::from_secs(10),
+        200_000,
+        validator,
+        |v, line| v.push_line(line),
+    )
+    .unwrap();
+    assert_eq!(validator.finish().unwrap(), PathBuf::from("/Applications"));
+
+    // Even after > 5 MiB of valid paths, a single escaping path at the end is still rejected.
+    let validator = StorePayloadValidator::new(info, app, "com.kingsoft.wpsoffice.mac").unwrap();
+    let error = native_command::stream_stdout_lines(
+        "/usr/bin/awk",
+        &[
+            "BEGIN { for (i = 0; i < 85000; i++) printf \"./wpsoffice.app/Contents/Resources/templates/file-%012d.wpt\\n\", i; print \"./Other.app/Contents/evil\" }",
+        ],
+        Duration::from_secs(10),
+        200_000,
+        validator,
+        |v, line| v.push_line(line),
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "E_PROTECTED");
+    assert_eq!(error.message, "store_payload_scope");
+}
+
 fn jsonl_runner(root: &std::path::Path, percent: Option<&str>) -> Runner {
     use std::os::unix::fs::PermissionsExt;
     let field = percent

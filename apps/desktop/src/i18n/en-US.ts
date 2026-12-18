@@ -239,12 +239,15 @@ const messages: MessageSchema = {
   package: {
     link: {
       chip: 'Website download',
+      chipAppStore: 'Mac App Store',
       chipGithub: 'GitHub',
       meta: 'Downloads come from {source} · OpenNavo hosts no installers',
       notHosted: 'OpenNavo hosts no installers; downloads come straight from the developer.',
+      notHostedAppStore: 'OpenNavo hosts no installers; downloads open in the Mac App Store.',
       homepage: 'Website',
       downloadTitle: 'Download',
       officialDownload: 'Download from Website',
+      appStoreDownload: 'Download on the Mac App Store',
       release: '{version} · released {time}',
       recommended: 'Recommended',
       download: 'Download',

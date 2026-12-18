@@ -2,7 +2,7 @@ use super::gate::{self, Inspector};
 use crate::{
     AppError,
     uninstall::{
-        identity::command,
+        identity::command_truncated,
         rules::{self, Snapshot},
     },
 };
@@ -70,7 +70,7 @@ impl Files for NativeFiles {
             return Err(AppError::new("E_PROTECTED", "copy_target_exists"));
         }
         super::archive::validate_bundle_links(from)?;
-        command(
+        command_truncated(
             "/usr/bin/ditto",
             &[
                 "--rsrc",

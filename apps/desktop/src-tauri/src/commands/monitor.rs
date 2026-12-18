@@ -39,8 +39,13 @@ pub async fn monitor_trend(app: tauri::AppHandle) -> Result<Vec<MonitorTrendPoin
 /// Own-user active TCP/UDP sockets and listening ports (libproc, no sudo).
 #[tauri::command]
 #[specta::specta]
-pub async fn monitor_connections() -> Result<Vec<NetworkConnection>, AppError> {
-    crate::blocking(|| Ok(monitor::connections::list())).await
+pub async fn monitor_connections(
+    app: tauri::AppHandle,
+) -> Result<Vec<NetworkConnection>, AppError> {
+    let icons = app
+        .try_state::<Arc<monitor::icons::IconResolver>>()
+        .map(|state| state.inner().clone());
+    crate::blocking(move || Ok(monitor::connections::list(icons.as_deref()))).await
 }
 /// Reveal an own-user running process's app bundle or executable in Finder.
 #[tauri::command]
