@@ -468,12 +468,12 @@ impl Service {
         } else {
             None
         };
-        // A user-requested restart can reopen an unchanged unsigned bundle.
+        // A user-requested restart can reopen an unchanged unverified bundle.
         // If its own updater replaces it on quit, require a verified download
         // through the normal update flow instead of trusting the new bytes.
         let unsigned_digest = before
             .as_ref()
-            .filter(|o| o.unsigned)
+            .filter(|o| o.signing != super::gate::Signing::DeveloperId)
             .map(|_| super::unsigned::tree_digest(path))
             .transpose()?;
         let control = &self.apps.control;
