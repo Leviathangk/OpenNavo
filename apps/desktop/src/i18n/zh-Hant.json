@@ -3635,7 +3635,7 @@
       "backupNow": "立即增量備份",
       "storageBreakdownTitle": "儲存空間分佈",
       "storageBreakdownHint": "資料即時讀取自裝置，系統資料僅作參考展示",
-      "storageNotProbed": "暫未偵測到裝置儲存容量，請保持裝置解鎖並重試連線",
+      "storageNotProbed": "暫未探測到裝置儲存容量，請保持裝置解鎖並重試連線",
       "systemDataChip": "系統資料 {size}",
       "storageKeys": {
         "photos": "照片與影片",
@@ -3696,19 +3696,19 @@
         "title": "已檢測到開啟 iCloud 照片",
         "body": "開啟 iCloud 照片時，Apple 禁止 Mac 透過 USB 刪除手機原圖。照片類僅執行校驗歸檔並生成手機端刪除清單；建議在 iPhone“設定 → 照片”開啟“最佳化 iPhone 儲存空間”。"
       },
-      "icloudInlineNote": "媒體項目僅執行校驗歸檔並產生手機端待刪清單，不刪除手機原圖",
+      "icloudInlineNote": "媒體項僅執行校驗歸檔並生成手機端待刪清單，不刪除手機原圖",
       "icloudUnknownBanner": "暫未探測到 iCloud 照片開關狀態，為保障原圖安全，媒體項預設僅執行校驗歸檔、不刪除手機原圖。",
       "boundaryNotice": "能力邊界透明說明：iOS 沙盒僅允許 Mac 複製歸檔崩潰日誌，以及清理開啟“檔案共享”的 App 共享檔案；App Store 私密快取與系統資料無法跨沙盒強刪。",
-      "boundaryShort": "iOS 沙盒僅允許歸檔當機日誌與處理共享檔案；私密快取與系統資料無法直接刪除",
-      "boundaryTrigger": "了解 iOS 限制",
+      "boundaryShort": "iOS 沙盒僅允許歸檔崩潰日誌與處理共享檔案；私密快取與系統資料無法直刪",
+      "boundaryTrigger": "瞭解 iOS 限制",
       "boundaryModalTitle": "iOS 清理能力邊界說明",
       "itemCount": "{count} 項",
       "logGroupTitle": "{name}（{count} 份日誌）",
-      "logGroupedHint": "已依程序彙整為 {groups} 組（共 {total} 份原始日誌）",
+      "logGroupedHint": "已按程序聚合為 {groups} 組（共 {total} 份原始日誌）",
       "expandRawLogs": "展開全部 {count} 項原始明細",
-      "collapseRawLogs": "收合為依程序分組",
-      "sandboxUnavailableReason": "安全清理 App 共享檔案需先完整備份再校驗移除，此傳輸輔助暫未啟用",
-      "mediaTopHint": "依容量由大到小列出前 30 項（共 {count} 項待歸檔）",
+      "collapseRawLogs": "收起為按程序分組",
+      "sandboxUnavailableReason": "安全清理 App 共享檔案需先完整備份再校驗移除，該傳輸助手暫未啟用",
+      "mediaTopHint": "按體積從大到小列出前 30 項（共 {count} 項待歸檔）",
       "openPhotosButton": "前往「照片與大影片」瀏覽",
       "resultBanner": {
         "summary": "本次已直接釋放裝置空間 {released}，已複製/歸檔至 Mac {archived}。",
@@ -3739,7 +3739,7 @@
       "categories": {
         "logs": {
           "title": "系統崩潰與診斷日誌",
-          "description": "複製 iPhone 當機與診斷日誌歸檔至 Mac 復原目錄（僅複製留存，不計入裝置已釋放空間）。預設僅勾選此項。"
+          "description": "複製 iPhone 崩潰與診斷日誌歸檔至 Mac 恢復目錄（僅複製留檔，不計入裝置已釋放空間）。預設僅勾選此項。"
         },
         "sandbox": {
           "title": "App 檔案共享目錄大檔案",
@@ -3833,20 +3833,20 @@
       "verifySummaryPartial": "已檢查 {checked} 個檔案（{digest} 項透過 SHA-1 摘要校驗，{sizeOnly} 項僅核對大小，{unverifiable} 項無摘要無法校驗，{time}）— 無法確認完整無損",
       "fileCount": "{count} 個檔案",
       "extract": "只讀提取",
-      "lockedDomainsTitle": "此加密備份需要輸入密碼解鎖",
-      "lockedDomainsBody": "在上方輸入加密備份密碼並點擊「解鎖備份」，即可唯讀瀏覽並擷取域內檔案。",
+      "lockedDomainsTitle": "該加密備份需要輸入密碼解鎖",
+      "lockedDomainsBody": "在上方輸入加密備份密碼並點選“解鎖備份”，即可只讀瀏覽並提取域內檔案。",
       "domainNames": {
-        "cameraRoll": "相機膠卷 · 照片與影片",
-        "home": "訊息、通話與系統主目錄",
-        "media": "本機媒體與語音備忘錄",
+        "cameraRoll": "相機膠捲 · 照片與影片",
+        "home": "簡訊、通話與系統主目錄",
+        "media": "本地媒體與語音備忘",
         "system": "系統偏好設定"
       },
       "domainKinds": {
         "photos": "照片媒體",
-        "messages_and_system": "訊息與系統",
+        "messages_and_system": "簡訊與系統",
         "whatsapp": "聊天應用",
         "app": "應用資料",
-        "system": "系統設定"
+        "system": "系統配置"
       },
       "knownApps": {
         "wechat": "微信",
@@ -3896,17 +3896,17 @@
       "icloudOnlyTooltip": "該檔案在手機本地僅存 0KB 縮圖，請先在 iPhone 相簿下載原片後再歸檔。",
       "zeroKbGuard": "0 KB（僅雲端）",
       "loadingThumb": "載入預覽中…",
-      "loadingPreview": "正在從裝置載入高解析度原圖 / 影片…",
+      "loadingPreview": "正在從裝置載入高畫質原圖 / 影片…",
       "previewAction": "預覽 {name}",
-      "previewUnavailable": "此項目暫無法直接產生預覽（大型影片或雲端預留位置檔案可歸檔後在 Mac 檢視）",
-      "previewVideoUnavailable": "無法載入此影片的播放串流（請確認裝置保持連線或先歸檔至 Mac 播放）。",
-      "previewVideoTooLarge": "此影片超過 500 MB，無法直接線上播放，請先歸檔至 Mac 後播放。",
-      "previewImageTooLarge": "此圖片超過 80 MB，無法直接產生高解析度預覽，請先歸檔至 Mac 檢視原圖。",
+      "previewUnavailable": "該項暫無法直接生成預覽（大體積影片或雲端佔位檔案可歸檔後在 Mac 檢視）",
+      "previewVideoUnavailable": "無法載入該影片的播放流（請確認裝置保持連線或先歸檔至 Mac 播放）。",
+      "previewVideoTooLarge": "該影片體積超過 500 MB，無法直接線上播放，請先歸檔至 Mac 後播放。",
+      "previewImageTooLarge": "該圖片體積超過 80 MB，無法直接生成高畫質預覽，請先歸檔至 Mac 檢視原圖。",
       "prevItem": "上一項",
       "nextItem": "下一項",
       "archiveSingle": "單獨歸檔此項",
-      "emptyFilterTitle": "目前篩選條件下沒有照片或影片",
-      "loadMore": "載入更多（尚餘 {remaining} 項）",
+      "emptyFilterTitle": "當前篩選條件下沒有照片或影片",
+      "loadMore": "載入更多（還有 {remaining} 項）",
       "loadFailedTitle": "無法讀取裝置照片",
       "retryLoad": "重試讀取",
       "footer": {
@@ -3919,7 +3919,7 @@
     },
     "messages": {
       "backupSourceBanner": "資料來源說明：當前記錄只讀解析自 {date}（{time}）的本地備份快照，而非即時手機資料。",
-      "backupSourceCompact": "本機備份快照 · {time}",
+      "backupSourceCompact": "本地備份快照 · {time}",
       "backupAndRefresh": "立即備份並重新整理",
       "exportSuccess": "已匯出 {count} 條記錄至 {path}",
       "sources": {
@@ -3976,18 +3976,18 @@
       "searchPlaceholder": "搜尋應用名稱或 Bundle ID",
       "appCount": "共 {count} 個應用",
       "sortLabel": "排序方式",
-      "sortBySize": "依容量",
-      "sortByName": "依名稱",
-      "noSearchMatch": "沒有符合的應用",
+      "sortBySize": "按佔用",
+      "sortByName": "按名稱",
+      "noSearchMatch": "沒有匹配的應用",
       "chooseFile": "選擇檔案",
       "cacheHints": {
         "wechat": "微信 → 我 → 設定 → 一般 → 儲存空間 → 清理快取",
-        "xiaohongshu": "小紅書 → 我 → 設定 → 一般設定 → 清理快取",
-        "bilibili": "Bilibili → 我的 → 離線快取 / 設定 → 清理快取",
+        "xiaohongshu": "小紅書 → 我 → 設定 → 通用設定 → 清理快取",
+        "bilibili": "嗶哩嗶哩 → 我的 → 離線快取 / 設定 → 清理快取",
         "douyin": "抖音 → 我 → 右上角選單 → 設定 → 清理佔用空間",
-        "telegram": "Telegram → 設定 → 資料與儲存 → 儲存空間用量",
+        "telegram": "Telegram → 設定 → 資料和儲存 → 儲存用量",
         "spotify": "Spotify → 設定 → 儲存空間 → 清除快取",
-        "instagram": "Instagram → 個人檔案 → 設定 → 儲存空間"
+        "instagram": "Instagram → 個人主頁 → 設定 → 儲存空間"
       },
       "fileSharingBadge": "支援檔案共享",
       "cacheHint": "建議在 App 內清理：{hint}",
@@ -4026,7 +4026,7 @@
         "buildAction": "生成 .m4r 鈴聲",
         "waveformLabel": "裁剪區間預覽",
         "maxDuration": "最長 30 秒",
-        "afconvertNote": "使用 macOS 原生音訊引擎離線轉碼 AAC，全程本機處理無外部上傳。",
+        "afconvertNote": "使用 macOS 原生音訊引擎離線轉碼 AAC，全程本地處理無外部上傳。",
         "resultTitle": "已生成鈴聲：{name}",
         "garagebandFallback": "當前系統版本不支援直寫裝置鈴聲庫：已將 .m4r 儲存至上述本地目錄，隔空投送至 iPhone 後用“庫樂隊”匯出即可設為鈴聲。"
       }
