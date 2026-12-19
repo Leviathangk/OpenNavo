@@ -132,8 +132,8 @@ impl Approval {
         let old = gate::observe(&request.installed, false)?;
         let new = gate::observe(prepared, true)?;
         use gate::Inspector;
-        let requirement_matches = old.unsigned
-            || new.unsigned
+        let requirement_matches = old.signing == gate::Signing::Unsigned
+            || new.signing == gate::Signing::Unsigned
             || gate::NativeInspector.satisfies(prepared, &old.identity.requirement)?;
         let mut warnings = identity_warnings(
             &old,
@@ -216,43 +216,48 @@ fn identity_warnings(
     platform: gate::Platform<'_>,
 ) -> Result<Vec<super::UpdateWarning>, AppError> {
     use super::UpdateWarning as W;
+    use gate::Signing;
     if old.bundle_id != expected_id || new.bundle_id != expected_id {
         return Err(AppError::new("E_UPDATE_IDENTITY", "bundle_id_changed"));
     }
-    if !new.identity.valid && !new.unsigned {
+    if !new.identity.valid && new.signing != Signing::Unsigned {
         return Err(AppError::new(
             "E_UPDATE_SIGNATURE",
             "invalid_bundle_signature",
         ));
     }
     let mut warnings = Vec::new();
-    if old.unsigned || new.unsigned {
+    if old.signing != Signing::DeveloperId || new.signing != Signing::DeveloperId {
         warnings.push(W::UnsignedDeveloper);
     }
-    if !old.identity.valid && !old.unsigned {
+    if !old.identity.valid && old.signing != Signing::Unsigned {
         warnings.push(W::RepairInstalled);
     }
-    if new.unsigned && !authenticated {
+    if new.signing != Signing::DeveloperId && !authenticated {
         return Err(AppError::new("E_UPDATE_DIGEST", "required_release_digest"));
     }
-    if expected_team.is_some_and(|t| t != new.identity.team_id)
-        || (!old.unsigned && (old.identity.team_id != new.identity.team_id || new.unsigned))
+    if expected_team
+        .is_some_and(|t| new.signing != Signing::DeveloperId || t != new.identity.team_id)
     {
         return Err(AppError::new(
             "E_UPDATE_TEAM_MISMATCH",
             "signing_identity_changed",
         ));
     }
-    if !old.unsigned
-        && !new.unsigned
-        && (old.identity.identifier != new.identity.identifier || !requirement_matches)
+    if old.signing != Signing::Unsigned
+        && (new.signing != old.signing
+            || old.identity.team_id != new.identity.team_id
+            || old.identity.identifier.is_empty()
+            || old.identity.identifier != new.identity.identifier
+            || old.identity.requirement.is_empty()
+            || !requirement_matches)
     {
         return Err(AppError::new(
             "E_UPDATE_TEAM_MISMATCH",
             "signing_identity_changed",
         ));
     }
-    if !new.unsigned {
+    if new.signing == Signing::DeveloperId {
         if new.identity.notarization_unavailable {
             return Err(AppError::new(
                 "E_UPDATE_VERIFY_UNAVAILABLE",
@@ -367,7 +372,7 @@ mod tests {
     use super::*;
     fn observed() -> gate::Observation {
         gate::Observation {
-            unsigned: false,
+            signing: gate::Signing::DeveloperId,
             bundle_id: "test.example.App".into(),
             identity: gate::Identity {
                 valid: true,
@@ -384,18 +389,46 @@ mod tests {
             },
         }
     }
+    fn self_signed() -> gate::Observation {
+        gate::Observation {
+            signing: gate::Signing::NonDeveloperId,
+            bundle_id: "test.example.App".into(),
+            identity: gate::Identity {
+                valid: true,
+                team_id: "not set".into(),
+                identifier: "test.example.App".into(),
+                requirement: "identifier \"test.example.App\" and certificate leaf = H\"0123456789abcdef0123456789abcdef01234567\"".into(),
+                notarized: false,
+                notarization_unavailable: false,
+                architectures: ["arm64".into()].into(),
+                minimum_os: "13.0".into(),
+                minimum_os_by_arch: Default::default(),
+                version: "2".into(),
+                marketing_version: "2.0".into(),
+            },
+        }
+    }
     fn check(
         old: &gate::Observation,
         new: &gate::Observation,
         authenticated: bool,
     ) -> Result<Vec<W>, AppError> {
+        check_with(old, new, None, authenticated, true)
+    }
+    fn check_with(
+        old: &gate::Observation,
+        new: &gate::Observation,
+        expected_team: Option<&str>,
+        authenticated: bool,
+        requirement_matches: bool,
+    ) -> Result<Vec<W>, AppError> {
         identity_warnings(
             old,
             new,
             "test.example.App",
-            None,
+            expected_team,
             authenticated,
-            true,
+            requirement_matches,
             gate::Platform {
                 os: "15.0",
                 arch: "arm64",
@@ -408,7 +441,7 @@ mod tests {
         let new = observed();
         old.identity.valid = false;
         assert_eq!(check(&old, &new, true).unwrap(), vec![W::RepairInstalled]);
-        old.unsigned = true;
+        old.signing = gate::Signing::Unsigned;
         old.identity.team_id.clear();
         assert_eq!(check(&old, &new, true).unwrap(), vec![W::UnsignedDeveloper]);
         let mut new = observed();
@@ -439,21 +472,100 @@ mod tests {
             "E_UPDATE_IDENTITY"
         );
         let mut old = observed();
-        old.unsigned = true;
+        old.signing = gate::Signing::Unsigned;
         old.identity.team_id.clear();
         let mut new = observed();
-        new.unsigned = true;
+        new.signing = gate::Signing::Unsigned;
         new.identity.team_id.clear();
         assert_eq!(
             check(&old, &new, false).unwrap_err().code,
             "E_UPDATE_DIGEST"
         );
         assert_eq!(check(&old, &new, true).unwrap(), vec![W::UnsignedDeveloper]);
-        new.unsigned = false;
+        new.signing = gate::Signing::DeveloperId;
         new.identity.team_id = "OTHERTEAM1".into();
         assert_eq!(
             check(&observed(), &new, true).unwrap_err().code,
             "E_UPDATE_TEAM_MISMATCH"
+        );
+    }
+    #[test]
+    fn self_signed_updates_require_same_signer_and_digest_without_notarization_failure() {
+        let old = self_signed();
+        let new = self_signed();
+        // Same self-signed identity + authenticated archive yields UnsignedDeveloper only.
+        assert_eq!(check(&old, &new, true).unwrap(), vec![W::UnsignedDeveloper]);
+        // Missing release digest / EdDSA is rejected.
+        assert_eq!(
+            check(&old, &new, false).unwrap_err().code,
+            "E_UPDATE_DIGEST"
+        );
+        // Different self-signed certificate fails designated requirement continuity.
+        assert_eq!(
+            check_with(&old, &new, None, true, false).unwrap_err().code,
+            "E_UPDATE_TEAM_MISMATCH"
+        );
+        // Empty installed identifier or requirement cannot bypass identity continuity.
+        let mut missing_req = self_signed();
+        missing_req.identity.requirement.clear();
+        assert_eq!(
+            check(&missing_req, &new, true).unwrap_err().code,
+            "E_UPDATE_TEAM_MISMATCH"
+        );
+        let mut missing_id = self_signed();
+        missing_id.identity.identifier.clear();
+        assert_eq!(
+            check(&missing_id, &new, true).unwrap_err().code,
+            "E_UPDATE_TEAM_MISMATCH"
+        );
+        // Corrupt self-signed replacement is still hard-rejected.
+        let mut corrupt = self_signed();
+        corrupt.identity.valid = false;
+        assert_eq!(
+            check(&old, &corrupt, true).unwrap_err().code,
+            "E_UPDATE_SIGNATURE"
+        );
+        // Damaged installed self-signed app requires RepairInstalled review as well.
+        let mut damaged = self_signed();
+        damaged.identity.valid = false;
+        assert_eq!(
+            check(&damaged, &new, true).unwrap(),
+            vec![W::UnsignedDeveloper, W::RepairInstalled]
+        );
+        // Never allow downgrading Developer ID -> self-signed, self-signed -> unsigned,
+        // or switching self-signed -> Developer ID without a manual reinstall.
+        assert_eq!(
+            check(&observed(), &new, true).unwrap_err().code,
+            "E_UPDATE_TEAM_MISMATCH"
+        );
+        let mut unsigned = self_signed();
+        unsigned.signing = gate::Signing::Unsigned;
+        assert_eq!(
+            check(&old, &unsigned, true).unwrap_err().code,
+            "E_UPDATE_TEAM_MISMATCH"
+        );
+        assert_eq!(
+            check(&old, &observed(), true).unwrap_err().code,
+            "E_UPDATE_TEAM_MISMATCH"
+        );
+        // A non-Developer-ID certificate (even with a 10-char team ID like Apple Development)
+        // never satisfies a curated rule's pinned Developer ID expected_team.
+        let mut apple_dev = self_signed();
+        apple_dev.identity.team_id = "TESTTEAM01".into();
+        assert_eq!(
+            check_with(&apple_dev, &apple_dev, Some("TESTTEAM01"), true, true)
+                .unwrap_err()
+                .code,
+            "E_UPDATE_TEAM_MISMATCH"
+        );
+        // Unsigned installed app may migrate to a valid authenticated self-signed release.
+        assert_eq!(
+            check(&unsigned, &new, true).unwrap(),
+            vec![W::UnsignedDeveloper]
+        );
+        assert_eq!(
+            check(&unsigned, &new, false).unwrap_err().code,
+            "E_UPDATE_DIGEST"
         );
     }
 }

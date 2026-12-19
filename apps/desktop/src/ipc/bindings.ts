@@ -339,6 +339,8 @@ export const commands = {
 	iphoneBackupExtract: (backupPath: string, passcode: string | null, domain: string, relativePrefix: string | null, destDir: string) => typedError<number, AppError>(__TAURI_INVOKE("iphone_backup_extract", { backupPath, passcode, domain, relativePrefix, destDir })),
 	iphonePhotosList: (udid: string) => typedError<IphonePhotoArchiveSummary, AppError>(__TAURI_INVOKE("iphone_photos_list", { udid })),
 	iphonePhotosExport: (udid: string, photoIds: string[], mode: IphonePhotoExportMode, destDir: string | null) => typedError<IphonePhotoExportResult, AppError>(__TAURI_INVOKE("iphone_photos_export", { udid, photoIds, mode, destDir })),
+	iphonePhotoThumbnails: (udid: string, items: IphonePhotoThumbRequest[]) => typedError<{ [key in string]: string }, AppError>(__TAURI_INVOKE("iphone_photo_thumbnails", { udid, items })),
+	iphonePhotoPreview: (udid: string, item: IphonePhotoThumbRequest) => typedError<IphonePhotoPreviewResult, AppError>(__TAURI_INVOKE("iphone_photo_preview", { udid, item })),
 	iphoneMessagesOverview: (snapshotId: string, backupPath: string, snapshotAt: number, passcode: string | null) => typedError<IphoneMessagesOverview, AppError>(__TAURI_INVOKE("iphone_messages_overview", { snapshotId, backupPath, snapshotAt, passcode })),
 	iphoneMessagesThread: (backupPath: string, passcode: string | null, source: IphoneMessageSource, threadId: string) => typedError<IphoneMessageItem[], AppError>(__TAURI_INVOKE("iphone_messages_thread", { backupPath, passcode, source, threadId })),
 	iphoneMessagesExport: (request: IphoneMessageExportRequest) => typedError<IphoneMessageExportResult, AppError>(__TAURI_INVOKE("iphone_messages_export", { request })),
@@ -1506,6 +1508,7 @@ export type IphoneAppItem = {
 	dataBytes: number,
 	fileSharing: boolean,
 	inAppCacheHint: string | null,
+	iconPath?: string | null,
 };
 
 export type IphoneBackupDomainEntry = {
@@ -1821,6 +1824,20 @@ export type IphonePhotoItem = {
 };
 
 export type IphonePhotoKind = "photo" | "live_photo" | "video" | "pro_raw" | "screenshot";
+
+export type IphonePhotoPreviewResult = {
+	/**  `"image"` or `"video"` */
+	mediaKind: string,
+	localPath: string,
+};
+
+export type IphonePhotoThumbRequest = {
+	remotePath: string,
+	filename: string,
+	kind: IphonePhotoKind,
+	sizeBytes: number,
+	capturedAt: number,
+};
 
 export type IphonePortForward = {
 	id: string,

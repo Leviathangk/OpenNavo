@@ -1894,3 +1894,324 @@ fn native_reinstall_and_downgrade_consent_is_bound_to_the_exact_artifact_and_tre
         }
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn self_signed_certificate_updates_verify_signer_continuity_and_preserve_quarantine() {
+    use opennavo_desktop_lib::updater::unsigned::Approval;
+    use std::process::Command;
+
+    fn run(program: &str, args: &[&str]) {
+        let out = Command::new(program).args(args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{program} {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    fn capture(program: &str, args: &[&str]) -> String {
+        let out = Command::new(program).args(args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{program} {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    struct KeychainContext {
+        default: String,
+        search: Vec<String>,
+    }
+
+    impl KeychainContext {
+        fn activate(keychain: &Path) -> Self {
+            let default = capture("/usr/bin/security", &["default-keychain", "-d", "user"])
+                .trim()
+                .trim_matches('"')
+                .to_string();
+            let search = capture("/usr/bin/security", &["list-keychains", "-d", "user"])
+                .lines()
+                .map(|line| line.trim().trim_matches('"').to_string())
+                .filter(|line| !line.is_empty())
+                .collect::<Vec<_>>();
+            let mut list = vec!["list-keychains", "-d", "user", "-s"];
+            list.push(keychain.to_str().unwrap());
+            list.extend(search.iter().map(String::as_str));
+            run("/usr/bin/security", &list);
+            run(
+                "/usr/bin/security",
+                &[
+                    "default-keychain",
+                    "-d",
+                    "user",
+                    "-s",
+                    keychain.to_str().unwrap(),
+                ],
+            );
+            Self { default, search }
+        }
+    }
+
+    impl Drop for KeychainContext {
+        fn drop(&mut self) {
+            if !self.search.is_empty() {
+                let mut list = vec!["list-keychains", "-d", "user", "-s"];
+                list.extend(self.search.iter().map(String::as_str));
+                let _ = Command::new("/usr/bin/security").args(list).output();
+            }
+            if !self.default.is_empty() {
+                let _ = Command::new("/usr/bin/security")
+                    .args(["default-keychain", "-d", "user", "-s", &self.default])
+                    .output();
+            }
+        }
+    }
+
+    fn create_identity(dir: &Path, keychain: &Path, cn: &str, stem: &str) {
+        let cnf = dir.join(format!("{stem}.cnf"));
+        let key = dir.join(format!("{stem}.key.pem"));
+        let cert = dir.join(format!("{stem}.cert.pem"));
+        let p12 = dir.join(format!("{stem}.p12"));
+        fs::write(
+            &cnf,
+            format!(
+                "[req]\ndistinguished_name = dn\nx509_extensions = ext\nprompt = no\n\
+                 [dn]\nCN = {cn}\n\
+                 [ext]\nbasicConstraints = CA:FALSE\nkeyUsage = digitalSignature\nextendedKeyUsage = codeSigning\n"
+            ),
+        )
+        .unwrap();
+        run(
+            "/usr/bin/openssl",
+            &[
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-keyout",
+                key.to_str().unwrap(),
+                "-out",
+                cert.to_str().unwrap(),
+                "-days",
+                "1",
+                "-config",
+                cnf.to_str().unwrap(),
+            ],
+        );
+        // OpenSSL 3 defaults to algorithms older macOS `security import` rejects unless `-legacy` is passed;
+        // LibreSSL on macOS doesn't support `-legacy`, so fall back cleanly.
+        let mut legacy = Command::new("/usr/bin/openssl");
+        legacy.args([
+            "pkcs12",
+            "-export",
+            "-out",
+            p12.to_str().unwrap(),
+            "-inkey",
+            key.to_str().unwrap(),
+            "-in",
+            cert.to_str().unwrap(),
+            "-passout",
+            "pass:testpass",
+            "-legacy",
+        ]);
+        if !legacy.output().unwrap().status.success() {
+            run(
+                "/usr/bin/openssl",
+                &[
+                    "pkcs12",
+                    "-export",
+                    "-out",
+                    p12.to_str().unwrap(),
+                    "-inkey",
+                    key.to_str().unwrap(),
+                    "-in",
+                    cert.to_str().unwrap(),
+                    "-passout",
+                    "pass:testpass",
+                ],
+            );
+        }
+        run(
+            "/usr/bin/security",
+            &[
+                "import",
+                p12.to_str().unwrap(),
+                "-k",
+                keychain.to_str().unwrap(),
+                "-P",
+                "testpass",
+                "-A",
+                "-T",
+                "/usr/bin/codesign",
+            ],
+        );
+        run(
+            "/usr/bin/security",
+            &[
+                "set-key-partition-list",
+                "-S",
+                "apple-tool:,apple:,codesign:",
+                "-s",
+                "-k",
+                "testpass",
+                keychain.to_str().unwrap(),
+            ],
+        );
+    }
+
+    fn sign_bundle(path: &Path, version: &str, keychain: &Path, cn: &str) {
+        unsigned_bundle(path, version, false);
+        run(
+            "/usr/bin/codesign",
+            &[
+                "--force",
+                "--deep",
+                "--keychain",
+                keychain.to_str().unwrap(),
+                "--sign",
+                cn,
+                path.to_str().unwrap(),
+            ],
+        );
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let keychain = root.join("self-signed.keychain-db");
+    run(
+        "/usr/bin/security",
+        &[
+            "create-keychain",
+            "-p",
+            "testpass",
+            keychain.to_str().unwrap(),
+        ],
+    );
+    run(
+        "/usr/bin/security",
+        &[
+            "set-keychain-settings",
+            "-lut",
+            "21600",
+            keychain.to_str().unwrap(),
+        ],
+    );
+    run(
+        "/usr/bin/security",
+        &[
+            "unlock-keychain",
+            "-p",
+            "testpass",
+            keychain.to_str().unwrap(),
+        ],
+    );
+    let _keychain_context = KeychainContext::activate(&keychain);
+    let primary_cn = "OpenNavo Test Self-Signed Release";
+    let other_cn = "OpenNavo Test Impostor Release";
+    create_identity(&root, &keychain, primary_cn, "primary");
+    create_identity(&root, &keychain, other_cn, "other");
+
+    let installed = root.join("Installed.app");
+    let same_signer = root.join("SameSigner.app");
+    let other_signer = root.join("OtherSigner.app");
+    let tampered = root.join("Tampered.app");
+    sign_bundle(&installed, "1.0.0", &keychain, primary_cn);
+    sign_bundle(&same_signer, "1.1.0", &keychain, primary_cn);
+    sign_bundle(&other_signer, "1.1.0", &keychain, other_cn);
+    sign_bundle(&tampered, "1.1.0", &keychain, primary_cn);
+    fs::create_dir_all(tampered.join("Contents/Resources")).unwrap();
+    fs::write(tampered.join("Contents/Resources/tampered.txt"), "evil").unwrap();
+
+    // Observe classifies self-signed certificates as NonDeveloperId without falling into
+    // `notarization_check_unavailable` from `spctl`.
+    let obs = gate::observe(&same_signer, true).unwrap();
+    assert_eq!(obs.signing, gate::Signing::NonDeveloperId);
+    assert!(obs.identity.valid);
+    assert_eq!(obs.identity.team_id, "not set");
+    assert!(!obs.identity.notarized);
+    assert!(!obs.identity.notarization_unavailable);
+
+    let candidate = unsigned_candidate(
+        &installed,
+        "https://example.org/Fixture.zip".into(),
+        b"verified archive",
+    );
+    let platform = || gate::Platform {
+        os: "98.0",
+        arch: "x86_64",
+    };
+    let make_request = |prepared: &Path, early: bool| swap::SwapRequest {
+        source: opennavo_desktop_lib::model::UpdateSource::Electron,
+        installed: installed.clone(),
+        prepared: prepared.to_path_buf(),
+        installed_snapshot: Snapshot::capture(&installed).unwrap(),
+        prepared_snapshot: Snapshot::capture(prepared).unwrap(),
+        expected_team: None,
+        unsigned: early.then(|| Approval::prepare(&candidate, prepared).unwrap()),
+        package: None,
+    };
+
+    // Without prior early confirmation or explicit review consent, review requests confirmation.
+    let mut unconfirmed = make_request(&same_signer, false);
+    assert_eq!(
+        Approval::review(&candidate, &mut unconfirmed, None, platform())
+            .unwrap_err()
+            .code,
+        "E_UPDATE_CONFIRMATION"
+    );
+
+    // Different self-signed certificate is rejected even with early confirmation.
+    let mut impostor = make_request(&other_signer, true);
+    assert_eq!(
+        Approval::review(&candidate, &mut impostor, None, platform())
+            .unwrap_err()
+            .code,
+        "E_UPDATE_TEAM_MISMATCH"
+    );
+
+    // Tampered self-signed replacement is rejected with E_UPDATE_SIGNATURE.
+    let mut broken = make_request(&tampered, true);
+    assert_eq!(
+        Approval::review(&candidate, &mut broken, None, platform())
+            .unwrap_err()
+            .code,
+        "E_UPDATE_SIGNATURE"
+    );
+
+    // Same self-signed certificate with early unsigned confirmation passes review and swaps
+    // atomically while preserving quarantine (UnsignedFiles panics if clear_quarantine is called).
+    let mut approved = make_request(&same_signer, true);
+    Approval::review(&candidate, &mut approved, None, platform()).unwrap();
+    assert!(approved.unsigned.is_some());
+    let backup = swap::apply(
+        &approved,
+        &swap::Context {
+            inspector: &gate::NativeInspector,
+            files: &UnsignedFiles {
+                scenario: "self_signed",
+            },
+            os: "98.0",
+            arch: "x86_64",
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        plist::Value::from_file(installed.join("Contents/Info.plist"))
+            .unwrap()
+            .as_dictionary()
+            .unwrap()["CFBundleVersion"]
+            .as_string(),
+        Some("1.1.0")
+    );
+    assert_eq!(
+        plist::Value::from_file(backup.join("Contents/Info.plist"))
+            .unwrap()
+            .as_dictionary()
+            .unwrap()["CFBundleVersion"]
+            .as_string(),
+        Some("1.0.0")
+    );
+}

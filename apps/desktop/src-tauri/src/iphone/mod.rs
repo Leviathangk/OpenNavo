@@ -23,7 +23,7 @@ use crate::{
 };
 use rusqlite::params;
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     fs,
     io::Read,
     net::TcpListener as StdTcpListener,
@@ -37,6 +37,18 @@ const MAX_BATTERY_HISTORY_PER_DEVICE: i64 = 500;
 const MAX_IPA_META_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_FORWARD_CONCURRENT_CONNS: usize = 64;
 const DEVICE_FACTS_CACHE_TTL: Duration = Duration::from_secs(10);
+const MAX_PHOTO_THUMB_BATCH: usize = 24;
+const MAX_USB_IMAGE_THUMB_SOURCE_BYTES: u64 = 25 * 1024 * 1024;
+const MAX_USB_VIDEO_THUMB_SOURCE_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_IOS_THUMB_BYTES: usize = 512 * 1024;
+const PHOTO_THUMB_BATCH_BUDGET: Duration = Duration::from_secs(8);
+const MAX_IMAGE_PREVIEW_BYTES: u64 = 80 * 1024 * 1024;
+const MAX_VIDEO_PREVIEW_BYTES: u64 = 500 * 1024 * 1024;
+const MAX_PREVIEW_CACHE_FILES: usize = 32;
+const MAX_PREVIEW_CACHE_BYTES: u64 = 1024 * 1024 * 1024;
+const MAX_THUMB_CACHE_FILES: usize = 2000;
+const MAX_THUMB_CACHE_BYTES: u64 = 128 * 1024 * 1024;
+const ORPHAN_TEMP_MAX_AGE: Duration = Duration::from_secs(15 * 60);
 
 struct ActiveForward {
     listener: tokio::task::JoinHandle<()>,
@@ -259,6 +271,65 @@ impl Service {
                 (d.serial_number == udid && !d.connection_type.eq_ignore_ascii_case("Network"))
                     .then_some(d.device_id)
             })
+    }
+
+    fn any_device_id(&self, udid: &str) -> Option<u32> {
+        let devs = usbmux::list_usbmux_devices().ok()?;
+        let mut fallback = None;
+        for d in devs {
+            if d.serial_number != udid {
+                continue;
+            }
+            if !d.connection_type.eq_ignore_ascii_case("Network") {
+                return Some(d.device_id);
+            }
+            fallback = Some(d.device_id);
+        }
+        fallback
+    }
+
+    fn populate_app_icons(&self, udid: &str, apps: &mut [IphoneAppItem]) {
+        if apps.is_empty() {
+            return;
+        }
+        let icon_dir = self.data_dir.join("logs/local-app-icons/iphone");
+        let Ok(canon_dir) = backup::ensure_dir_chain_no_symlink(
+            &icon_dir,
+            "icon_cache_symlink_blocked",
+            "icon_cache_not_dir",
+        ) else {
+            return;
+        };
+        let mut missing = Vec::new();
+        for (idx, app) in apps.iter_mut().enumerate() {
+            let path = iphone_icon_cache_path(&canon_dir, &app.bundle_id, &app.version);
+            if path.is_file() {
+                app.icon_path = Some(path.display().to_string());
+            } else {
+                missing.push(idx);
+            }
+        }
+        if missing.is_empty() {
+            return;
+        }
+        let Some(device_id) = self.any_device_id(udid) else {
+            return;
+        };
+        let Some(mut session) = usbmux::LockdownTlsSession::connect(device_id, udid) else {
+            return;
+        };
+        let Some(mut stream) =
+            session.connect_service("com.apple.springboardservices", Duration::from_secs(3))
+        else {
+            return;
+        };
+        fetch_missing_app_icons(
+            &canon_dir,
+            apps,
+            &missing,
+            &mut stream,
+            Duration::from_secs(4),
+        );
     }
 
     fn probed_device_facts(
@@ -1243,6 +1314,407 @@ impl Service {
             .unwrap_or_else(|| AppError::new("E_NOT_FOUND", "tool_missing:afcclient_or_ifuse")))
     }
 
+    /// Generate and cache local JPEG thumbnails (up to 480px) for a small batch of visible DCIM
+    /// items. Resolves in three fast tiers: (1) existing disk cache, (2) locally archived copies on
+    /// Mac (zero USB traffic), (3) a single persistent `com.apple.afc` session (checking iOS's
+    /// pre-generated `/PhotoData/Thumbnails` first, then streaming reasonably sized originals),
+    /// with `afcclient` CLI fallback when `LockdownTlsSession` is unavailable.
+    pub fn photo_thumbnails(
+        &self,
+        udid: &str,
+        items: &[IphonePhotoThumbRequest],
+    ) -> Result<BTreeMap<String, String>, AppError> {
+        usbmux::validate_udid(udid)?;
+        let mut out = BTreeMap::new();
+        if items.is_empty() {
+            return Ok(out);
+        }
+
+        let thumb_dir = self.data_dir.join("logs/local-app-icons/iphone-thumbs");
+        let canon_dir = backup::ensure_dir_chain_no_symlink(
+            &thumb_dir,
+            "thumb_cache_symlink_blocked",
+            "thumb_cache_not_dir",
+        )?;
+
+        let mut misses: Vec<(&IphonePhotoThumbRequest, PathBuf)> = Vec::new();
+        for item in items.iter().take(MAX_PHOTO_THUMB_BATCH) {
+            if !is_valid_dcim_remote_path(&item.remote_path) {
+                continue;
+            }
+            let dest = iphone_photo_thumb_cache_path(&canon_dir, udid, item);
+            if let Ok(meta) = fs::symlink_metadata(&dest)
+                && meta.file_type().is_file()
+                && meta.len() >= 16
+            {
+                out.insert(item.remote_path.clone(), dest.display().to_string());
+            } else {
+                misses.push((item, dest));
+            }
+        }
+        if misses.is_empty() {
+            return Ok(out);
+        }
+
+        let mut wrote_any = false;
+
+        // Tier 2: render from already-archived files on Mac (zero USB round-trips).
+        let archived_records = photos::load_archived_records(&self.db, udid).unwrap_or_default();
+        let photo_root = self.resolved_photo_dir();
+        let canon_archive = photos::canonical_archive_root(&photo_root);
+        let mut usb_misses: Vec<(&IphonePhotoThumbRequest, PathBuf)> = Vec::new();
+        for (item, dest) in misses {
+            let is_video = item.kind == IphonePhotoKind::Video;
+            let local_src = canon_archive.as_deref().and_then(|root| {
+                let jpg_key = format!("{}#jpg", item.remote_path);
+                archived_records
+                    .get(&item.remote_path)
+                    .or_else(|| archived_records.get(&jpg_key))
+                    .and_then(|rec| {
+                        let meta = fs::symlink_metadata(&rec.dest_path).ok()?;
+                        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+                            return None;
+                        }
+                        let canon = fs::canonicalize(&rec.dest_path).ok()?;
+                        canon.starts_with(root).then_some(canon)
+                    })
+            });
+            if let Some(src) = local_src
+                && render_thumbnail_to_jpeg(&src, is_video, &dest)
+            {
+                out.insert(item.remote_path.clone(), dest.display().to_string());
+                wrote_any = true;
+                continue;
+            }
+            if item.size_bytes > 0 {
+                usb_misses.push((item, dest));
+            }
+        }
+        if usb_misses.is_empty() {
+            if wrote_any {
+                prune_cache_dir(
+                    &canon_dir,
+                    MAX_THUMB_CACHE_FILES,
+                    MAX_THUMB_CACHE_BYTES,
+                    None,
+                );
+            }
+            return Ok(out);
+        }
+
+        // Tier 3: fetch missing thumbnails over a single persistent native AFC connection.
+        let deadline = Instant::now() + PHOTO_THUMB_BATCH_BUDGET;
+        let mut afc_client = self.any_device_id(udid).and_then(|device_id| {
+            let mut session = usbmux::LockdownTlsSession::connect(device_id, udid)?;
+            let stream = session.connect_service("com.apple.afc", Duration::from_secs(4))?;
+            Some(usbmux::AfcClient::new(stream))
+        });
+
+        if let Some(ref mut afc) = afc_client {
+            let ios_thumbs_available = afc
+                .read_dir("/PhotoData/Thumbnails/V2/DCIM")
+                .ok()
+                .flatten()
+                .is_some();
+            if let Ok(stage) = PrivateTempDir::create("opennavo-thumb-") {
+                for (item, dest) in &usb_misses {
+                    if Instant::now() >= deadline || !afc.is_alive() {
+                        break;
+                    }
+                    if ios_thumbs_available
+                        && try_fetch_ios_cached_thumb(afc, &item.remote_path, stage.path(), dest)
+                    {
+                        out.insert(item.remote_path.clone(), dest.display().to_string());
+                        wrote_any = true;
+                        continue;
+                    }
+                    let is_video = item.kind == IphonePhotoKind::Video;
+                    let max_bytes = if is_video {
+                        MAX_USB_VIDEO_THUMB_SOURCE_BYTES
+                    } else {
+                        MAX_USB_IMAGE_THUMB_SOURCE_BYTES
+                    };
+                    if item.size_bytes > max_bytes {
+                        continue;
+                    }
+                    let safe_name = Path::new(&item.filename)
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .filter(|n| !n.is_empty() && *n != "." && *n != "..")
+                        .unwrap_or("photo.bin");
+                    let tmp_src = stage
+                        .path()
+                        .join(format!("{}-{safe_name}", uuid::Uuid::new_v4()));
+                    let pulled = fs::File::create(&tmp_src).ok().and_then(|mut file| {
+                        afc.read_file_to_writer(&item.remote_path, max_bytes, &mut file)
+                            .ok()
+                            .flatten()
+                    });
+                    if pulled.is_some_and(|n| n > 0)
+                        && render_thumbnail_to_jpeg(&tmp_src, is_video, dest)
+                    {
+                        out.insert(item.remote_path.clone(), dest.display().to_string());
+                        wrote_any = true;
+                    }
+                    let _ = fs::remove_file(&tmp_src);
+                }
+            }
+            if wrote_any {
+                prune_cache_dir(
+                    &canon_dir,
+                    MAX_THUMB_CACHE_FILES,
+                    MAX_THUMB_CACHE_BYTES,
+                    None,
+                );
+            }
+            return Ok(out);
+        }
+
+        // Fallback when direct lockdown/AFC pairing isn't available but `afcclient` CLI is installed.
+        if usbmux::find_safe_tool("afcclient").is_some()
+            && let Ok(stage) = PrivateTempDir::create("opennavo-thumb-cli-")
+        {
+            let network = self.device_uses_network(udid);
+            for (item, dest) in &usb_misses {
+                if Instant::now() >= deadline {
+                    break;
+                }
+                if item.kind == IphonePhotoKind::Video || item.size_bytes > 15 * 1024 * 1024 {
+                    continue;
+                }
+                if let Ok(tmp_src) = pull_afc_file_verified(
+                    udid,
+                    network,
+                    &item.remote_path,
+                    &item.filename,
+                    Some(item.size_bytes),
+                    stage.path(),
+                ) {
+                    if render_thumbnail_to_jpeg(&tmp_src, false, dest) {
+                        out.insert(item.remote_path.clone(), dest.display().to_string());
+                        wrote_any = true;
+                    }
+                    let _ = fs::remove_file(&tmp_src);
+                }
+            }
+        }
+
+        if wrote_any {
+            prune_cache_dir(
+                &canon_dir,
+                MAX_THUMB_CACHE_FILES,
+                MAX_THUMB_CACHE_BYTES,
+                None,
+            );
+        }
+        Ok(out)
+    }
+
+    /// Fetch or render a full-resolution photo preview (up to 1600px JPEG) or playable video file
+    /// (`.mov` / `.mp4`, up to 500 MiB) into `$APPDATA/logs/local-app-icons/iphone-previews/` so
+    /// the lightbox can display crisp photos and play videos natively via `<video>`.
+    pub fn photo_preview(
+        &self,
+        udid: &str,
+        item: &IphonePhotoThumbRequest,
+    ) -> Result<IphonePhotoPreviewResult, AppError> {
+        usbmux::validate_udid(udid)?;
+        if !is_valid_dcim_remote_path(&item.remote_path) {
+            return Err(AppError::new("E_INVALID_ARG", "invalid_photo_path"));
+        }
+        if item.size_bytes == 0 {
+            return Err(AppError::new("E_NOT_FOUND", "photo_icloud_only"));
+        }
+        let is_video = item.kind == IphonePhotoKind::Video;
+        let max_bytes = if is_video {
+            MAX_VIDEO_PREVIEW_BYTES
+        } else {
+            MAX_IMAGE_PREVIEW_BYTES
+        };
+        if item.size_bytes > max_bytes {
+            return Err(AppError::new(
+                "E_INVALID_ARG",
+                if is_video {
+                    "preview_video_too_large"
+                } else {
+                    "preview_image_too_large"
+                },
+            ));
+        }
+
+        let preview_dir = self.data_dir.join("logs/local-app-icons/iphone-previews");
+        let canon_dir = backup::ensure_dir_chain_no_symlink(
+            &preview_dir,
+            "preview_cache_symlink_blocked",
+            "preview_cache_not_dir",
+        )?;
+
+        let ext = if is_video {
+            match Path::new(&item.filename)
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(str::to_ascii_lowercase)
+                .as_deref()
+            {
+                Some("mp4") => "mp4",
+                Some("m4v") => "m4v",
+                _ => "mov",
+            }
+        } else {
+            "jpg"
+        };
+        let key = format!(
+            "{udid}\0{}\0{}\0{}\0preview",
+            item.remote_path, item.size_bytes, item.captured_at
+        );
+        let dest = canon_dir.join(format!(
+            "{}.{ext}",
+            &crypto::sha256_bytes(key.as_bytes())[..24]
+        ));
+        let media_kind = if is_video { "video" } else { "image" }.to_owned();
+
+        if let Ok(meta) = fs::symlink_metadata(&dest)
+            && meta.file_type().is_file()
+            && if is_video {
+                meta.len() == item.size_bytes
+            } else {
+                meta.len() >= 16
+            }
+        {
+            return Ok(IphonePhotoPreviewResult {
+                media_kind,
+                local_path: dest.display().to_string(),
+            });
+        }
+
+        // Tier 1: reuse already-archived local copy on Mac (zero USB traffic).
+        let archived_records = photos::load_archived_records(&self.db, udid).unwrap_or_default();
+        let photo_root = self.resolved_photo_dir();
+        let canon_archive = photos::canonical_archive_root(&photo_root);
+        let local_src = canon_archive.as_deref().and_then(|root| {
+            let jpg_key = format!("{}#jpg", item.remote_path);
+            archived_records
+                .get(&item.remote_path)
+                .or_else(|| archived_records.get(&jpg_key))
+                .and_then(|rec| {
+                    let meta = fs::symlink_metadata(&rec.dest_path).ok()?;
+                    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+                        return None;
+                    }
+                    let canon = fs::canonicalize(&rec.dest_path).ok()?;
+                    canon.starts_with(root).then_some(canon)
+                })
+        });
+
+        let finish_cached_preview = || {
+            prune_cache_dir(
+                &canon_dir,
+                MAX_PREVIEW_CACHE_FILES,
+                MAX_PREVIEW_CACHE_BYTES,
+                Some(&dest),
+            );
+            IphonePhotoPreviewResult {
+                media_kind: media_kind.clone(),
+                local_path: dest.display().to_string(),
+            }
+        };
+
+        let publish_from_source = |src: &Path| -> Result<IphonePhotoPreviewResult, AppError> {
+            if is_video {
+                let src_meta = fs::symlink_metadata(src)?;
+                if !src_meta.file_type().is_file() || src_meta.len() != item.size_bytes {
+                    return Err(AppError::new("E_CHECKSUM", "preview_video_size_mismatch"));
+                }
+                let tmp = canon_dir.join(format!(".preview-{}.{ext}", uuid::Uuid::new_v4()));
+                if let Err(err) = fs::copy(src, &tmp) {
+                    let _ = fs::remove_file(&tmp);
+                    return Err(err.into());
+                }
+                if let Err(err) = fs::rename(&tmp, &dest) {
+                    let _ = fs::remove_file(&tmp);
+                    return Err(err.into());
+                }
+            } else if !run_sips_jpeg_sized(src, &dest, 1600, 88, Duration::from_secs(12)) {
+                return Err(AppError::new("E_UNKNOWN", "photo_preview_render_failed"));
+            }
+            Ok(finish_cached_preview())
+        };
+
+        // Fall through to Tier 2 (device AFC) if the local archived copy is unreadable or corrupt.
+        if let Some(src) = local_src
+            && let Ok(res) = publish_from_source(&src)
+        {
+            return Ok(res);
+        }
+
+        // Tier 2: stream from connected iPhone over persistent native AFC (or afcclient fallback).
+        // For videos, stream directly into a hidden temp file in `canon_dir` and rename atomically
+        // so large videos never require a second 500 MiB copy across volumes.
+        let stage = PrivateTempDir::create("opennavo-preview-")?;
+        let safe_name = Path::new(&item.filename)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|n| !n.is_empty() && *n != "." && *n != "..")
+            .unwrap_or("media.bin");
+        let tmp_src = if is_video {
+            canon_dir.join(format!(".preview-{}.{ext}", uuid::Uuid::new_v4()))
+        } else {
+            stage
+                .path()
+                .join(format!("{}-{safe_name}", uuid::Uuid::new_v4()))
+        };
+
+        let mut pulled_ok = false;
+        if let Some(device_id) = self.any_device_id(udid)
+            && let Some(mut session) = usbmux::LockdownTlsSession::connect(device_id, udid)
+            && let Some(stream) = session.connect_service("com.apple.afc", Duration::from_secs(30))
+        {
+            let mut afc = usbmux::AfcClient::new(stream);
+            if let Ok(mut file) = fs::File::create(&tmp_src)
+                && afc
+                    .read_file_to_writer(&item.remote_path, max_bytes, &mut file)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|n| n == item.size_bytes)
+            {
+                pulled_ok = true;
+            }
+        }
+        if !pulled_ok {
+            let _ = fs::remove_file(&tmp_src);
+        }
+
+        if pulled_ok {
+            if is_video {
+                if let Err(err) = fs::rename(&tmp_src, &dest) {
+                    let _ = fs::remove_file(&tmp_src);
+                    return Err(err.into());
+                }
+                return Ok(finish_cached_preview());
+            }
+            return publish_from_source(&tmp_src);
+        }
+
+        if usbmux::find_safe_tool("afcclient").is_some() {
+            let network = self.device_uses_network(udid);
+            if let Ok(cli_path) = pull_afc_file_verified(
+                udid,
+                network,
+                &item.remote_path,
+                &item.filename,
+                Some(item.size_bytes),
+                stage.path(),
+            ) {
+                return publish_from_source(&cli_path);
+            }
+        }
+
+        Err(AppError::new(
+            "E_IPHONE_PROTOCOL",
+            "photo_preview_fetch_failed",
+        ))
+    }
+
     pub fn list_apps(&self, udid: &str) -> Result<Vec<IphoneAppItem>, AppError> {
         usbmux::validate_udid(udid)?;
         let network = self.device_uses_network(udid);
@@ -1293,9 +1765,11 @@ impl Service {
                 data_bytes,
                 file_sharing,
                 in_app_cache_hint: cleanup::in_app_cache_hint(bundle_id).map(str::to_owned),
+                icon_path: None,
             });
         }
         apps.sort_by_key(|a| std::cmp::Reverse(a.data_bytes));
+        self.populate_app_icons(udid, &mut apps);
         Ok(apps)
     }
 
@@ -1947,6 +2421,263 @@ impl Drop for MountedAfcDir {
         }
         let _ = fs::remove_dir(&self.mount_point);
     }
+}
+
+fn is_valid_dcim_remote_path(path: &str) -> bool {
+    if !path.starts_with("/DCIM/")
+        || path.len() > 512
+        || path.contains('\0')
+        || path.contains('\\')
+        || path.chars().any(char::is_control)
+    {
+        return false;
+    }
+    let rel = &path["/DCIM/".len()..];
+    !rel.is_empty()
+        && rel
+            .split('/')
+            .all(|seg| !seg.is_empty() && seg != "." && seg != "..")
+}
+
+fn iphone_photo_thumb_cache_path(
+    cache_dir: &Path,
+    udid: &str,
+    item: &IphonePhotoThumbRequest,
+) -> PathBuf {
+    let key = format!(
+        "{udid}\0{}\0{}\0{}",
+        item.remote_path, item.size_bytes, item.captured_at
+    );
+    let digest = crypto::sha256_bytes(key.as_bytes());
+    cache_dir.join(format!("{}.jpg", &digest[..24]))
+}
+
+fn is_valid_jpeg_bytes(bytes: &[u8]) -> bool {
+    bytes.len() >= 16 && bytes.starts_with(b"\xFF\xD8\xFF")
+}
+
+fn write_bytes_atomically(dest: &Path, bytes: &[u8]) -> bool {
+    let Some(parent) = dest.parent() else {
+        return false;
+    };
+    let tmp = parent.join(format!(".thumb-{}.tmp", uuid::Uuid::new_v4()));
+    if fs::write(&tmp, bytes).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return false;
+    }
+    if fs::rename(&tmp, dest).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return false;
+    }
+    true
+}
+
+/// Query an image's longest edge in pixels via macOS `/usr/bin/sips -g pixelWidth -g pixelHeight`
+/// so small images are never upscaled when generating thumbnails or previews.
+fn probe_image_max_dimension(src: &Path) -> Option<u32> {
+    let sips = Path::new("/usr/bin/sips");
+    if !sips.is_file() {
+        return None;
+    }
+    let mut cmd = std::process::Command::new(sips);
+    cmd.args(["-g", "pixelWidth", "-g", "pixelHeight"]).arg(src);
+    let out = usbmux::run_command_with_timeout(cmd, "sips", Duration::from_secs(2)).ok()?;
+    if !out.success {
+        return None;
+    }
+    let mut max_dim: Option<u32> = None;
+    for line in out.stdout.lines() {
+        let trimmed = line.trim();
+        for prefix in ["pixelWidth:", "pixelHeight:"] {
+            if let Some(rest) = trimmed.strip_prefix(prefix)
+                && let Ok(val) = rest.trim().parse::<u32>()
+                && val > 0
+            {
+                max_dim = Some(max_dim.map_or(val, |m| m.max(val)));
+            }
+        }
+    }
+    max_dim
+}
+
+fn run_sips_jpeg_sized(
+    src: &Path,
+    dest: &Path,
+    max_px: u32,
+    quality: u8,
+    timeout: Duration,
+) -> bool {
+    let sips = Path::new("/usr/bin/sips");
+    if !sips.is_file() {
+        return false;
+    }
+    let Some(parent) = dest.parent() else {
+        return false;
+    };
+    let tmp = parent.join(format!(".thumb-{}.jpg", uuid::Uuid::new_v4()));
+    let max_str = max_px.to_string();
+    let qual_str = quality.to_string();
+    let should_downscale = probe_image_max_dimension(src).is_none_or(|dim| dim > max_px);
+    let mut cmd = std::process::Command::new(sips);
+    if should_downscale {
+        cmd.args(["-Z", &max_str]);
+    }
+    cmd.args(["-s", "format", "jpeg", "-s", "formatOptions", &qual_str])
+        .arg(src)
+        .arg("--out")
+        .arg(&tmp);
+    let ok = usbmux::run_command_with_timeout(cmd, "sips", timeout).is_ok_and(|out| out.success);
+    if !ok {
+        let _ = fs::remove_file(&tmp);
+        return false;
+    }
+    let valid = fs::read(&tmp).ok().is_some_and(|b| is_valid_jpeg_bytes(&b));
+    if !valid {
+        let _ = fs::remove_file(&tmp);
+        return false;
+    }
+    if fs::rename(&tmp, dest).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return false;
+    }
+    true
+}
+
+fn run_sips_jpeg_thumb(src: &Path, dest: &Path) -> bool {
+    run_sips_jpeg_sized(src, dest, 480, 78, Duration::from_secs(4))
+}
+
+/// Evict oldest regular cache files until both file count and total bytes stay within bounds,
+/// never deleting `protect` (e.g. the newly written preview file). Also reaps orphaned hidden
+/// `.preview-*` / `.thumb-*` temp files whose `mtime` is older than `orphan_max_age`.
+fn prune_cache_dir_with_orphan_age(
+    dir: &Path,
+    max_files: usize,
+    max_bytes: u64,
+    protect: Option<&Path>,
+    orphan_max_age: Duration,
+) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let path = entry.path();
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+        if name_str.starts_with('.') {
+            if (name_str.starts_with(".preview-") || name_str.starts_with(".thumb-"))
+                && mtime.elapsed().unwrap_or(Duration::ZERO) >= orphan_max_age
+            {
+                let _ = fs::remove_file(&path);
+            }
+            continue;
+        }
+        files.push((mtime, meta.len(), path));
+    }
+    let mut total_files = files.len();
+    let mut total_bytes: u64 = files.iter().map(|(_, len, _)| *len).sum();
+    if total_files <= max_files && total_bytes <= max_bytes {
+        return;
+    }
+    files.sort_by_key(|(mtime, _, _)| *mtime);
+    for (_, len, old_path) in files {
+        if total_files <= max_files && total_bytes <= max_bytes {
+            break;
+        }
+        if protect.is_some_and(|p| p == old_path.as_path()) {
+            continue;
+        }
+        if fs::remove_file(&old_path).is_ok() {
+            total_files = total_files.saturating_sub(1);
+            total_bytes = total_bytes.saturating_sub(len);
+        }
+    }
+}
+
+fn prune_cache_dir(dir: &Path, max_files: usize, max_bytes: u64, protect: Option<&Path>) {
+    prune_cache_dir_with_orphan_age(dir, max_files, max_bytes, protect, ORPHAN_TEMP_MAX_AGE);
+}
+
+fn render_thumbnail_to_jpeg(src: &Path, is_video: bool, dest: &Path) -> bool {
+    if !is_video {
+        return run_sips_jpeg_thumb(src, dest);
+    }
+    let qlmanage = Path::new("/usr/bin/qlmanage");
+    if !qlmanage.is_file() {
+        return false;
+    }
+    let Ok(ql_dir) = PrivateTempDir::create("opennavo-ql-") else {
+        return false;
+    };
+    let mut cmd = std::process::Command::new(qlmanage);
+    cmd.args(["-t", "-s", "480", "-o"])
+        .arg(ql_dir.path())
+        .arg(src);
+    let ok = usbmux::run_command_with_timeout(cmd, "qlmanage", Duration::from_secs(4))
+        .is_ok_and(|out| out.success);
+    if !ok {
+        return false;
+    }
+    let Some(file_name) = src.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    let generated = ql_dir.path().join(format!("{file_name}.png"));
+    if generated.is_file() {
+        return run_sips_jpeg_thumb(&generated, dest);
+    }
+    false
+}
+
+fn try_fetch_ios_cached_thumb(
+    afc: &mut usbmux::AfcClient,
+    remote_path: &str,
+    stage_dir: &Path,
+    dest: &Path,
+) -> bool {
+    let Some(rel) = remote_path.strip_prefix("/DCIM/") else {
+        return false;
+    };
+    let thumb_dir = format!("/PhotoData/Thumbnails/V2/DCIM/{rel}");
+    let Ok(Some(entries)) = afc.read_dir(&thumb_dir) else {
+        return false;
+    };
+    let preferred = ["5005.JPG", "5003.JPG", "5001.JPG"];
+    let chosen = preferred
+        .iter()
+        .find_map(|p| entries.iter().find(|e| e.eq_ignore_ascii_case(p)))
+        .or_else(|| {
+            entries.iter().find(|e| {
+                let lower = e.to_ascii_lowercase();
+                lower.ends_with(".jpg") || lower.ends_with(".jpeg") || lower.ends_with(".png")
+            })
+        });
+    let Some(entry_name) = chosen else {
+        return false;
+    };
+    let thumb_remote = format!("{thumb_dir}/{entry_name}");
+    let Ok(Some(bytes)) = afc.read_file_bytes(&thumb_remote, MAX_IOS_THUMB_BYTES) else {
+        return false;
+    };
+    if is_valid_jpeg_bytes(&bytes) {
+        return write_bytes_atomically(dest, &bytes);
+    }
+    if usbmux::is_valid_png_icon(&bytes) {
+        let tmp_png = stage_dir.join(format!("{}.png", uuid::Uuid::new_v4()));
+        if fs::write(&tmp_png, &bytes).is_ok() {
+            let ok = run_sips_jpeg_thumb(&tmp_png, dest);
+            let _ = fs::remove_file(&tmp_png);
+            return ok;
+        }
+    }
+    false
 }
 
 fn classify_photo_kind(ext: &str, has_live_companion: bool) -> Option<IphonePhotoKind> {
@@ -3393,6 +4124,49 @@ fn read_local_sandbox_dir(dir: &Path, clean_rel: &str) -> Vec<IphoneSandboxFile>
     out
 }
 
+fn iphone_icon_cache_path(cache_dir: &Path, bundle_id: &str, version: &str) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    let digest = format!("{:x}", Sha256::digest(format!("{bundle_id}\0{version}")));
+    cache_dir.join(format!("{}.png", &digest[..24]))
+}
+
+fn fetch_missing_app_icons(
+    cache_dir: &Path,
+    apps: &mut [IphoneAppItem],
+    missing: &[usize],
+    stream: &mut usbmux::LockdownServiceStream,
+    budget: Duration,
+) {
+    let deadline = Instant::now() + budget;
+    stream.set_timeouts(Duration::from_millis(1500), Duration::from_millis(1500));
+    for &idx in missing {
+        if Instant::now() >= deadline {
+            break;
+        }
+        let Some(app) = apps.get_mut(idx) else {
+            continue;
+        };
+        let bytes = match usbmux::fetch_springboard_icon_png(stream, &app.bundle_id) {
+            Ok(Some(png)) => png,
+            Ok(None) => continue,
+            Err(_) => break,
+        };
+        let dest = iphone_icon_cache_path(cache_dir, &app.bundle_id, &app.version);
+        let tmp = cache_dir.join(format!(
+            ".tmp-{}-{}.png",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        if fs::write(&tmp, &bytes).is_ok() {
+            if fs::rename(&tmp, &dest).is_ok() {
+                app.icon_path = Some(dest.display().to_string());
+            } else {
+                let _ = fs::remove_file(&tmp);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4189,6 +4963,302 @@ mod tests {
         assert_eq!(parsed.cert_detail, None);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn fetch_missing_app_icons_caches_valid_pngs_and_skips_invalid_ones() {
+        use std::os::unix::net::UnixStream;
+        let tmp = tempfile::tempdir().unwrap();
+        let cache_dir = tmp.path().join("iphone-icons");
+        fs::create_dir_all(&cache_dir).unwrap();
+
+        let (client, mut server) = UnixStream::pair().unwrap();
+        let handle = std::thread::spawn(move || {
+            let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+            png.extend_from_slice(&[1u8; 32]);
+            let req1 = usbmux::decode_lockdown_packet(&mut server).unwrap();
+            assert_eq!(
+                req1.as_dictionary()
+                    .and_then(|d| d.get("bundleId"))
+                    .and_then(|v| v.as_string()),
+                Some("com.tencent.xin")
+            );
+            let mut resp1 = plist::Dictionary::new();
+            resp1.insert("pngData".into(), plist::Value::Data(png));
+            server
+                .write_all(
+                    &usbmux::encode_lockdown_packet(&plist::Value::Dictionary(resp1)).unwrap(),
+                )
+                .unwrap();
+
+            let _ = usbmux::decode_lockdown_packet(&mut server).unwrap();
+            let resp2 = plist::Dictionary::new();
+            server
+                .write_all(
+                    &usbmux::encode_lockdown_packet(&plist::Value::Dictionary(resp2)).unwrap(),
+                )
+                .unwrap();
+        });
+
+        let mut apps = vec![
+            IphoneAppItem {
+                bundle_id: "com.tencent.xin".into(),
+                name: "WeChat".into(),
+                version: "8.0.56".into(),
+                binary_bytes: 100,
+                data_bytes: 200,
+                file_sharing: false,
+                in_app_cache_hint: None,
+                icon_path: None,
+            },
+            IphoneAppItem {
+                bundle_id: "com.missing.icon".into(),
+                name: "NoIcon".into(),
+                version: "1.0".into(),
+                binary_bytes: 10,
+                data_bytes: 20,
+                file_sharing: false,
+                in_app_cache_hint: None,
+                icon_path: None,
+            },
+        ];
+        let mut stream = usbmux::LockdownServiceStream::Plain(client);
+        fetch_missing_app_icons(
+            &cache_dir,
+            &mut apps,
+            &[0, 1],
+            &mut stream,
+            Duration::from_secs(5),
+        );
+        handle.join().unwrap();
+
+        let cached = apps[0].icon_path.as_deref().unwrap();
+        assert!(Path::new(cached).is_file());
+        assert!(usbmux::is_valid_png_icon(&fs::read(cached).unwrap()));
+        assert!(apps[1].icon_path.is_none());
+    }
+
+    #[test]
+    fn photo_thumb_path_validation_rejects_traversal_and_non_dcim() {
+        assert!(is_valid_dcim_remote_path("/DCIM/100APPLE/IMG_1076.PNG"));
+        assert!(!is_valid_dcim_remote_path("/etc/passwd"));
+        assert!(!is_valid_dcim_remote_path("/DCIM/../Private/secret.jpg"));
+        assert!(!is_valid_dcim_remote_path("/DCIM/100APPLE/\0IMG.PNG"));
+        assert!(!is_valid_dcim_remote_path("/DCIM/"));
+    }
+
+    #[test]
+    fn photo_thumbnails_serves_archived_and_cached_images_without_usb() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().join("data");
+        let photo_dir = tmp.path().join("photos");
+        fs::create_dir_all(&data_dir).unwrap();
+        fs::create_dir_all(&photo_dir).unwrap();
+
+        // Build a minimal valid 1x1 red PNG image inside the archive directory.
+        let sample_png_bytes: &[u8] = &[
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00,
+            0x00, 0x90, 0x77, 0x53, 0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08,
+            0xD7, 0x63, 0xF8, 0xCF, 0xC0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D,
+            0xB0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        ];
+        let archived_png = photo_dir.join("IMG_1076.PNG");
+        fs::write(&archived_png, sample_png_bytes).unwrap();
+
+        let db = Database::open(&data_dir.join("test.db")).unwrap();
+        let udid = "00008140-001A2B3C4D5E6F00";
+        let remote = "/DCIM/100APPLE/IMG_1076.PNG";
+        photos::record_archived_photos_atomic(
+            &db,
+            udid,
+            &[(
+                remote.to_owned(),
+                archived_png.clone(),
+                sample_png_bytes.len() as u64,
+                crypto::sha256_bytes(sample_png_bytes),
+                Some(1_734_500_000),
+            )],
+        )
+        .unwrap();
+
+        let settings = Settings {
+            iphone_photo_export_dir: Some(photo_dir.display().to_string()),
+            ..Default::default()
+        };
+        let service = Service::new(
+            db,
+            Arc::new(RwLock::new(settings)),
+            data_dir,
+            Arc::new(|_| {}),
+        );
+
+        let req = vec![
+            IphonePhotoThumbRequest {
+                remote_path: remote.into(),
+                filename: "IMG_1076.PNG".into(),
+                kind: IphonePhotoKind::Screenshot,
+                size_bytes: sample_png_bytes.len() as u64,
+                captured_at: 1_734_500_000,
+            },
+            IphonePhotoThumbRequest {
+                remote_path: "/etc/passwd".into(),
+                filename: "passwd".into(),
+                kind: IphonePhotoKind::Photo,
+                size_bytes: 128,
+                captured_at: 1,
+            },
+        ];
+
+        let map = service.photo_thumbnails(udid, &req).unwrap();
+        assert!(!map.contains_key("/etc/passwd"));
+        let thumb_path = map
+            .get(remote)
+            .expect("archived PNG should yield a cached JPEG thumbnail");
+        assert!(Path::new(thumb_path).is_file());
+        assert!(is_valid_jpeg_bytes(&fs::read(thumb_path).unwrap()));
+        // 1x1 source PNG must NOT be upscaled to 480px by sips -Z.
+        assert_eq!(probe_image_max_dimension(Path::new(thumb_path)), Some(1));
+
+        // Second call must hit disk cache immediately even after removing the archived source.
+        fs::remove_file(&archived_png).unwrap();
+        let map2 = service.photo_thumbnails(udid, &req).unwrap();
+        assert_eq!(
+            map2.get(remote).map(String::as_str),
+            Some(thumb_path.as_str())
+        );
+
+        // High-res image preview and oversized video cap checks.
+        let archived_vid = photo_dir.join("IMG_2001.MOV");
+        fs::write(&archived_vid, b"00000000ftypqt  preview-video-bytes").unwrap();
+        let vid_remote = "/DCIM/100APPLE/IMG_2001.MOV";
+        photos::record_archived_photos_atomic(
+            &service.db,
+            udid,
+            &[(
+                vid_remote.to_owned(),
+                archived_vid.clone(),
+                35,
+                crypto::sha256_bytes(b"00000000ftypqt  preview-video-bytes"),
+                Some(1_734_500_100),
+            )],
+        )
+        .unwrap();
+        let vid_preview = service
+            .photo_preview(
+                udid,
+                &IphonePhotoThumbRequest {
+                    remote_path: vid_remote.into(),
+                    filename: "IMG_2001.MOV".into(),
+                    kind: IphonePhotoKind::Video,
+                    size_bytes: 35,
+                    captured_at: 1_734_500_100,
+                },
+            )
+            .unwrap();
+        assert_eq!(vid_preview.media_kind, "video");
+        assert!(vid_preview.local_path.ends_with(".mov"));
+        assert!(Path::new(&vid_preview.local_path).is_file());
+
+        // Truncated cached video (size != item.size_bytes) must NOT be returned as a cache hit;
+        // removing archived copy forces Tier 2 fallback error instead of serving truncated bytes.
+        fs::write(&vid_preview.local_path, b"truncated-18-bytes").unwrap();
+        fs::remove_file(&archived_vid).unwrap();
+        let trunc_err = service
+            .photo_preview(
+                udid,
+                &IphonePhotoThumbRequest {
+                    remote_path: vid_remote.into(),
+                    filename: "IMG_2001.MOV".into(),
+                    kind: IphonePhotoKind::Video,
+                    size_bytes: 35,
+                    captured_at: 1_734_500_100,
+                },
+            )
+            .unwrap_err();
+        assert_eq!(trunc_err.message, "photo_preview_fetch_failed");
+
+        let too_big = service.photo_preview(
+            udid,
+            &IphonePhotoThumbRequest {
+                remote_path: "/DCIM/100APPLE/HUGE.MOV".into(),
+                filename: "HUGE.MOV".into(),
+                kind: IphonePhotoKind::Video,
+                size_bytes: MAX_VIDEO_PREVIEW_BYTES + 1,
+                captured_at: 1_734_500_200,
+            },
+        );
+        assert_eq!(too_big.unwrap_err().message, "preview_video_too_large");
+
+        // Corrupt archived image must fall through to Tier 2 (device fetch error) rather than
+        // returning local `photo_preview_render_failed` immediately.
+        let corrupt_png = photo_dir.join("IMG_CORRUPT.PNG");
+        fs::write(&corrupt_png, b"not-a-valid-image").unwrap();
+        let corrupt_remote = "/DCIM/100APPLE/IMG_CORRUPT.PNG";
+        photos::record_archived_photos_atomic(
+            &service.db,
+            udid,
+            &[(
+                corrupt_remote.to_owned(),
+                corrupt_png.clone(),
+                17,
+                crypto::sha256_bytes(b"not-a-valid-image"),
+                Some(1_734_500_300),
+            )],
+        )
+        .unwrap();
+        let corrupt_res = service.photo_preview(
+            udid,
+            &IphonePhotoThumbRequest {
+                remote_path: corrupt_remote.into(),
+                filename: "IMG_CORRUPT.PNG".into(),
+                kind: IphonePhotoKind::Screenshot,
+                size_bytes: 17,
+                captured_at: 1_734_500_300,
+            },
+        );
+        assert_eq!(
+            corrupt_res.unwrap_err().message,
+            "photo_preview_fetch_failed"
+        );
+    }
+
+    #[test]
+    fn prune_cache_dir_enforces_file_count_and_total_bytes_while_protecting_newest() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let f1 = dir.join("a.bin");
+        let f2 = dir.join("b.bin");
+        let f3 = dir.join("c.bin");
+        let fresh_tmp = dir.join(".preview-active.mov");
+        let stale_tmp = dir.join(".preview-orphan.mov");
+
+        fs::write(&stale_tmp, vec![8u8; 900]).unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+        fs::write(&f1, vec![1u8; 400]).unwrap();
+        std::thread::sleep(Duration::from_millis(15));
+        fs::write(&f2, vec![2u8; 400]).unwrap();
+        std::thread::sleep(Duration::from_millis(15));
+        fs::write(&f3, vec![3u8; 600]).unwrap();
+        fs::write(&fresh_tmp, vec![9u8; 900]).unwrap();
+
+        // Total non-hidden bytes = 1400 > 700 limit; must evict f1 and f2, keep protected f3 and fresh tmp.
+        prune_cache_dir(dir, 10, 700, Some(&f3));
+        assert!(!f1.exists());
+        assert!(!f2.exists());
+        assert!(f3.exists());
+        assert!(fresh_tmp.exists());
+        assert!(stale_tmp.exists());
+
+        // Orphan temp files older than orphan_max_age are reaped while fresh ones remain.
+        prune_cache_dir_with_orphan_age(dir, 10, 700, Some(&f3), Duration::from_millis(25));
+        assert!(!stale_tmp.exists());
+        assert!(fresh_tmp.exists());
+
+        // Even if protected file alone exceeds max_bytes, it must not be deleted.
+        prune_cache_dir(dir, 1, 100, Some(&f3));
+        assert!(f3.exists());
+    }
+
     #[test]
     #[ignore = "requires a live USB-attached paired iOS device"]
     fn live_usb_probe_returns_storage_battery_and_posture() {
@@ -4220,5 +5290,63 @@ mod tests {
         assert!(facts.battery.is_some());
         assert!(facts.profile_count.is_some());
         assert!(facts.developer_mode.is_some());
+    }
+
+    #[test]
+    #[ignore = "requires a live USB-attached paired iOS device"]
+    fn live_usb_springboard_icon_and_afc_smoke() {
+        let devs = usbmux::list_usbmux_devices().unwrap();
+        let usb = devs
+            .into_iter()
+            .find(|d| !d.connection_type.eq_ignore_ascii_case("Network"))
+            .expect("attach an iPhone over USB");
+        let mut session =
+            usbmux::LockdownTlsSession::connect(usb.device_id, &usb.serial_number).unwrap();
+        let sb_stream =
+            session.connect_service("com.apple.springboardservices", Duration::from_secs(4));
+        let safari_png_len = sb_stream.and_then(|mut s| {
+            usbmux::fetch_springboard_icon_png(&mut s, "com.apple.mobilesafari")
+                .ok()
+                .flatten()
+                .map(|b| b.len())
+        });
+        let afc_stream = session.connect_service("com.apple.afc", Duration::from_secs(4));
+        let (dcim_buckets, ios_thumbs_dir, sample_thumb_ok) = match afc_stream {
+            Some(s) => {
+                let mut afc = usbmux::AfcClient::new(s);
+                let dcim = afc.read_dir("/DCIM").ok().flatten();
+                let thumbs_v2 = afc.read_dir("/PhotoData/Thumbnails/V2/DCIM").ok().flatten();
+                let mut sample_ok = false;
+                if let Some(buckets) = dcim.as_ref()
+                    && let Some(first_bucket) = buckets.iter().find(|b| !b.starts_with('.'))
+                    && let Ok(Some(files)) = afc.read_dir(&format!("/DCIM/{first_bucket}"))
+                    && let Some(first_img) = files.iter().find(|f| {
+                        let l = f.to_ascii_lowercase();
+                        l.ends_with(".png") || l.ends_with(".jpg") || l.ends_with(".heic")
+                    })
+                {
+                    let remote = format!("/DCIM/{first_bucket}/{first_img}");
+                    let stage = PrivateTempDir::create("opennavo-live-smoke-").unwrap();
+                    let tmp_src = stage.path().join(first_img);
+                    let dst_jpg = stage.path().join("thumb.jpg");
+                    let pulled = fs::File::create(&tmp_src).ok().and_then(|mut f| {
+                        afc.read_file_to_writer(&remote, MAX_USB_IMAGE_THUMB_SOURCE_BYTES, &mut f)
+                            .ok()
+                            .flatten()
+                    });
+                    if pulled.is_some_and(|n| n > 0) {
+                        sample_ok = render_thumbnail_to_jpeg(&tmp_src, false, &dst_jpg);
+                    }
+                }
+                (dcim.map(|v| v.len()), thumbs_v2.map(|v| v.len()), sample_ok)
+            }
+            None => (None, None, false),
+        };
+        eprintln!(
+            "live smoke: safari_icon_png_bytes={safari_png_len:?} dcim_buckets={dcim_buckets:?} ios_thumbs_v2_buckets={ios_thumbs_dir:?} sample_thumb_ok={sample_thumb_ok}"
+        );
+        assert!(safari_png_len.is_some_and(|n| n > 100));
+        assert!(dcim_buckets.is_some_and(|n| n > 0));
+        assert!(sample_thumb_ok);
     }
 }

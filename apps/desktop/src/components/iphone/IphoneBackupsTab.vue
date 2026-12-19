@@ -2,20 +2,24 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { formatBytes, formatDate, formatRelativeTime } from '@opennavo/shared';
-import { OnButton, OnCard, OnChip, OnEmpty, OnIcon, OnSearchField } from '@opennavo/ui';
+import { OnAppIcon, OnButton, OnCard, OnChip, OnEmpty, OnIcon, OnSearchField } from '@opennavo/ui';
 import type {
+  IphoneAppItem,
   IphoneBackupDomainEntry,
   IphoneBackupRepo,
   IphoneBackupSnapshot,
   IphoneBackupVerifyResult
 } from '@/ipc/bindings';
 import { useAppLocale } from '@/composables/useAppLocale';
+import { useLocalAppsStore } from '@/stores';
+import { formatBackupDomain, resolveIphoneAppIconSrc } from '@/utils/iphoneDisplay';
 
 const props = defineProps<{
   repos: IphoneBackupRepo[];
   snapshots: IphoneBackupSnapshot[];
   selectedSnapshotId: string | null;
   domains: IphoneBackupDomainEntry[];
+  apps?: IphoneAppItem[];
   lastVerify: IphoneBackupVerifyResult | null;
   locked?: boolean;
   defaultEncrypted?: boolean;
@@ -34,8 +38,9 @@ const emit = defineEmits<{
   requestFda: [];
 }>();
 
-const { t } = useI18n();
+const { t, te } = useI18n();
 const { appLocale } = useAppLocale();
+const localApps = useLocalAppsStore();
 const fmtBytes = (bytes: number) => formatBytes(bytes, { locale: appLocale.value });
 
 const searchQuery = ref('');
@@ -53,6 +58,25 @@ watch(
 const primaryRepo = computed(() => props.repos.find(r => r.isDefault) ?? props.repos[0] ?? null);
 const activeSnapshot = computed(
   () => props.snapshots.find(s => s.id === props.selectedSnapshotId) ?? props.snapshots[0] ?? null
+);
+
+const appsByBundle = computed(() => {
+  const map = new Map<string, IphoneAppItem>();
+  for (const app of props.apps ?? []) {
+    map.set(app.bundleId, app);
+  }
+  return map;
+});
+
+const domainRows = computed(() =>
+  props.domains.map(entry => {
+    const formatted = formatBackupDomain(entry.domain, entry.kind, props.apps ?? [], t, te);
+    const matchedApp = formatted.bundleId ? appsByBundle.value.get(formatted.bundleId) : undefined;
+    const iconSrc = formatted.bundleId
+      ? resolveIphoneAppIconSrc(formatted.bundleId, matchedApp?.iconPath, localApps.findByBundleId)
+      : null;
+    return { entry, ...formatted, iconSrc };
+  })
 );
 
 function clearSearchTimer() {
@@ -175,8 +199,8 @@ function onUnlock() {
       </div>
     </OnCard>
 
-    <!-- Master-detail snapshots + Manifest.db domain explorer -->
-    <div v-if="snapshots.length" class="grid grid-cols-[300px_minmax(0,1fr)] gap-16px max-[960px]:grid-cols-1">
+    <!-- Master-detail snapshots + Backup Domain Explorer -->
+    <div v-if="snapshots.length" class="grid grid-cols-[290px_minmax(0,1fr)] gap-16px max-[960px]:grid-cols-1">
       <!-- Left: Snapshot list -->
       <div class="flex flex-col gap-8px">
         <div class="px-2px text-12px font-600 text-ink-tertiary">
@@ -219,7 +243,7 @@ function onUnlock() {
         </button>
       </div>
 
-      <!-- Right: Manifest.db Domain Explorer -->
+      <!-- Right: Backup Domain Explorer -->
       <OnCard padding="none">
         <div
           class="flex flex-wrap items-center justify-between gap-10px border-b border-b-solid border-line-subtle px-18px py-14px"
@@ -319,26 +343,50 @@ function onUnlock() {
           </span>
         </div>
 
-        <ul v-if="domains.length" class="m-0 list-none p-0">
+        <ul v-if="domainRows.length" class="m-0 list-none p-0">
           <li
-            v-for="entry in domains"
-            :key="entry.domain"
+            v-for="row in domainRows"
+            :key="row.entry.domain"
             class="flex flex-wrap items-center justify-between gap-12px border-b border-b-solid border-line-subtle px-18px py-12px last:border-b-0"
           >
-            <div class="min-w-0 flex-1">
-              <div class="flex flex-wrap items-center gap-8px">
-                <span class="truncate font-mono text-13px font-600 text-ink-primary">{{ entry.domain }}</span>
-                <OnChip size="sm" tone="neutral">{{ entry.kind }}</OnChip>
+            <div class="flex min-w-0 flex-1 items-start gap-10px">
+              <OnAppIcon
+                v-if="row.bundleId"
+                kind="mas"
+                :token="row.bundleId"
+                :name="row.title"
+                :src="row.iconSrc"
+                :size="28"
+                class="mt-1px shrink-0 overflow-hidden rounded-app-icon"
+              />
+              <div
+                v-else
+                class="mt-1px grid h-28px w-28px shrink-0 place-items-center rounded-app-icon bg-surface-chip text-ink-secondary"
+              >
+                <OnIcon :name="row.icon" :size="15" />
               </div>
-              <div v-if="entry.samplePaths.length" class="mt-4px truncate font-mono text-11.5px text-ink-tertiary">
-                {{ entry.samplePaths.join(' · ') }}
+
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-8px">
+                  <span class="truncate text-13.5px font-600 text-ink-primary">{{ row.title }}</span>
+                  <OnChip size="sm" tone="neutral">{{ row.kindLabel }}</OnChip>
+                </div>
+                <div class="mt-2px truncate font-mono text-11px text-ink-tertiary" :title="row.entry.domain">
+                  {{ row.entry.domain }}
+                </div>
+                <div
+                  v-if="row.entry.samplePaths.length"
+                  class="mt-3px truncate font-mono text-11px text-ink-tertiary/80"
+                >
+                  {{ row.entry.samplePaths.join(' · ') }}
+                </div>
               </div>
             </div>
             <div class="flex shrink-0 items-center gap-12px">
               <div class="text-right tabular-nums">
-                <div class="text-13px font-500 text-ink-primary">{{ fmtBytes(entry.sizeBytes) }}</div>
+                <div class="text-13px font-500 text-ink-primary">{{ fmtBytes(row.entry.sizeBytes) }}</div>
                 <div class="text-11.5px text-ink-tertiary">
-                  {{ t('iphone.backups.fileCount', { count: entry.itemCount }) }}
+                  {{ t('iphone.backups.fileCount', { count: row.entry.itemCount }) }}
                 </div>
               </div>
               <OnButton
@@ -347,7 +395,7 @@ function onUnlock() {
                 size="xs"
                 icon="download"
                 :disabled="busy"
-                @click="emit('extractDomain', activeSnapshot.id, entry.domain, passcode || undefined)"
+                @click="emit('extractDomain', activeSnapshot.id, row.entry.domain, passcode || undefined)"
               >
                 {{ t('iphone.backups.extract') }}
               </OnButton>
@@ -357,8 +405,14 @@ function onUnlock() {
         <OnEmpty
           v-else
           icon="lucide:folder"
-          :title="t('iphone.backups.noDomainsTitle')"
-          :description="t('iphone.backups.noDomainsBody')"
+          :title="
+            locked || activeSnapshot?.locked
+              ? t('iphone.backups.lockedDomainsTitle')
+              : t('iphone.backups.noDomainsTitle')
+          "
+          :description="
+            locked || activeSnapshot?.locked ? t('iphone.backups.lockedDomainsBody') : t('iphone.backups.noDomainsBody')
+          "
         />
       </OnCard>
     </div>

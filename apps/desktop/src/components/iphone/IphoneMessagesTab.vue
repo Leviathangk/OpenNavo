@@ -130,8 +130,7 @@ watch(
     if (!ov || (activeSource.value !== 'imessage' && activeSource.value !== 'whatsapp')) return;
     const first = sourceThreads.value[0];
     if (!first) return;
-    // If the store ALREADY has an active selection for this `(snapshotId, source)`, reuse it
-    // instead of firing a duplicate `threads[0]` request!
+    // Reuse store selection for this `(snapshotId, source)` instead of firing a duplicate request.
     const storeSel = props.selectedThread;
     if (
       storeSel &&
@@ -229,32 +228,53 @@ function confirmPdfExport() {
     </OnEmpty>
   </OnCard>
 
-  <div v-else-if="matchingOverview" class="flex flex-col gap-14px">
-    <!-- Mandatory backup-source snapshot banner -->
+  <div v-else-if="matchingOverview" class="flex flex-col gap-12px">
+    <!-- Combined top toolbar: source selector + compact backup snapshot metadata & refresh -->
     <div
-      class="flex flex-wrap items-center justify-between gap-12px rounded-default border border-solid border-line-subtle bg-status-info-subtle px-14px py-10px text-12.5px text-ink-primary"
-      role="status"
+      class="flex flex-wrap items-center justify-between gap-10px rounded-big border border-solid border-line-subtle bg-surface-card px-14px py-10px"
     >
-      <div class="flex items-start gap-8px">
-        <OnIcon name="clock" :size="15" class="mt-2px shrink-0 text-status-info" />
-        <span>
-          {{
+      <div class="flex flex-wrap items-center gap-6px">
+        <OnButton
+          v-for="src in sources"
+          :key="src.id"
+          size="xs"
+          :icon="sourceError(src.id) ? 'triangle-alert' : src.icon"
+          :variant="activeSource === src.id ? 'primary' : 'secondary'"
+          @click="activeSource = src.id"
+        >
+          {{ t(`iphone.messages.sources.${src.id}`, { count: sourceCount(src.id) }) }}
+        </OnButton>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-8px text-12px text-ink-tertiary" role="status">
+        <span
+          class="inline-flex items-center gap-6px"
+          :title="
             t('iphone.messages.backupSourceBanner', {
               time: formatRelativeTime(matchingOverview.snapshotAt * 1000, { locale: appLocale }),
               date: formatDate(matchingOverview.snapshotAt * 1000, { locale: appLocale })
             })
-          }}
+          "
+        >
+          <OnIcon name="clock" :size="13" class="shrink-0 text-status-info" />
+          <span>
+            {{
+              t('iphone.messages.backupSourceCompact', {
+                time: formatRelativeTime(matchingOverview.snapshotAt * 1000, { locale: appLocale })
+              })
+            }}
+          </span>
         </span>
+        <OnButton
+          variant="secondary"
+          size="xs"
+          icon="refresh-cw"
+          :disabled="!canBackupRefresh || busy"
+          @click="emit('backupAndRefresh')"
+        >
+          {{ t('iphone.messages.backupAndRefresh') }}
+        </OnButton>
       </div>
-      <OnButton
-        variant="secondary"
-        size="xs"
-        icon="refresh-cw"
-        :disabled="!canBackupRefresh || busy"
-        @click="emit('backupAndRefresh')"
-      >
-        {{ t('iphone.messages.backupAndRefresh') }}
-      </OnButton>
     </div>
 
     <!-- Last export banner -->
@@ -274,20 +294,6 @@ function confirmPdfExport() {
       </span>
     </div>
 
-    <!-- Source selector strip -->
-    <div class="flex flex-wrap items-center gap-8px">
-      <OnButton
-        v-for="src in sources"
-        :key="src.id"
-        size="sm"
-        :icon="sourceError(src.id) ? 'triangle-alert' : src.icon"
-        :variant="activeSource === src.id ? 'primary' : 'secondary'"
-        @click="activeSource = src.id"
-      >
-        {{ t(`iphone.messages.sources.${src.id}`, { count: sourceCount(src.id) }) }}
-      </OnButton>
-    </div>
-
     <!-- Per-source read/decrypt/WAL error card (distinguished from genuinely empty sources) -->
     <OnCard v-if="activeSourceError">
       <div
@@ -302,21 +308,23 @@ function confirmPdfExport() {
       </div>
     </OnCard>
 
-    <!-- Chat sources: iMessage / WhatsApp -->
+    <!-- Equal-height split-pane chat viewer: iMessage / WhatsApp -->
     <div
       v-else-if="activeSource === 'imessage' || activeSource === 'whatsapp'"
-      class="grid grid-cols-[280px_minmax(0,1fr)] gap-14px max-[900px]:grid-cols-1"
+      class="grid h-480px grid-cols-[280px_minmax(0,1fr)] gap-14px max-[900px]:h-auto max-[900px]:grid-cols-1"
     >
-      <OnCard padding="none">
-        <div class="border-b border-b-solid border-line-subtle px-14px py-10px text-12px font-600 text-ink-tertiary">
+      <OnCard padding="none" class="flex min-h-0 flex-col overflow-hidden">
+        <div
+          class="shrink-0 border-b border-b-solid border-line-subtle px-14px py-10px text-12px font-600 text-ink-tertiary"
+        >
           {{ t('iphone.messages.threadsHeader', { count: sourceThreads.length }) }}
         </div>
-        <div v-if="sourceThreads.length" class="flex flex-col">
+        <div v-if="sourceThreads.length" class="flex min-h-0 flex-1 flex-col overflow-y-auto">
           <button
             v-for="th in sourceThreads"
             :key="th.id"
             type="button"
-            class="w-full cursor-pointer border-0 border-b border-b-solid border-line-subtle bg-transparent px-14px py-12px text-left transition-colors duration-fast ease-standard last:border-b-0 outline-none focus-visible:shadow-focus-ring"
+            class="w-full shrink-0 cursor-pointer border-0 border-b border-b-solid border-line-subtle bg-transparent px-14px py-12px text-left transition-colors duration-fast ease-standard last:border-b-0 outline-none focus-visible:shadow-focus-ring"
             :class="activeThread?.id === th.id ? 'bg-component-item-active' : 'hover:bg-surface-card-alt'"
             @click="pickThread(th.source, th.id)"
           >
@@ -343,10 +351,10 @@ function confirmPdfExport() {
         />
       </OnCard>
 
-      <OnCard padding="none">
+      <OnCard padding="none" class="flex min-h-0 flex-col overflow-hidden">
         <template v-if="activeThread">
           <div
-            class="flex flex-wrap items-center justify-between gap-10px border-b border-b-solid border-line-subtle px-16px py-12px"
+            class="flex shrink-0 flex-wrap items-center justify-between gap-10px border-b border-b-solid border-line-subtle px-16px py-12px"
           >
             <div class="min-w-0 flex-1">
               <div class="truncate text-14px font-600 text-ink-primary">{{ activeThread.title }}</div>
@@ -389,7 +397,7 @@ function confirmPdfExport() {
             <OnIcon name="triangle-alert" :size="15" class="mt-2px shrink-0 text-status-warning" />
             <span>{{ t('iphone.messages.threadLoadFailed') }}: {{ threadError }}</span>
           </div>
-          <div v-else class="flex max-h-420px flex-col gap-10px overflow-y-auto bg-surface-inset p-16px">
+          <div v-else class="flex min-h-0 flex-1 flex-col gap-10px overflow-y-auto bg-surface-inset p-16px">
             <div
               v-for="msg in visibleThreadItems"
               :key="msg.id"

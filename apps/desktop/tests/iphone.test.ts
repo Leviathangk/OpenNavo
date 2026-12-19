@@ -871,4 +871,323 @@ describe('iPhone Manager', () => {
     expect(devModePage.wrapper.text()).toContain('当前电量 89%');
     devModePage.wrapper.unmount();
   });
+
+  it('renders real iPhone app icons, localized cache hints, search/sort, and human-readable backup domains', async () => {
+    const { wrapper } = await mountIphonePage('/iphone/apps');
+    // Apps with iconPath render real <img> icons while apps without iconPath fall back to letter tiles.
+    const imgs = wrapper.findAll('img');
+    expect(imgs.length).toBeGreaterThanOrEqual(3);
+    expect(wrapper.text()).toContain('微信 → 我 → 设置 → 通用 → 存储空间 → 清理缓存');
+
+    // Search filters apps by name or bundle ID.
+    const search = wrapper.find('input[type="search"]');
+    expect(search.exists()).toBe(true);
+    await search.setValue('WeChat');
+    await flushPromises();
+    expect(wrapper.text()).toContain('WeChat');
+    expect(wrapper.text()).not.toContain('Goodnotes 6');
+    wrapper.unmount();
+
+    // Backups tab shows readable Chinese domain names + icons while retaining raw HomeDomain subtitle.
+    const bkp = await mountIphonePage('/iphone/backups');
+    expect(bkp.wrapper.text()).toContain('相机胶卷 · 照片与视频');
+    expect(bkp.wrapper.text()).toContain('短信、通话与系统主目录');
+    expect(bkp.wrapper.text()).toContain('HomeDomain');
+    expect(bkp.wrapper.findAll('img').length).toBeGreaterThanOrEqual(1);
+    bkp.wrapper.unmount();
+  });
+
+  it('loads real photo thumbnails lazily, paginates large libraries, and opens click-to-preview lightbox', async () => {
+    const thumbSpy = vi.spyOn(commands, 'iphonePhotoThumbnails');
+    const { wrapper, store } = await mountIphonePage('/iphone/photos');
+    expect(thumbSpy).toHaveBeenCalled();
+
+    // Real <img> thumbnails render for non-cloud items (mock returns SVG data URLs).
+    const cardImgs = wrapper.findAll('img');
+    expect(cardImgs.length).toBeGreaterThanOrEqual(4);
+
+    // Clicking a photo preview button opens the lightbox modal and calls iphonePhotoPreview.
+    const previewSpy = vi.spyOn(commands, 'iphonePhotoPreview');
+    const previewBtn = wrapper.find('button[aria-label*="IMG_4912.HEIC"]');
+    expect(previewBtn.exists()).toBe(true);
+    await previewBtn.trigger('click');
+    await flushPromises();
+    expect(previewSpy).toHaveBeenCalled();
+    expect(document.body.textContent).toContain('单独归档此项');
+
+    // Stepping to the previous item (IMG_4915_ProRes.MOV) renders a real <video> player.
+    const prevBtn = [...document.body.querySelectorAll('button')].find(b => b.textContent?.includes('上一项'));
+    expect(prevBtn).toBeDefined();
+    prevBtn!.click();
+    await flushPromises();
+    expect(document.body.querySelector('video')).not.toBeNull();
+
+    const closeBtn = [...document.body.querySelectorAll('button')].find(b => b.textContent?.trim() === '关闭');
+    closeBtn?.click();
+    await flushPromises();
+
+    // Large library pagination: 60 items initially shows 48 and offers "加载更多（还有 12 项）".
+    const manyItems = Array.from({ length: 60 }, (_, idx) => ({
+      id: `bulk:${idx}`,
+      remotePath: `/DCIM/100APPLE/IMG_${2000 + idx}.PNG`,
+      filename: `IMG_${2000 + idx}.PNG`,
+      kind: 'screenshot' as const,
+      sizeBytes: 256_000,
+      capturedAt: 1_734_500_000 - idx * 60,
+      archived: false,
+      icloudOnly: false,
+      hasEditPair: false,
+      width: 1179,
+      height: 2556
+    }));
+    store.photos = {
+      ...store.photos!,
+      totalCount: 60,
+      unarchivedCount: 60,
+      unarchivedBytes: 60 * 256_000,
+      items: manyItems
+    };
+    await flushPromises();
+    expect(wrapper.text()).toContain('加载更多（还有 12 项）');
+    const loadMoreBtn = wrapper.findAll('button').find(b => b.text().includes('加载更多'));
+    expect(loadMoreBtn).toBeDefined();
+    await loadMoreBtn!.trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('IMG_2059.PNG');
+    wrapper.unmount();
+  });
+
+  it('collapses cleanup categories by default, groups raw .ips crash logs by process, and shows iOS boundary modal', async () => {
+    const { wrapper, store } = await mountIphonePage('/iphone/cleanup');
+    store.cleanupPlan = {
+      ...store.cleanupPlan!,
+      categories: store.cleanupPlan!.categories.map(cat =>
+        cat.id === 'logs'
+          ? {
+              ...cat,
+              sizeBytes: 6 * 1_000_000,
+              items: [
+                {
+                  id: 'l1',
+                  name: 'stacks-2026-12-09-204107.ips',
+                  path: '/DiagnosticReports/stacks-2026-12-09-204107.ips',
+                  sizeBytes: 2_000_000,
+                  hint: null
+                },
+                {
+                  id: 'l2',
+                  name: 'stacks-2026-12-15-172956.ips',
+                  path: '/DiagnosticReports/stacks-2026-12-15-172956.ips',
+                  sizeBytes: 1_500_000,
+                  hint: null
+                },
+                {
+                  id: 'l3',
+                  name: 'NanoMusic-2026-12-04-132702.ips',
+                  path: '/DiagnosticReports/ProxiedDevice-c4c2b5c19ca127c0f3db10a15a91378e5adc759d/NanoMusic-2026-12-04-132702.ips',
+                  sizeBytes: 1_000_000,
+                  hint: null
+                },
+                {
+                  id: 'l4',
+                  name: 'NanoMusic-2026-12-05-132702.ips',
+                  path: '/DiagnosticReports/ProxiedDevice-c4c2b5c19ca127c0f3db10a15a91378e5adc759d/NanoMusic-2026-12-05-132702.ips',
+                  sizeBytes: 800_000,
+                  hint: null
+                },
+                {
+                  id: 'l5',
+                  name: 'jetsam-2026-12-01-101010.ips',
+                  path: '/DiagnosticReports/jetsam-2026-12-01-101010.ips',
+                  sizeBytes: 400_000,
+                  hint: null
+                },
+                {
+                  id: 'l6',
+                  name: 'jetsam-2026-12-02-101010.ips',
+                  path: '/DiagnosticReports/jetsam-2026-12-02-101010.ips',
+                  sizeBytes: 300_000,
+                  hint: null
+                }
+              ]
+            }
+          : cat
+      )
+    };
+    await flushPromises();
+
+    // Collapsed by default: raw .ips filenames are hidden until expanded.
+    expect(wrapper.text()).not.toContain('stacks-2026-12-09-204107.ips');
+    expect(wrapper.text()).not.toContain('idevicecrashreport -k ->');
+
+    // Expand logs category -> grouped by process name, strips 40-char ProxiedDevice UUID.
+    const logsToggle = wrapper.findAll('button[aria-expanded]').find(b => b.text().includes('系统崩溃与诊断日志'));
+    expect(logsToggle).toBeDefined();
+    await logsToggle!.trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('stacks（2 份日志）');
+    expect(wrapper.text()).toContain('/Apple Watch/');
+
+    // Open iOS Limits modal from integrated summary footer.
+    const limitsBtn = wrapper.findAll('button').find(b => b.text().includes('了解 iOS 限制'));
+    expect(limitsBtn).toBeDefined();
+    await limitsBtn!.trigger('click');
+    await flushPromises();
+    expect(document.body.textContent).toContain('iOS 清理能力边界说明');
+    wrapper.unmount();
+  });
+
+  it('drains remaining photo thumbnail chunks after mid-flight Load More, retries on img error, and closes USB 2.0 popover on Escape/outside click/device switch', async () => {
+    // 1) Mid-flight Load More must never abandon unfetched chunks, and img @error retries once.
+    const origThumb = commands.iphonePhotoThumbnails.bind(commands);
+    const { wrapper, store } = await mountIphonePage('/iphone/photos');
+    const fetchedPaths = new Set<string>();
+    let releaseFirstChunk!: () => void;
+    let firstChunkHeld = false;
+    const thumbSpy = vi.spyOn(commands, 'iphonePhotoThumbnails').mockImplementation(async (udid, items) => {
+      if (!firstChunkHeld && items.some(i => i.remotePath.includes('IMG_30'))) {
+        firstChunkHeld = true;
+        await new Promise<void>(resolve => {
+          releaseFirstChunk = resolve;
+        });
+      }
+      for (const item of items) fetchedPaths.add(item.remotePath);
+      return origThumb(udid, items);
+    });
+
+    const bulk60 = Array.from({ length: 60 }, (_, idx) => ({
+      id: `race:${idx}`,
+      remotePath: `/DCIM/100APPLE/IMG_30${String(idx).padStart(2, '0')}.PNG`,
+      filename: `IMG_30${String(idx).padStart(2, '0')}.PNG`,
+      kind: 'screenshot' as const,
+      sizeBytes: 128_000,
+      capturedAt: 1_734_500_000 - idx * 60,
+      archived: false,
+      icloudOnly: false,
+      hasEditPair: false,
+      width: 1179,
+      height: 2556
+    }));
+    store.photos = {
+      ...store.photos!,
+      totalCount: 60,
+      unarchivedCount: 60,
+      unarchivedBytes: 60 * 128_000,
+      items: bulk60
+    };
+    await flushPromises();
+    expect(firstChunkHeld).toBe(true);
+
+    // Click Load More while chunk 0 is still awaiting IPC.
+    const loadMoreBtn = wrapper.findAll('button').find(b => b.text().includes('加载更多'));
+    expect(loadMoreBtn).toBeDefined();
+    await loadMoreBtn!.trigger('click');
+    releaseFirstChunk();
+    await flushPromises();
+
+    // Every single item across all 5 chunks (60 items) must have been fetched with zero dropped chunks.
+    expect(fetchedPaths.size).toBe(60);
+
+    // Firing @error on a loaded thumbnail triggers a retry fetch for that path.
+    const callsBeforeRetry = thumbSpy.mock.calls.length;
+    const firstImg = wrapper.find('img');
+    expect(firstImg.exists()).toBe(true);
+    await firstImg.trigger('error');
+    await flushPromises();
+    expect(thumbSpy.mock.calls.length).toBeGreaterThan(callsBeforeRetry);
+    thumbSpy.mockRestore();
+    wrapper.unmount();
+
+    // 2) USB 2.0 slow-cable popover closes on Escape, outside pointerdown, and device switch.
+    const usbPage = await mountIphonePage('/iphone/overview', 'iphone-usb2');
+    const pill = usbPage.wrapper.findAll('button').find(b => b.text().includes('USB 2.0 慢速线'));
+    expect(pill).toBeDefined();
+    await pill!.trigger('click');
+    await flushPromises();
+    expect(usbPage.wrapper.text()).toContain('建议更换高速数据线');
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await flushPromises();
+    expect(usbPage.wrapper.text()).not.toContain('建议更换高速数据线');
+
+    await pill!.trigger('click');
+    await flushPromises();
+    expect(usbPage.wrapper.text()).toContain('建议更换高速数据线');
+
+    document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    await flushPromises();
+    expect(usbPage.wrapper.text()).not.toContain('建议更换高速数据线');
+
+    await pill!.trigger('click');
+    await flushPromises();
+    expect(usbPage.wrapper.text()).toContain('建议更换高速数据线');
+    await usbPage.store.selectDevice(usbPage.store.devices[1]!.udid);
+    await flushPromises();
+    expect(usbPage.wrapper.text()).not.toContain('建议更换高速数据线');
+    usbPage.wrapper.unmount();
+
+    // 3) Transient IPC failure on iphonePhotoThumbnails schedules a single delayed retry and recovers.
+    vi.useFakeTimers();
+    try {
+      const origThumbRetry = commands.iphonePhotoThumbnails.bind(commands);
+      const retrySpy = vi
+        .spyOn(commands, 'iphonePhotoThumbnails')
+        .mockResolvedValueOnce({
+          status: 'error',
+          error: { code: 'E_IPHONE_PROTOCOL', message: 'transient_usb_reset', detail: null }
+        })
+        .mockImplementation((udid, items) => origThumbRetry(udid, items));
+      const retryPage = await mountIphonePage('/iphone/photos');
+      expect(retrySpy).toHaveBeenCalledTimes(1);
+      expect(retryPage.wrapper.findAll('img')).toHaveLength(0);
+
+      await vi.advanceTimersByTimeAsync(1300);
+      await flushPromises();
+      expect(retrySpy).toHaveBeenCalledTimes(2);
+      expect(retryPage.wrapper.findAll('img').length).toBeGreaterThanOrEqual(4);
+      retrySpy.mockRestore();
+      retryPage.wrapper.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // 4) Video lightbox failure surfaces error even when a static 480px thumbnail exists,
+    //    preview_image_too_large maps to its dedicated copy, and partial 8s-budget batches resume.
+    const origThumbPartial = commands.iphonePhotoThumbnails.bind(commands);
+    const partialSpy = vi.spyOn(commands, 'iphonePhotoThumbnails').mockImplementation(async (udid, items) => {
+      // Simulate backend 8s budget returning only the first 2 items of each requested batch.
+      const res = await origThumbPartial(udid, items.slice(0, 2));
+      return res;
+    });
+    const partialPage = await mountIphonePage('/iphone/photos');
+    // All 5 non-cloud items in mock summary must still finish loading across 3 partial passes!
+    expect(partialSpy.mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(partialPage.wrapper.findAll('img')).toHaveLength(5);
+    partialSpy.mockRestore();
+
+    // Clicking a video with an already-loaded thumbnail when video stream fetch fails must show error banner.
+    const previewErrSpy = vi
+      .spyOn(commands, 'iphonePhotoPreview')
+      .mockResolvedValueOnce({
+        status: 'error',
+        error: { code: 'E_IPHONE_PROTOCOL', message: 'photo_preview_fetch_failed', detail: null }
+      })
+      .mockResolvedValueOnce({
+        status: 'error',
+        error: { code: 'E_INVALID_ARG', message: 'preview_image_too_large', detail: null }
+      });
+    const videoCardBtn = partialPage.wrapper.find('button[aria-label*="IMG_4915_ProRes.MOV"]');
+    expect(videoCardBtn.exists()).toBe(true);
+    await videoCardBtn.trigger('click');
+    await flushPromises();
+    expect(document.body.textContent).toContain('无法加载该视频的播放流');
+
+    const nextBtn = [...document.body.querySelectorAll('button')].find(b => b.textContent?.includes('下一项'));
+    expect(nextBtn).toBeDefined();
+    nextBtn!.click();
+    await flushPromises();
+    expect(document.body.textContent).toContain('该图片体积超过 80 MB');
+    previewErrSpy.mockRestore();
+    partialPage.wrapper.unmount();
+  });
 });

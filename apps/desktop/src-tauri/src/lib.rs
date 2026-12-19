@@ -247,6 +247,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::iphone::iphone_backup_extract,
             commands::iphone::iphone_photos_list,
             commands::iphone::iphone_photos_export,
+            commands::iphone::iphone_photo_thumbnails,
+            commands::iphone::iphone_photo_preview,
             commands::iphone::iphone_messages_overview,
             commands::iphone::iphone_messages_thread,
             commands::iphone::iphone_messages_export,

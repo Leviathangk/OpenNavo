@@ -2,13 +2,28 @@
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { formatBytes } from '@opennavo/shared';
-import { OnButton, OnCard, OnCheckbox, OnChip, OnConfirm, OnIcon, OnModal } from '@opennavo/ui';
+import { OnAppIcon, OnButton, OnCard, OnCheckbox, OnChip, OnConfirm, OnIcon, OnModal } from '@opennavo/ui';
 import type { OnChipTone } from '@opennavo/ui';
-import type { IphoneCleanupCategory, IphoneCleanupPlan, IphoneCleanupResult, IphoneCleanupRisk } from '@/ipc/bindings';
+import type {
+  IphoneAppItem,
+  IphoneCleanupCategory,
+  IphoneCleanupPlan,
+  IphoneCleanupResult,
+  IphoneCleanupRisk
+} from '@/ipc/bindings';
 import { useAppLocale } from '@/composables/useAppLocale';
+import { useLocalAppsStore } from '@/stores';
+import {
+  compactDiagnosticPath,
+  formatCleanupUnavailableReason,
+  groupCleanupLogItems,
+  localizedCacheHint,
+  resolveIphoneAppIconSrc
+} from '@/utils/iphoneDisplay';
 
 const props = defineProps<{
   plan: IphoneCleanupPlan;
+  apps?: IphoneAppItem[];
   lastResult: IphoneCleanupResult | null;
   busy?: boolean;
 }>();
@@ -20,12 +35,20 @@ const emit = defineEmits<{
   openPhotos: [];
 }>();
 
-const { t } = useI18n();
+const { t, te } = useI18n();
 const { appLocale } = useAppLocale();
+const localApps = useLocalAppsStore();
 const fmtBytes = (bytes: number) => formatBytes(bytes, { locale: appLocale.value });
 
 // Audited invariant: ONLY `logs` (defaultChecked === true && kind !== 'guide') starts checked.
 const selected = ref<Set<string>>(new Set());
+// Default-collapsed accordion cards matching OpenNavo's macOS CleanupCategoryCard so all 4
+// categories + System Data remain scannable on first load without a 50-row `.ips` wall.
+const expanded = ref<Set<string>>(new Set());
+const showRawLogs = ref(false);
+const boundaryOpen = ref(false);
+const confirmOpen = ref(false);
+const sysDataOpen = ref(false);
 
 function resetToRecommended(plan: IphoneCleanupPlan) {
   const next = new Set<string>();
@@ -43,6 +66,18 @@ watch(
   { immediate: true }
 );
 
+// Reset dialogs and expand state whenever the target device changes so confirmations never cross devices.
+watch(
+  () => props.plan.udid,
+  () => {
+    confirmOpen.value = false;
+    sysDataOpen.value = false;
+    boundaryOpen.value = false;
+    expanded.value = new Set();
+    showRawLogs.value = false;
+  }
+);
+
 function toggleCategory(cat: IphoneCleanupCategory, checked: boolean) {
   if (cat.kind === 'guide' || cat.unavailableReason != null || cat.sizeBytes === 0) return;
   const next = new Set(selected.value);
@@ -51,9 +86,24 @@ function toggleCategory(cat: IphoneCleanupCategory, checked: boolean) {
   selected.value = next;
 }
 
+function toggleExpanded(id: string) {
+  const next = new Set(expanded.value);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  expanded.value = next;
+}
+
 function clearSelection() {
   selected.value = new Set();
 }
+
+const appsByBundle = computed(() => {
+  const map = new Map<string, IphoneAppItem>();
+  for (const app of props.apps ?? []) {
+    map.set(app.bundleId, app);
+  }
+  return map;
+});
 
 const selectedCategories = computed(() => props.plan.categories.filter(c => selected.value.has(c.id)));
 const selectedDirectBytes = computed(() =>
@@ -64,17 +114,8 @@ const selectedArchiveBytes = computed(() =>
 );
 const selectedTotalBytes = computed(() => selectedDirectBytes.value + selectedArchiveBytes.value);
 const hasSandboxSelected = computed(() => selected.value.has('sandbox'));
-
-const confirmOpen = ref(false);
-const sysDataOpen = ref(false);
-
-// Close active dialogs whenever the target device changes so confirmations can never cross devices.
-watch(
-  () => props.plan.udid,
-  () => {
-    confirmOpen.value = false;
-    sysDataOpen.value = false;
-  }
+const archiveOnlySelection = computed(
+  () => selectedCategories.value.length > 0 && selectedDirectBytes.value === 0 && selectedArchiveBytes.value > 0
 );
 
 function isNotScannedReason(reason: string | null): boolean {
@@ -88,6 +129,30 @@ function riskTone(risk: IphoneCleanupRisk): OnChipTone {
   return 'neutral';
 }
 
+function categoryIcon(id: string): string {
+  if (id === 'logs') return 'file-text';
+  if (id === 'sandbox') return 'folder';
+  if (id === 'media') return 'image';
+  return 'package';
+}
+
+function maxCategoryItemBytes(cat: IphoneCleanupCategory): number {
+  return cat.items.reduce((max, item) => Math.max(max, item.sizeBytes), 1);
+}
+
+function bloatedAppIcon(bundleId: string): string | null {
+  const app = appsByBundle.value.get(bundleId);
+  return resolveIphoneAppIconSrc(bundleId, app?.iconPath, localApps.findByBundleId);
+}
+
+function bloatedHint(bundleId: string, fallbackHint: string | null): string | null {
+  return localizedCacheHint(bundleId, fallbackHint, t, te);
+}
+
+function logDisplay(cat: IphoneCleanupCategory) {
+  return groupCleanupLogItems(cat.items, t);
+}
+
 function confirmRun() {
   const ids = [...selected.value];
   const targetUdid = props.plan.udid;
@@ -98,80 +163,86 @@ function confirmRun() {
 
 <template>
   <div class="flex flex-col gap-12px">
-    <!-- Top summary strip matching CleanupReview.vue -->
-    <section
-      class="flex flex-wrap items-center gap-22px rounded-big border border-solid border-line-subtle bg-surface-card py-16px pl-20px pr-18px"
-    >
-      <div class="shrink-0">
-        <div class="mb-6px text-12px text-ink-tertiary">{{ t('iphone.cleanup.summary.directTitle') }}</div>
-        <div class="whitespace-nowrap text-30px font-600 leading-none tracking-[-0.02em] tabular-nums text-ink-primary">
-          {{ fmtBytes(plan.directReclaimableBytes) }}
+    <!-- Compact top summary card with integrated iCloud & iOS boundary status strip -->
+    <section class="overflow-hidden rounded-big border border-solid border-line-subtle bg-surface-card">
+      <div class="flex flex-wrap items-center gap-20px py-16px pl-20px pr-18px">
+        <div class="shrink-0">
+          <div class="mb-6px text-12px text-ink-tertiary">{{ t('iphone.cleanup.summary.directTitle') }}</div>
+          <div
+            class="whitespace-nowrap text-28px font-600 leading-none tracking-[-0.02em] tabular-nums text-ink-primary"
+          >
+            {{ fmtBytes(plan.directReclaimableBytes) }}
+          </div>
+          <div class="mt-6px text-12px text-ink-tertiary">
+            {{ t('iphone.cleanup.summary.excludesNote') }}
+          </div>
         </div>
-        <div class="mt-6px text-12px text-ink-tertiary">
-          {{ t('iphone.cleanup.summary.excludesNote') }}
+
+        <span class="hidden w-1px self-stretch bg-line-subtle sm:block" aria-hidden="true"></span>
+
+        <div class="min-w-0 flex-1">
+          <div class="mb-6px text-12px text-ink-tertiary">
+            {{ t('iphone.cleanup.summary.selectedTitle', { count: selectedCategories.length }) }}
+          </div>
+          <div
+            class="whitespace-nowrap text-20px font-600 leading-none tracking-[-0.01em] tabular-nums text-ink-primary"
+          >
+            {{ fmtBytes(selectedTotalBytes) }}
+          </div>
+          <div class="mt-6px text-12px leading-[1.45] text-ink-tertiary tabular-nums">
+            {{
+              t('iphone.cleanup.summary.breakdown', {
+                direct: fmtBytes(selectedDirectBytes),
+                archive: fmtBytes(selectedArchiveBytes)
+              })
+            }}
+          </div>
+        </div>
+
+        <div class="flex shrink-0 flex-wrap items-center gap-6px">
+          <OnButton variant="ghost" size="sm" @click="resetToRecommended(plan)">
+            {{ t('iphone.cleanup.summary.recommendedOnly') }}
+          </OnButton>
+          <OnButton variant="ghost" size="sm" @click="clearSelection">
+            {{ t('iphone.cleanup.summary.clearSelection') }}
+          </OnButton>
+          <OnButton variant="secondary" size="sm" icon="refresh-cw" :disabled="busy" @click="emit('rescan')">
+            {{ t('iphone.cleanup.summary.rescan') }}
+          </OnButton>
         </div>
       </div>
 
-      <span class="hidden w-1px self-stretch bg-line-subtle sm:block" aria-hidden="true"></span>
-
-      <div class="min-w-0 flex-1">
-        <div class="mb-6px text-12px text-ink-tertiary">
-          {{ t('iphone.cleanup.summary.selectedTitle', { count: selectedCategories.length }) }}
+      <!-- Integrated single-line status footer (replaces stacked warning + boundary banners) -->
+      <div
+        class="flex flex-wrap items-center justify-between gap-10px border-t border-t-solid border-line-subtle bg-surface-card-alt px-20px py-10px text-12px"
+        role="status"
+      >
+        <div class="flex min-w-0 flex-1 items-center gap-8px text-ink-secondary">
+          <OnIcon
+            :name="plan.icloudPhotosEnabled === true ? 'triangle-alert' : 'info'"
+            :size="14"
+            class="shrink-0"
+            :class="plan.icloudPhotosEnabled === true ? 'text-status-warning' : 'text-status-info'"
+          />
+          <span class="min-w-0">
+            <template v-if="plan.icloudPhotosEnabled === true">
+              <strong class="font-600 text-ink-primary">{{ t('iphone.cleanup.icloudBanner.title') }}</strong>
+              <span class="mx-4px text-ink-tertiary">·</span>
+              <span>{{ t('iphone.cleanup.icloudInlineNote') }}</span>
+            </template>
+            <template v-else-if="plan.icloudPhotosEnabled === null">
+              {{ t('iphone.cleanup.icloudUnknownBanner') }}
+            </template>
+            <template v-else>
+              {{ t('iphone.cleanup.boundaryShort') }}
+            </template>
+          </span>
         </div>
-        <div class="whitespace-nowrap text-20px font-600 leading-none tracking-[-0.01em] tabular-nums text-ink-primary">
-          {{ fmtBytes(selectedTotalBytes) }}
-        </div>
-        <div class="mt-6px text-12px leading-[1.45] text-ink-tertiary tabular-nums">
-          {{
-            t('iphone.cleanup.summary.breakdown', {
-              direct: fmtBytes(selectedDirectBytes),
-              archive: fmtBytes(selectedArchiveBytes)
-            })
-          }}
-        </div>
-      </div>
-
-      <div class="flex shrink-0 flex-col items-stretch gap-6px">
-        <OnButton variant="ghost" size="sm" @click="resetToRecommended(plan)">
-          {{ t('iphone.cleanup.summary.recommendedOnly') }}
-        </OnButton>
-        <OnButton variant="ghost" size="sm" @click="clearSelection">
-          {{ t('iphone.cleanup.summary.clearSelection') }}
-        </OnButton>
-        <OnButton variant="secondary" size="sm" icon="refresh-cw" :disabled="busy" @click="emit('rescan')">
-          {{ t('iphone.cleanup.summary.rescan') }}
+        <OnButton variant="ghost" size="xs" icon="info" @click="boundaryOpen = true">
+          {{ t('iphone.cleanup.boundaryTrigger') }}
         </OnButton>
       </div>
     </section>
-
-    <!-- iCloud Photos guard warning -->
-    <div
-      v-if="plan.icloudPhotosEnabled === true"
-      class="flex items-start gap-10px rounded-default border border-solid border-line-subtle bg-status-warning-subtle px-14px py-12px text-12.5px leading-[1.5] text-ink-primary"
-      role="status"
-    >
-      <OnIcon name="triangle-alert" :size="16" class="mt-2px shrink-0 text-status-warning" />
-      <div class="min-w-0 flex-1">
-        <div class="font-600">{{ t('iphone.cleanup.icloudBanner.title') }}</div>
-        <div class="mt-2px text-ink-secondary">{{ t('iphone.cleanup.icloudBanner.body') }}</div>
-      </div>
-    </div>
-    <div
-      v-else-if="plan.icloudPhotosEnabled === null"
-      class="flex items-start gap-10px rounded-default border border-solid border-line-subtle bg-status-info-subtle px-14px py-10px text-12px leading-[1.5] text-ink-primary"
-      role="status"
-    >
-      <OnIcon name="info" :size="15" class="mt-2px shrink-0 text-status-info" />
-      <span>{{ t('iphone.cleanup.icloudUnknownBanner') }}</span>
-    </div>
-
-    <!-- Honest capability boundary notice -->
-    <div
-      class="flex items-start gap-10px rounded-default border border-solid border-line-subtle bg-surface-card-alt px-14px py-10px text-12px leading-[1.5] text-ink-secondary"
-    >
-      <OnIcon name="info" :size="15" class="mt-2px shrink-0 text-status-info" />
-      <span>{{ t('iphone.cleanup.boundaryNotice') }}</span>
-    </div>
 
     <!-- Last execution result banner -->
     <div
@@ -204,7 +275,8 @@ function confirmRun() {
           </div>
           <div
             v-if="lastResult.deleteChecklistPath || lastResult.recoveryPath"
-            class="mt-2px font-mono text-11.5px text-ink-secondary"
+            class="mt-2px truncate font-mono text-11.5px text-ink-secondary"
+            :title="lastResult.deleteChecklistPath || lastResult.recoveryPath || undefined"
           >
             {{
               lastResult.deleteChecklistPath
@@ -224,11 +296,14 @@ function confirmRun() {
       </div>
     </div>
 
-    <!-- 4 audited cleanup categories -->
+    <!-- 4 audited cleanup accordion cards (exact checkbox order preserved: logs, sandbox, media; guide has none) -->
     <div class="flex flex-col gap-10px">
       <OnCard v-for="cat in plan.categories" :key="cat.id" padding="none">
-        <div class="flex flex-wrap items-start gap-12px px-18px py-14px">
-          <div v-if="cat.kind !== 'guide'" class="pt-2px">
+        <div
+          class="flex items-start gap-12px px-18px py-14px transition-colors duration-fast"
+          :class="cat.unavailableReason ? 'opacity-90' : ''"
+        >
+          <div v-if="cat.kind !== 'guide'" class="pt-3px">
             <OnCheckbox
               :model-value="selected.has(cat.id)"
               :disabled="cat.unavailableReason != null || cat.sizeBytes === 0"
@@ -236,95 +311,211 @@ function confirmRun() {
               @update:model-value="checked => toggleCategory(cat, checked)"
             />
           </div>
-          <div v-else class="pt-2px">
-            <OnIcon name="info" :size="16" class="text-ink-tertiary" />
+          <div
+            v-else
+            class="mt-1px grid h-20px w-20px shrink-0 place-items-center rounded-small bg-surface-chip text-ink-tertiary"
+          >
+            <OnIcon :name="categoryIcon(cat.id)" :size="13" />
           </div>
 
-          <div class="min-w-0 flex-1">
-            <div class="flex flex-wrap items-center gap-8px">
-              <span class="text-14px font-600 text-ink-primary">
-                {{ t(`iphone.cleanup.categories.${cat.id}.title`) }}
-              </span>
-              <OnChip size="sm" :tone="riskTone(cat.risk)">
-                {{ t(`iphone.cleanup.risks.${cat.risk}`) }}
-              </OnChip>
-              <OnChip
-                v-if="cat.unavailableReason"
-                size="sm"
-                :tone="isNotScannedReason(cat.unavailableReason) ? 'neutral' : 'warning'"
-              >
-                {{
-                  isNotScannedReason(cat.unavailableReason)
-                    ? t('iphone.cleanup.notScannedBadge')
-                    : t('iphone.cleanup.unavailableBadge')
-                }}
-              </OnChip>
-              <OnButton v-if="cat.id === 'media'" variant="ghost" size="xs" @click="emit('openPhotos')">
-                {{ t('iphone.tabs.photos') }}
-              </OnButton>
-              <OnChip v-if="cat.id === 'sandbox'" size="sm" tone="outline" icon="undo-2">
-                {{ t('iphone.cleanup.undo30Days') }}
-              </OnChip>
-            </div>
-            <p class="m-0 mt-4px text-12.5px leading-[1.45] text-ink-secondary">
-              {{ t(`iphone.cleanup.categories.${cat.id}.description`) }}
-            </p>
-            <div class="mt-4px truncate font-mono text-11.5px text-ink-tertiary" :title="cat.mechanism">
-              {{ cat.mechanism }}
-            </div>
-          </div>
-
-          <div class="shrink-0 text-right">
-            <div class="text-15px font-600 tabular-nums text-ink-primary">
-              {{ cat.unavailableReason ? t('iphone.common.notProbed') : fmtBytes(cat.sizeBytes) }}
-            </div>
-            <div class="mt-2px text-11.5px text-ink-tertiary">
-              {{
-                cat.kind === 'release'
-                  ? t('iphone.cleanup.kindLabels.release')
-                  : cat.kind === 'archive'
-                    ? t('iphone.cleanup.kindLabels.archive')
-                    : t('iphone.cleanup.kindLabels.guide')
-              }}
-            </div>
-          </div>
-        </div>
-
-        <ul
-          v-if="cat.items.length"
-          class="m-0 list-none border-t border-t-solid border-line-subtle bg-surface-card-alt p-0"
-        >
-          <li
-            v-for="item in cat.items"
-            :key="item.id"
-            class="flex flex-wrap items-center justify-between gap-10px border-b border-b-solid border-line-subtle px-18px py-10px text-12.5px last:border-b-0"
+          <button
+            type="button"
+            class="flex min-w-0 flex-1 cursor-pointer items-start justify-between gap-14px border-0 bg-transparent p-0 text-left outline-none focus-visible:shadow-focus-ring"
+            :aria-expanded="expanded.has(cat.id)"
+            @click="toggleExpanded(cat.id)"
           >
             <div class="min-w-0 flex-1">
-              <div class="font-500 text-ink-primary">{{ item.name }}</div>
-              <div class="mt-2px truncate font-mono text-11.5px text-ink-tertiary">
-                {{ item.hint ? t('iphone.cleanup.inAppPath', { path: item.hint }) : item.path }}
+              <div class="flex flex-wrap items-center gap-8px">
+                <span class="text-14px font-600 text-ink-primary">
+                  {{ t(`iphone.cleanup.categories.${cat.id}.title`) }}
+                </span>
+                <OnChip size="sm" :tone="riskTone(cat.risk)">
+                  {{ t(`iphone.cleanup.risks.${cat.risk}`) }}
+                </OnChip>
+                <OnChip
+                  v-if="cat.unavailableReason"
+                  size="sm"
+                  :tone="isNotScannedReason(cat.unavailableReason) ? 'neutral' : 'warning'"
+                >
+                  {{
+                    isNotScannedReason(cat.unavailableReason)
+                      ? t('iphone.cleanup.notScannedBadge')
+                      : t('iphone.cleanup.unavailableBadge')
+                  }}
+                </OnChip>
+                <span v-else-if="cat.items.length > 0" class="text-12px tabular-nums text-ink-tertiary">
+                  {{ t('iphone.cleanup.itemCount', { count: cat.items.length }) }}
+                </span>
+                <OnChip v-if="cat.id === 'sandbox'" size="sm" tone="outline" icon="undo-2">
+                  {{ t('iphone.cleanup.undo30Days') }}
+                </OnChip>
+              </div>
+              <p class="m-0 mt-4px text-12.5px leading-[1.45] text-ink-secondary">
+                {{ t(`iphone.cleanup.categories.${cat.id}.description`) }}
+              </p>
+              <div
+                v-if="cat.unavailableReason"
+                class="mt-4px text-11.5px text-ink-tertiary"
+                :class="!isNotScannedReason(cat.unavailableReason) ? 'text-status-warning' : ''"
+              >
+                {{ formatCleanupUnavailableReason(cat.unavailableReason, t) }}
               </div>
             </div>
-            <span class="shrink-0 font-500 tabular-nums text-ink-secondary">{{ fmtBytes(item.sizeBytes) }}</span>
-          </li>
-        </ul>
-        <div
-          v-else
-          class="border-t border-t-solid border-line-subtle bg-surface-card-alt px-18px py-10px text-12px text-ink-tertiary"
-        >
-          {{
-            isNotScannedReason(cat.unavailableReason)
-              ? t('iphone.cleanup.notScannedHint')
-              : cat.unavailableReason
-                ? t('iphone.cleanup.unavailableHint', { reason: cat.unavailableReason })
+
+            <div class="flex shrink-0 items-center gap-12px pt-1px">
+              <div class="text-right">
+                <div class="text-15px font-600 tabular-nums text-ink-primary">
+                  {{ cat.unavailableReason ? t('iphone.common.notProbed') : fmtBytes(cat.sizeBytes) }}
+                </div>
+                <div class="mt-2px text-11.5px text-ink-tertiary">
+                  {{
+                    cat.kind === 'release'
+                      ? t('iphone.cleanup.kindLabels.release')
+                      : cat.kind === 'archive'
+                        ? t('iphone.cleanup.kindLabels.archive')
+                        : t('iphone.cleanup.kindLabels.guide')
+                  }}
+                </div>
+              </div>
+              <OnIcon
+                name="chevron-right"
+                :size="15"
+                class="shrink-0 text-ink-tertiary transition-transform duration-fast"
+                :class="expanded.has(cat.id) ? 'rotate-90' : ''"
+              />
+            </div>
+          </button>
+        </div>
+
+        <!-- Collapsible details body -->
+        <div v-if="expanded.has(cat.id)" class="border-t border-t-solid border-line-subtle bg-surface-card-alt">
+          <!-- Logs: grouped by process name by default with toggle for raw .ips items -->
+          <template v-if="cat.id === 'logs' && cat.items.length">
+            <div
+              v-if="logDisplay(cat).isAggregated"
+              class="flex flex-wrap items-center justify-between gap-8px border-b border-b-solid border-line-subtle px-18px py-8px text-12px text-ink-tertiary"
+            >
+              <span>{{
+                t('iphone.cleanup.logGroupedHint', { groups: logDisplay(cat).grouped.length, total: cat.items.length })
+              }}</span>
+              <OnButton variant="ghost" size="xs" @click="showRawLogs = !showRawLogs">
+                {{
+                  showRawLogs
+                    ? t('iphone.cleanup.collapseRawLogs')
+                    : t('iphone.cleanup.expandRawLogs', { count: cat.items.length })
+                }}
+              </OnButton>
+            </div>
+            <ul class="m-0 max-h-300px list-none overflow-y-auto p-0">
+              <template v-if="logDisplay(cat).isAggregated && !showRawLogs">
+                <li
+                  v-for="row in logDisplay(cat).grouped"
+                  :key="row.id"
+                  class="flex items-center justify-between gap-12px border-b border-b-solid border-line-subtle px-18px py-10px text-12.5px last:border-b-0"
+                >
+                  <div class="min-w-0 flex-1">
+                    <div class="truncate font-500 text-ink-primary">{{ row.name }}</div>
+                    <div class="mt-2px truncate font-mono text-11px text-ink-tertiary">{{ row.sub }}</div>
+                  </div>
+                  <span class="shrink-0 font-500 tabular-nums text-ink-secondary">{{ fmtBytes(row.sizeBytes) }}</span>
+                </li>
+              </template>
+              <template v-else>
+                <li
+                  v-for="item in cat.items"
+                  :key="item.id"
+                  class="flex items-center justify-between gap-12px border-b border-b-solid border-line-subtle px-18px py-9px text-12px last:border-b-0"
+                >
+                  <div class="min-w-0 flex-1">
+                    <div class="truncate font-500 text-ink-primary">{{ item.name }}</div>
+                    <div class="mt-2px truncate font-mono text-11px text-ink-tertiary">
+                      {{ compactDiagnosticPath(item.path) }}
+                    </div>
+                  </div>
+                  <span class="shrink-0 font-500 tabular-nums text-ink-secondary">{{ fmtBytes(item.sizeBytes) }}</span>
+                </li>
+              </template>
+            </ul>
+          </template>
+
+          <!-- Bloated apps read-only guide: real iPhone app icon + localized cache hint + usage bar -->
+          <ul v-else-if="cat.id === 'bloated' && cat.items.length" class="m-0 list-none p-0">
+            <li
+              v-for="item in cat.items"
+              :key="item.id"
+              class="flex flex-wrap items-center gap-12px border-b border-b-solid border-line-subtle px-18px py-10px text-12.5px last:border-b-0"
+            >
+              <OnAppIcon
+                kind="mas"
+                :token="item.path"
+                :name="item.name"
+                :src="bloatedAppIcon(item.path)"
+                :size="28"
+                class="shrink-0 overflow-hidden rounded-app-icon"
+              />
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center justify-between gap-10px">
+                  <span class="truncate font-500 text-ink-primary">{{ item.name }}</span>
+                  <span class="shrink-0 font-600 tabular-nums text-ink-primary">{{ fmtBytes(item.sizeBytes) }}</span>
+                </div>
+                <div class="mt-4px h-4px w-full overflow-hidden rounded-full bg-surface-chip">
+                  <div
+                    class="h-full rounded-full bg-brand-coral"
+                    :style="{
+                      width: `${Math.max(8, Math.round((item.sizeBytes / maxCategoryItemBytes(cat)) * 100))}%`
+                    }"
+                  ></div>
+                </div>
+                <div class="mt-4px truncate text-11.5px text-ink-secondary">
+                  {{
+                    bloatedHint(item.path, item.hint)
+                      ? t('iphone.cleanup.inAppPath', { path: bloatedHint(item.path, item.hint) })
+                      : item.path
+                  }}
+                </div>
+              </div>
+            </li>
+          </ul>
+
+          <!-- Media / Sandbox items -->
+          <template v-else-if="cat.items.length">
+            <div
+              v-if="cat.id === 'media'"
+              class="flex items-center justify-between gap-8px border-b border-b-solid border-line-subtle px-18px py-8px text-12px text-ink-tertiary"
+            >
+              <span>{{ t('iphone.cleanup.mediaTopHint', { count: cat.items.length }) }}</span>
+              <OnButton variant="secondary" size="xs" icon="image" @click="emit('openPhotos')">
+                {{ t('iphone.cleanup.openPhotosButton') }}
+              </OnButton>
+            </div>
+            <ul class="m-0 max-h-280px list-none overflow-y-auto p-0">
+              <li
+                v-for="item in cat.items.slice(0, 30)"
+                :key="item.id"
+                class="flex flex-wrap items-center justify-between gap-10px border-b border-b-solid border-line-subtle px-18px py-10px text-12.5px last:border-b-0"
+              >
+                <div class="min-w-0 flex-1">
+                  <div class="truncate font-500 text-ink-primary">{{ item.name }}</div>
+                  <div class="mt-2px truncate font-mono text-11px text-ink-tertiary">{{ item.path }}</div>
+                </div>
+                <span class="shrink-0 font-500 tabular-nums text-ink-secondary">{{ fmtBytes(item.sizeBytes) }}</span>
+              </li>
+            </ul>
+          </template>
+
+          <div v-else class="px-18px py-10px text-12px text-ink-tertiary">
+            {{
+              cat.unavailableReason
+                ? formatCleanupUnavailableReason(cat.unavailableReason, t)
                 : t('iphone.cleanup.categoryEmpty')
-          }}
+            }}
+          </div>
         </div>
       </OnCard>
     </div>
 
     <!-- High-risk experimental System Data card (excluded from reclaimable totals) -->
-    <OnCard class="mt-4px">
+    <OnCard class="mt-2px">
       <div class="flex flex-wrap items-start justify-between gap-12px">
         <div class="min-w-0 flex-1">
           <div class="flex flex-wrap items-center gap-8px">
@@ -348,10 +539,10 @@ function confirmRun() {
       </div>
     </OnCard>
 
-    <!-- Sticky action bar -->
-    <div class="sticky bottom-12px z-sticky mt-6px">
+    <!-- Sticky action dock with opaque bottom fade so scrolling content never peeks underneath -->
+    <div class="iphone-dock-wrap pointer-events-none sticky bottom-0 z-sticky mt-4px pb-12px pt-18px">
       <div
-        class="flex flex-wrap items-center gap-12px rounded-big border border-solid border-line-default bg-component-toast-bg py-10px pl-16px pr-10px shadow-toast backdrop-blur-8px"
+        class="pointer-events-auto flex flex-wrap items-center gap-12px rounded-big border border-solid border-line-default bg-component-toast-bg py-10px pl-16px pr-10px shadow-toast backdrop-blur-8px"
         role="region"
         :aria-label="t('iphone.tabs.cleanup')"
       >
@@ -377,12 +568,16 @@ function confirmRun() {
         </span>
         <OnButton
           :variant="hasSandboxSelected ? 'danger' : 'primary'"
-          icon="eraser"
+          :icon="archiveOnlySelection ? 'download' : 'eraser'"
           :loading="busy"
           :disabled="!selectedCategories.length || busy"
           @click="confirmOpen = true"
         >
-          {{ t('iphone.cleanup.footer.execute', { size: fmtBytes(selectedTotalBytes) }) }}
+          {{
+            archiveOnlySelection
+              ? t('iphone.cleanup.footer.executeArchive', { size: fmtBytes(selectedTotalBytes) })
+              : t('iphone.cleanup.footer.execute', { size: fmtBytes(selectedTotalBytes) })
+          }}
         </OnButton>
       </div>
     </div>
@@ -401,6 +596,29 @@ function confirmRun() {
       :loading="busy"
       @confirm="confirmRun"
     />
+
+    <!-- iOS sandbox capability boundary & iCloud explanation modal -->
+    <OnModal v-model:open="boundaryOpen" size="md" :title="t('iphone.cleanup.boundaryModalTitle')">
+      <div class="flex flex-col gap-12px text-13px leading-[1.6] text-ink-secondary">
+        <p class="m-0">{{ t('iphone.cleanup.boundaryNotice') }}</p>
+        <div
+          v-if="plan.icloudPhotosEnabled === true"
+          class="rounded-default border border-solid border-line-subtle bg-status-warning-subtle p-12px text-12.5px text-ink-primary"
+        >
+          <div class="font-600">{{ t('iphone.cleanup.icloudBanner.title') }}</div>
+          <div class="mt-4px text-ink-secondary">{{ t('iphone.cleanup.icloudBanner.body') }}</div>
+        </div>
+        <div
+          v-else-if="plan.icloudPhotosEnabled === null"
+          class="rounded-default border border-solid border-line-subtle bg-status-info-subtle p-12px text-12.5px text-ink-primary"
+        >
+          {{ t('iphone.cleanup.icloudUnknownBanner') }}
+        </div>
+      </div>
+      <template #footer>
+        <OnButton variant="primary" @click="boundaryOpen = false">{{ t('iphone.common.close') }}</OnButton>
+      </template>
+    </OnModal>
 
     <!-- 5-step high-risk experimental System Data wizard modal -->
     <OnModal
@@ -451,3 +669,14 @@ function confirmRun() {
     </OnModal>
   </div>
 </template>
+
+<style scoped>
+.iphone-dock-wrap {
+  background: linear-gradient(
+    to top,
+    var(--on-surface-base) 64%,
+    color-mix(in srgb, var(--on-surface-base) 88%, transparent) 84%,
+    transparent
+  );
+}
+</style>

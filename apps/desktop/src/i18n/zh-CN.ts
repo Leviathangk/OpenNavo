@@ -3598,6 +3598,7 @@ export default {
       apps: '应用与文件'
     },
     banners: {
+      usb2Pill: 'USB 2.0 慢速线',
       usb2Slow:
         '检测到当前数据线仅协商为 USB 2.0（480 Mbps），{model} 支持 USB 3（10 Gbps），建议更换高速数据线以缩短备份与大视频导出耗时。',
       offlineMode: '当前处于离线备份模式：可直接拆包备份与导出聊天记录；实时设备体检、清理与照片归档需连接设备。',
@@ -3632,6 +3633,9 @@ export default {
       batteryUnavailable: '连接后可读取真实电池健康数据',
       batteryPowerTemp: '{watts} W · {temp} °C',
       batteryLevelOnly: '当前电量 {level}%',
+      batteryCharging: '充电中',
+      batteryOnBattery: '使用电池',
+      batteryLastRecorded: '上次记录：{time}',
       recordToday: '记录今日读数',
       batteryRecordUnavailable: '当前连接未提供详细电池循环与容量读数，暂不可记录',
       backupCardTitle: '最近加密备份',
@@ -3642,7 +3646,7 @@ export default {
       backupNow: '立即增量备份',
       storageBreakdownTitle: '存储空间分布',
       storageBreakdownHint: '数据实时读取自设备，系统数据仅作参考展示',
-      storageNotProbed: '暂未探测到设备存储容量（需要连接后通过 ideviceinfo 读取）',
+      storageNotProbed: '暂未探测到设备存储容量，请保持设备解锁并重试连接',
       systemDataChip: '系统数据 {size}',
       storageKeys: {
         photos: '照片与视频',
@@ -3704,9 +3708,21 @@ export default {
         title: '已检测到开启 iCloud 照片',
         body: '开启 iCloud 照片时，Apple 禁止 Mac 通过 USB 删除手机原图。照片类仅执行校验归档并生成手机端删除清单；建议在 iPhone“设置 → 照片”开启“优化 iPhone 存储空间”。'
       },
+      icloudInlineNote: '媒体项仅执行校验归档并生成手机端待删清单，不删除手机原图',
       icloudUnknownBanner: '暂未探测到 iCloud 照片开关状态，为保障原图安全，媒体项默认仅执行校验归档、不删除手机原图。',
       boundaryNotice:
         '能力边界透明说明：iOS 沙盒仅允许 Mac 复制归档崩溃日志，以及清理开启“文件共享”的 App 共享文件；App Store 私密缓存与系统数据无法跨沙盒强删。',
+      boundaryShort: 'iOS 沙盒仅允许归档崩溃日志与处理共享文件；私密缓存与系统数据无法直删',
+      boundaryTrigger: '了解 iOS 限制',
+      boundaryModalTitle: 'iOS 清理能力边界说明',
+      itemCount: '{count} 项',
+      logGroupTitle: '{name}（{count} 份日志）',
+      logGroupedHint: '已按进程聚合为 {groups} 组（共 {total} 份原始日志）',
+      expandRawLogs: '展开全部 {count} 项原始明细',
+      collapseRawLogs: '收起为按进程分组',
+      sandboxUnavailableReason: '安全清理 App 共享文件需先完整备份再校验移除，该传输助手暂未启用',
+      mediaTopHint: '按体积从大到小列出前 30 项（共 {count} 项待归档）',
+      openPhotosButton: '前往「照片与大视频」浏览',
       resultBanner: {
         summary: '本次已直接释放设备空间 {released}，已复制/归档至 Mac {archived}。',
         archivedOnly: '本次已安全复制/归档至 Mac {archived}（未修改设备空间）。',
@@ -3737,7 +3753,7 @@ export default {
         logs: {
           title: '系统崩溃与诊断日志',
           description:
-            '通过 idevicecrashreport -k 复制 .ips / Jetsam 崩溃诊断日志归档至 Mac 恢复目录（仅复制留档，不计入设备已释放空间）。默认仅勾选此项。'
+            '复制 iPhone 崩溃与诊断日志归档至 Mac 恢复目录（仅复制留档，不计入设备已释放空间）。默认仅勾选此项。'
         },
         sandbox: {
           title: 'App 文件共享目录大文件',
@@ -3794,7 +3810,8 @@ export default {
         selected: '已选择 {count} 类，共 {size}',
         note: '其中设备直接释放 {direct}，仅复制/归档至 Mac {archive}',
         nothing: '请至少勾选一个清理或归档分类',
-        execute: '执行处理（{size}）'
+        execute: '执行处理（{size}）',
+        executeArchive: '归档至 Mac（{size}）'
       },
       confirm: {
         title: '确认执行 iPhone 清理操作？',
@@ -3826,8 +3843,8 @@ export default {
       locked: '需密码解锁',
       unlocked: '已解锁',
       verified: '已校验',
-      explorerTitle: '{device} · Manifest.db 备份拆包浏览器',
-      explorerFallback: 'Manifest.db 备份拆包浏览器',
+      explorerTitle: '{device} · 备份数据浏览器',
+      explorerFallback: '备份数据浏览器',
       verifySha256: '完整性校验（SHA-1）',
       searchPlaceholder: '搜索域名称或文件路径（如 sms.db / WhatsApp）',
       passcodePlaceholder: '输入加密备份密码（如需）',
@@ -3837,6 +3854,27 @@ export default {
         '已检查 {checked} 个文件（{digest} 项通过 SHA-1 摘要校验，{sizeOnly} 项仅核对大小，{unverifiable} 项无摘要无法校验，{time}）— 无法确认完整无损',
       fileCount: '{count} 个文件',
       extract: '只读提取',
+      lockedDomainsTitle: '该加密备份需要输入密码解锁',
+      lockedDomainsBody: '在上方输入加密备份密码并点击“解锁备份”，即可只读浏览并提取域内文件。',
+      domainNames: {
+        cameraRoll: '相机胶卷 · 照片与视频',
+        home: '短信、通话与系统主目录',
+        media: '本地媒体与语音备忘',
+        system: '系统偏好设置'
+      },
+      domainKinds: {
+        photos: '照片媒体',
+        messages_and_system: '短信与系统',
+        whatsapp: '聊天应用',
+        app: '应用数据',
+        system: '系统配置'
+      },
+      knownApps: {
+        wechat: '微信',
+        xiaohongshu: '小红书',
+        bilibili: '哔哩哔哩',
+        douyin: '抖音'
+      },
       noDomainsTitle: '未匹配到备份域',
       noDomainsBody: '尝试更换关键词，或输入正确的加密备份密码后重新加载。',
       emptyTitle: '暂无备份快照',
@@ -3879,6 +3917,18 @@ export default {
       },
       icloudOnlyTooltip: '该文件在手机本地仅存 0KB 缩略图，请先在 iPhone 相册下载原片后再归档。',
       zeroKbGuard: '0 KB（仅云端）',
+      loadingThumb: '加载预览中…',
+      loadingPreview: '正在从设备加载高清原图 / 视频…',
+      previewAction: '预览 {name}',
+      previewUnavailable: '该项暂无法直接生成预览（大体积视频或云端占位文件可归档后在 Mac 查看）',
+      previewVideoUnavailable: '无法加载该视频的播放流（请确认设备保持连接或先归档至 Mac 播放）。',
+      previewVideoTooLarge: '该视频体积超过 500 MB，无法直接在线播放，请先归档至 Mac 后播放。',
+      previewImageTooLarge: '该图片体积超过 80 MB，无法直接生成高清预览，请先归档至 Mac 查看原图。',
+      prevItem: '上一项',
+      nextItem: '下一项',
+      archiveSingle: '单独归档此项',
+      emptyFilterTitle: '当前筛选条件下没有照片或视频',
+      loadMore: '加载更多（还有 {remaining} 项）',
       loadFailedTitle: '无法读取设备照片',
       retryLoad: '重试读取',
       footer: {
@@ -3891,6 +3941,7 @@ export default {
     },
     messages: {
       backupSourceBanner: '数据来源说明：当前记录只读解析自 {date}（{time}）的本地备份快照，而非实时手机数据。',
+      backupSourceCompact: '本地备份快照 · {time}',
       backupAndRefresh: '立即备份并刷新',
       exportSuccess: '已导出 {count} 条记录至 {path}',
       sources: {
@@ -3946,6 +3997,22 @@ export default {
       },
       noReinstallNotice:
         '受 Apple 签名机制限制，Mac 端无法直接重新安装 App Store 应用；卸载前请确认是否需要重新从手机 App Store 下载，且可通过备份拆包只读导出应用数据。',
+      searchPlaceholder: '搜索应用名称或 Bundle ID',
+      appCount: '共 {count} 个应用',
+      sortLabel: '排序方式',
+      sortBySize: '按占用',
+      sortByName: '按名称',
+      noSearchMatch: '没有匹配的应用',
+      chooseFile: '选择文件',
+      cacheHints: {
+        wechat: '微信 → 我 → 设置 → 通用 → 存储空间 → 清理缓存',
+        xiaohongshu: '小红书 → 我 → 设置 → 通用设置 → 清理缓存',
+        bilibili: '哔哩哔哩 → 我的 → 离线缓存 / 设置 → 清理缓存',
+        douyin: '抖音 → 我 → 右上角菜单 → 设置 → 清理占用空间',
+        telegram: 'Telegram → 设置 → 数据和存储 → 存储用量',
+        spotify: 'Spotify → 设置 → 存储空间 → 清除缓存',
+        instagram: 'Instagram → 个人主页 → 设置 → 存储空间'
+      },
       fileSharingBadge: '支持文件共享',
       cacheHint: '建议在 App 内清理：{hint}',
       binarySize: '应用本体 {size}',
@@ -3970,7 +4037,7 @@ export default {
       files: {
         appsHeader: '支持文件共享的应用',
         noSharedApps: '当前设备没有开启文件共享的应用',
-        containerHeader: 'Documents 共享目录（house_arrest）',
+        containerHeader: 'Documents 共享目录',
         emptyContainer: '该应用共享目录为空',
         loadFailedTitle: '无法读取共享文件夹'
       },
@@ -3984,7 +4051,7 @@ export default {
         buildAction: '生成 .m4r 铃声',
         waveformLabel: '裁剪区间预览',
         maxDuration: '最长 30 秒',
-        afconvertNote: '本地调用 /usr/bin/afconvert 转码 AAC，全程离线无外部上传。',
+        afconvertNote: '使用 macOS 原生音频引擎离线转码 AAC，全程本地处理无外部上传。',
         resultTitle: '已生成铃声：{name}',
         garagebandFallback:
           '当前系统版本不支持直写设备铃声库：已将 .m4r 保存至上述本地目录，隔空投送至 iPhone 后用“库乐队”导出即可设为铃声。'

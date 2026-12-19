@@ -344,10 +344,10 @@ async fn prepare_confirmed_with_options(
             let (prepared, package) = if package || bytes.starts_with(b"xar!") {
                 use sha2::{Digest, Sha256};
                 let old = gate::observe(&source.app_path, false)?;
-                let expected_team = source
-                    .expected_team
-                    .as_deref()
-                    .or_else(|| (!old.unsigned).then_some(old.identity.team_id.as_str()));
+                let expected_team = source.expected_team.as_deref().or_else(|| {
+                    (old.signing == gate::Signing::DeveloperId)
+                        .then_some(old.identity.team_id.as_str())
+                });
                 let authenticated = source.public_key.is_some()
                     || source
                         .artifact

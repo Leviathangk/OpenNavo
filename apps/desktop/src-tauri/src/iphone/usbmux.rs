@@ -314,21 +314,306 @@ impl LockdownServiceStream {
         let _ = sock.set_write_timeout(Some(write));
     }
 
+    pub fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
+        match self {
+            Self::Plain(s) => s.write_all(buf),
+            Self::Tls(s) => s.write_all(buf),
+        }
+    }
+
+    pub fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            Self::Plain(s) => s.flush(),
+            Self::Tls(s) => s.flush(),
+        }
+    }
+
+    pub fn read_exact(&mut self, buf: &mut [u8]) -> std::io::Result<()> {
+        match self {
+            Self::Plain(s) => s.read_exact(buf),
+            Self::Tls(s) => s.read_exact(buf),
+        }
+    }
+
     pub fn rpc(&mut self, payload: &plist::Value) -> Result<plist::Value, AppError> {
         let frame = encode_lockdown_packet(payload)?;
+        self.write_all(&frame)?;
+        self.flush()?;
         match self {
-            Self::Plain(s) => {
-                s.write_all(&frame)?;
-                s.flush()?;
-                decode_lockdown_packet(s)
+            Self::Plain(s) => decode_lockdown_packet(s),
+            Self::Tls(s) => decode_lockdown_packet(s),
+        }
+    }
+}
+
+const AFC_MAGIC: &[u8; 8] = b"CFA6LPAA";
+const AFC_HEADER_LEN: usize = 40;
+const AFC_OP_STATUS: u64 = 0x0000_0001;
+const AFC_OP_DATA: u64 = 0x0000_0002;
+const AFC_OP_READ_DIR: u64 = 0x0000_0003;
+const AFC_OP_FILE_OPEN: u64 = 0x0000_000D;
+const AFC_OP_FILE_OPEN_RES: u64 = 0x0000_000E;
+const AFC_OP_FILE_READ: u64 = 0x0000_000F;
+const AFC_OP_FILE_CLOSE: u64 = 0x0000_0014;
+const AFC_FOPEN_RDONLY: u64 = 1;
+const AFC_READ_CHUNK_BYTES: usize = 256 * 1024;
+const MAX_AFC_PACKET_BODY: usize = 4 * 1024 * 1024;
+
+/// Persistent read-only Apple File Conduit (`com.apple.afc`) client over a single
+/// `LockdownServiceStream` so thumbnail batches avoid spawning `afcclient` per file.
+pub struct AfcClient {
+    stream: Option<LockdownServiceStream>,
+    packet_num: u64,
+}
+
+impl AfcClient {
+    pub fn new(stream: LockdownServiceStream) -> Self {
+        Self {
+            stream: Some(stream),
+            packet_num: 0,
+        }
+    }
+
+    pub fn is_alive(&self) -> bool {
+        self.stream.is_some()
+    }
+
+    fn poison(&mut self) {
+        self.stream = None;
+    }
+
+    fn send_packet(&mut self, op: u64, header_payload: &[u8]) -> Result<(), AppError> {
+        let Some(stream) = self.stream.as_mut() else {
+            return Err(AppError::new("E_IPHONE_PROTOCOL", "afc_stream_closed"));
+        };
+        self.packet_num = self.packet_num.saturating_add(1);
+        let this_len = (AFC_HEADER_LEN + header_payload.len()) as u64;
+        let mut frame = Vec::with_capacity(this_len as usize);
+        frame.extend_from_slice(AFC_MAGIC);
+        frame.extend_from_slice(&this_len.to_le_bytes());
+        frame.extend_from_slice(&this_len.to_le_bytes());
+        frame.extend_from_slice(&self.packet_num.to_le_bytes());
+        frame.extend_from_slice(&op.to_le_bytes());
+        frame.extend_from_slice(header_payload);
+        if let Err(err) = stream.write_all(&frame).and_then(|()| stream.flush()) {
+            self.poison();
+            return Err(err.into());
+        }
+        Ok(())
+    }
+
+    /// Receive and validate a single AFC response packet, checking `packet_num == self.packet_num`
+    /// and splitting `header_payload` (`this_len - 40`) from `data_payload` (`entire_len - this_len`).
+    fn recv_packet(&mut self) -> Result<(u64, Vec<u8>, Vec<u8>), AppError> {
+        let Some(stream) = self.stream.as_mut() else {
+            return Err(AppError::new("E_IPHONE_PROTOCOL", "afc_stream_closed"));
+        };
+        let mut hdr = [0u8; AFC_HEADER_LEN];
+        if let Err(err) = stream.read_exact(&mut hdr) {
+            self.poison();
+            return Err(err.into());
+        }
+        if &hdr[0..8] != AFC_MAGIC {
+            self.poison();
+            return Err(AppError::new("E_IPHONE_PROTOCOL", "afc_bad_magic"));
+        }
+        let entire_len = u64::from_le_bytes(hdr[8..16].try_into().unwrap());
+        let this_len = u64::from_le_bytes(hdr[16..24].try_into().unwrap());
+        let packet_num = u64::from_le_bytes(hdr[24..32].try_into().unwrap());
+        let op = u64::from_le_bytes(hdr[32..40].try_into().unwrap());
+        if packet_num != self.packet_num {
+            self.poison();
+            return Err(AppError::new(
+                "E_IPHONE_PROTOCOL",
+                "afc_packet_num_mismatch",
+            ));
+        }
+        if this_len < AFC_HEADER_LEN as u64 || entire_len < this_len {
+            self.poison();
+            return Err(AppError::new("E_IPHONE_PROTOCOL", "afc_bad_lengths"));
+        }
+        let header_payload_len = (this_len - AFC_HEADER_LEN as u64) as usize;
+        let data_payload_len = (entire_len - this_len) as usize;
+        if header_payload_len.saturating_add(data_payload_len) > MAX_AFC_PACKET_BODY {
+            self.poison();
+            return Err(AppError::new("E_IPHONE_PROTOCOL", "afc_packet_too_large"));
+        }
+        let mut header_payload = vec![0u8; header_payload_len];
+        if header_payload_len > 0
+            && let Err(err) = stream.read_exact(&mut header_payload)
+        {
+            self.poison();
+            return Err(err.into());
+        }
+        let mut data_payload = vec![0u8; data_payload_len];
+        if data_payload_len > 0
+            && let Err(err) = stream.read_exact(&mut data_payload)
+        {
+            self.poison();
+            return Err(err.into());
+        }
+        Ok((op, header_payload, data_payload))
+    }
+
+    /// List entries inside an AFC directory; returns `Ok(None)` when the path does not exist or is unreadable.
+    pub fn read_dir(&mut self, path: &str) -> Result<Option<Vec<String>>, AppError> {
+        if path.contains('\0') {
+            return Ok(None);
+        }
+        let mut payload = Vec::with_capacity(path.len() + 1);
+        payload.extend_from_slice(path.as_bytes());
+        payload.push(0);
+        self.send_packet(AFC_OP_READ_DIR, &payload)?;
+        let (op, _hdr_payload, data_payload) = self.recv_packet()?;
+        match op {
+            AFC_OP_DATA => {
+                let entries = data_payload
+                    .split(|&b| b == 0)
+                    .filter_map(|s| std::str::from_utf8(s).ok())
+                    .filter(|s| !s.is_empty() && *s != "." && *s != "..")
+                    .map(str::to_owned)
+                    .collect();
+                Ok(Some(entries))
             }
-            Self::Tls(s) => {
-                s.write_all(&frame)?;
-                s.flush()?;
-                decode_lockdown_packet(s)
+            AFC_OP_STATUS => Ok(None),
+            _ => {
+                self.poison();
+                Err(AppError::new("E_IPHONE_PROTOCOL", "afc_unexpected_op"))
             }
         }
     }
+
+    fn close_handle(&mut self, handle: u64) {
+        if self
+            .send_packet(AFC_OP_FILE_CLOSE, &handle.to_le_bytes())
+            .is_ok()
+        {
+            let _ = self.recv_packet();
+        }
+    }
+
+    /// Stream an AFC file into `out`, enforcing a hard `max_bytes` cap and always closing the remote handle.
+    /// Returns `Ok(Some(bytes_written))` on complete read, `Ok(None)` if missing or larger than `max_bytes`.
+    pub fn read_file_to_writer<W: Write>(
+        &mut self,
+        path: &str,
+        max_bytes: u64,
+        out: &mut W,
+    ) -> Result<Option<u64>, AppError> {
+        if path.contains('\0') || max_bytes == 0 {
+            return Ok(None);
+        }
+        let mut open_payload = Vec::with_capacity(8 + path.len() + 1);
+        open_payload.extend_from_slice(&AFC_FOPEN_RDONLY.to_le_bytes());
+        open_payload.extend_from_slice(path.as_bytes());
+        open_payload.push(0);
+        self.send_packet(AFC_OP_FILE_OPEN, &open_payload)?;
+        let (open_op, open_hdr, _open_data) = self.recv_packet()?;
+        let handle = match open_op {
+            AFC_OP_FILE_OPEN_RES if open_hdr.len() >= 8 => {
+                u64::from_le_bytes(open_hdr[0..8].try_into().unwrap())
+            }
+            AFC_OP_STATUS => return Ok(None),
+            _ => {
+                self.poison();
+                return Err(AppError::new("E_IPHONE_PROTOCOL", "afc_open_unexpected_op"));
+            }
+        };
+
+        let mut total = 0u64;
+        let result = loop {
+            let remaining = max_bytes.saturating_sub(total).saturating_add(1);
+            let ask = remaining.min(AFC_READ_CHUNK_BYTES as u64);
+            let mut req = [0u8; 16];
+            req[0..8].copy_from_slice(&handle.to_le_bytes());
+            req[8..16].copy_from_slice(&ask.to_le_bytes());
+            self.send_packet(AFC_OP_FILE_READ, &req)?;
+            let (op, hdr_payload, data_payload) = self.recv_packet()?;
+            match op {
+                AFC_OP_DATA => {
+                    if data_payload.is_empty() {
+                        break Ok(Some(total));
+                    }
+                    total = total.saturating_add(data_payload.len() as u64);
+                    if total > max_bytes {
+                        break Ok(None);
+                    }
+                    if let Err(err) = out.write_all(&data_payload) {
+                        break Err(err.into());
+                    }
+                }
+                AFC_OP_STATUS => {
+                    let status = if hdr_payload.len() >= 8 {
+                        u64::from_le_bytes(hdr_payload[0..8].try_into().unwrap())
+                    } else {
+                        1
+                    };
+                    if status == 0 {
+                        break Ok(Some(total));
+                    }
+                    break Ok(None);
+                }
+                _ => {
+                    self.poison();
+                    return Err(AppError::new("E_IPHONE_PROTOCOL", "afc_read_unexpected_op"));
+                }
+            }
+        };
+
+        self.close_handle(handle);
+        result
+    }
+
+    pub fn read_file_bytes(
+        &mut self,
+        path: &str,
+        max_bytes: usize,
+    ) -> Result<Option<Vec<u8>>, AppError> {
+        let mut buf = Vec::new();
+        match self.read_file_to_writer(path, max_bytes as u64, &mut buf)? {
+            Some(_) => Ok(Some(buf)),
+            None => Ok(None),
+        }
+    }
+}
+
+const MAX_SPRINGBOARD_ICON_BYTES: usize = 2 * 1024 * 1024;
+
+/// Validate that `bytes` carries a standard PNG header within a safe icon size bound.
+pub fn is_valid_png_icon(bytes: &[u8]) -> bool {
+    bytes.len() >= 24
+        && bytes.len() <= MAX_SPRINGBOARD_ICON_BYTES
+        && bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+}
+
+/// Request a single app's home-screen icon PNG over an open `com.apple.springboardservices` stream.
+/// Returns `Ok(None)` when SpringBoard has no PNG for `bundle_id` or returns invalid bytes, and
+/// `Err(_)` on transport/protocol failure so callers can abandon the stream cleanly.
+pub fn fetch_springboard_icon_png(
+    stream: &mut LockdownServiceStream,
+    bundle_id: &str,
+) -> Result<Option<Vec<u8>>, AppError> {
+    let mut req = plist::Dictionary::new();
+    req.insert(
+        "command".into(),
+        plist::Value::String("getIconPNGData".into()),
+    );
+    req.insert(
+        "bundleId".into(),
+        plist::Value::String(bundle_id.to_owned()),
+    );
+    let resp = stream.rpc(&plist::Value::Dictionary(req))?;
+    let Some(data) = resp
+        .as_dictionary()
+        .and_then(|d| d.get("pngData"))
+        .and_then(|v| v.as_data())
+    else {
+        return Ok(None);
+    };
+    if !is_valid_png_icon(data) {
+        return Ok(None);
+    }
+    Ok(Some(data.to_vec()))
 }
 
 /// Authenticated TLS `lockdownd` session directly over `/var/run/usbmuxd` (zero subprocesses,
@@ -676,7 +961,7 @@ pub fn device_helper_args<'a>(udid: &'a str, network: bool, tail: &[&'a str]) ->
     args
 }
 
-fn run_command_with_timeout(
+pub(crate) fn run_command_with_timeout(
     mut cmd: Command,
     tool: &str,
     timeout: Duration,
@@ -967,6 +1252,221 @@ mod tests {
         );
         assert!(res.is_none());
         assert!(!session.is_alive());
+        handle.join().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn springboard_icon_rpc_validates_png_and_rejects_corrupt_payloads() {
+        let (client, mut server) = UnixStream::pair().unwrap();
+        let handle = std::thread::spawn(move || {
+            // 1) Valid PNG response
+            let req1 = decode_lockdown_packet(&mut server).unwrap();
+            assert_eq!(
+                req1.as_dictionary()
+                    .and_then(|d| d.get("command"))
+                    .and_then(|v| v.as_string()),
+                Some("getIconPNGData")
+            );
+            assert_eq!(
+                req1.as_dictionary()
+                    .and_then(|d| d.get("bundleId"))
+                    .and_then(|v| v.as_string()),
+                Some("com.tencent.xin")
+            );
+            let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+            png.extend_from_slice(&[0u8; 32]);
+            let mut ok_resp = plist::Dictionary::new();
+            ok_resp.insert("pngData".into(), plist::Value::Data(png));
+            server
+                .write_all(&encode_lockdown_packet(&plist::Value::Dictionary(ok_resp)).unwrap())
+                .unwrap();
+
+            // 2) Corrupt / non-PNG payload must return Ok(None)
+            let _ = decode_lockdown_packet(&mut server).unwrap();
+            let mut bad_resp = plist::Dictionary::new();
+            bad_resp.insert(
+                "pngData".into(),
+                plist::Value::Data(b"<html>not a png</html>".to_vec()),
+            );
+            server
+                .write_all(&encode_lockdown_packet(&plist::Value::Dictionary(bad_resp)).unwrap())
+                .unwrap();
+        });
+
+        let mut stream = LockdownServiceStream::Plain(client);
+        let first = fetch_springboard_icon_png(&mut stream, "com.tencent.xin").unwrap();
+        assert!(first.is_some());
+        assert!(is_valid_png_icon(first.as_deref().unwrap()));
+
+        let second = fetch_springboard_icon_png(&mut stream, "com.invalid.app").unwrap();
+        assert!(second.is_none());
+
+        handle.join().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn afc_client_reads_dir_and_files_over_stream_and_enforces_size_cap() {
+        fn send_afc(
+            stream: &mut UnixStream,
+            num: u64,
+            op: u64,
+            header_payload: &[u8],
+            data: &[u8],
+        ) {
+            let this_len = (AFC_HEADER_LEN + header_payload.len()) as u64;
+            let entire_len = this_len + data.len() as u64;
+            let mut buf = Vec::with_capacity(entire_len as usize);
+            buf.extend_from_slice(AFC_MAGIC);
+            buf.extend_from_slice(&entire_len.to_le_bytes());
+            buf.extend_from_slice(&this_len.to_le_bytes());
+            buf.extend_from_slice(&num.to_le_bytes());
+            buf.extend_from_slice(&op.to_le_bytes());
+            buf.extend_from_slice(header_payload);
+            buf.extend_from_slice(data);
+            stream.write_all(&buf).unwrap();
+            stream.flush().unwrap();
+        }
+        fn recv_afc(stream: &mut UnixStream) -> (u64, u64, Vec<u8>) {
+            let mut hdr = [0u8; AFC_HEADER_LEN];
+            stream.read_exact(&mut hdr).unwrap();
+            assert_eq!(&hdr[0..8], AFC_MAGIC);
+            let entire_len = u64::from_le_bytes(hdr[8..16].try_into().unwrap()) as usize;
+            let num = u64::from_le_bytes(hdr[24..32].try_into().unwrap());
+            let op = u64::from_le_bytes(hdr[32..40].try_into().unwrap());
+            let mut body = vec![0u8; entire_len - AFC_HEADER_LEN];
+            stream.read_exact(&mut body).unwrap();
+            (num, op, body)
+        }
+
+        let (client, mut server) = UnixStream::pair().unwrap();
+        let handle = std::thread::spawn(move || {
+            // 1) READ_DIR
+            let (n, op, body) = recv_afc(&mut server);
+            assert_eq!(op, AFC_OP_READ_DIR);
+            assert_eq!(body, b"/PhotoData/Thumbnails/V2/DCIM/100APPLE/IMG_1.PNG\0");
+            send_afc(&mut server, n, AFC_OP_DATA, &[], b".\x00..\x005005.JPG\x00");
+
+            // 2) FILE_OPEN + 2 chunks + EOF + FILE_CLOSE
+            let (n, op, _) = recv_afc(&mut server);
+            assert_eq!(op, AFC_OP_FILE_OPEN);
+            send_afc(
+                &mut server,
+                n,
+                AFC_OP_FILE_OPEN_RES,
+                &7u64.to_le_bytes(),
+                &[],
+            );
+
+            let (n, op, _) = recv_afc(&mut server);
+            assert_eq!(op, AFC_OP_FILE_READ);
+            send_afc(&mut server, n, AFC_OP_DATA, &[], b"hello ");
+
+            let (n, op, _) = recv_afc(&mut server);
+            assert_eq!(op, AFC_OP_FILE_READ);
+            send_afc(&mut server, n, AFC_OP_DATA, &[], b"world");
+
+            let (n, op, _) = recv_afc(&mut server);
+            assert_eq!(op, AFC_OP_FILE_READ);
+            send_afc(&mut server, n, AFC_OP_DATA, &[], &[]);
+
+            let (n, op, body) = recv_afc(&mut server);
+            assert_eq!(op, AFC_OP_FILE_CLOSE);
+            assert_eq!(u64::from_le_bytes(body[0..8].try_into().unwrap()), 7);
+            send_afc(&mut server, n, AFC_OP_STATUS, &0u64.to_le_bytes(), &[]);
+
+            // 3) Oversized file exceeds cap -> returns None and still closes handle cleanly
+            let (n, op, _) = recv_afc(&mut server);
+            assert_eq!(op, AFC_OP_FILE_OPEN);
+            send_afc(
+                &mut server,
+                n,
+                AFC_OP_FILE_OPEN_RES,
+                &9u64.to_le_bytes(),
+                &[],
+            );
+
+            let (n, op, _) = recv_afc(&mut server);
+            assert_eq!(op, AFC_OP_FILE_READ);
+            send_afc(&mut server, n, AFC_OP_DATA, &[], &[0xAB; 32]);
+
+            let (n, op, body) = recv_afc(&mut server);
+            assert_eq!(op, AFC_OP_FILE_CLOSE);
+            assert_eq!(u64::from_le_bytes(body[0..8].try_into().unwrap()), 9);
+            send_afc(&mut server, n, AFC_OP_STATUS, &0u64.to_le_bytes(), &[]);
+        });
+
+        let mut afc = AfcClient::new(LockdownServiceStream::Plain(client));
+        let entries = afc
+            .read_dir("/PhotoData/Thumbnails/V2/DCIM/100APPLE/IMG_1.PNG")
+            .unwrap()
+            .unwrap();
+        assert_eq!(entries, vec!["5005.JPG"]);
+
+        let bytes = afc
+            .read_file_bytes("/DCIM/100APPLE/IMG_1.PNG", 1024)
+            .unwrap();
+        assert_eq!(bytes.as_deref(), Some(b"hello world".as_slice()));
+
+        let capped = afc.read_file_bytes("/DCIM/100APPLE/BIG.PNG", 16).unwrap();
+        assert!(capped.is_none());
+        assert!(afc.is_alive());
+
+        handle.join().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn afc_client_separates_header_and_data_and_poisons_on_packet_num_mismatch() {
+        fn send_afc(
+            stream: &mut UnixStream,
+            num: u64,
+            op: u64,
+            header_payload: &[u8],
+            data: &[u8],
+        ) {
+            let this_len = (AFC_HEADER_LEN + header_payload.len()) as u64;
+            let entire_len = this_len + data.len() as u64;
+            let mut buf = Vec::with_capacity(entire_len as usize);
+            buf.extend_from_slice(AFC_MAGIC);
+            buf.extend_from_slice(&entire_len.to_le_bytes());
+            buf.extend_from_slice(&this_len.to_le_bytes());
+            buf.extend_from_slice(&num.to_le_bytes());
+            buf.extend_from_slice(&op.to_le_bytes());
+            buf.extend_from_slice(header_payload);
+            buf.extend_from_slice(data);
+            stream.write_all(&buf).unwrap();
+            stream.flush().unwrap();
+        }
+        fn recv_afc(stream: &mut UnixStream) -> u64 {
+            let mut hdr = [0u8; AFC_HEADER_LEN];
+            stream.read_exact(&mut hdr).unwrap();
+            let entire_len = u64::from_le_bytes(hdr[8..16].try_into().unwrap()) as usize;
+            let num = u64::from_le_bytes(hdr[24..32].try_into().unwrap());
+            let mut body = vec![0u8; entire_len - AFC_HEADER_LEN];
+            stream.read_exact(&mut body).unwrap();
+            num
+        }
+
+        let (client, mut server) = UnixStream::pair().unwrap();
+        let handle = std::thread::spawn(move || {
+            // 1) AFC_OP_DATA with non-empty header_payload must NOT leak into data_payload.
+            let n = recv_afc(&mut server);
+            send_afc(&mut server, n, AFC_OP_DATA, b"hdr-meta", b"only.jpg\x00");
+
+            // 2) Wrong packet_num must trigger afc_packet_num_mismatch and poison stream.
+            let n = recv_afc(&mut server);
+            send_afc(&mut server, n + 99, AFC_OP_DATA, &[], b"late.jpg\x00");
+        });
+
+        let mut afc = AfcClient::new(LockdownServiceStream::Plain(client));
+        let entries = afc.read_dir("/DCIM").unwrap().unwrap();
+        assert_eq!(entries, vec!["only.jpg"]);
+
+        let err = afc.read_dir("/DCIM").unwrap_err();
+        assert_eq!(err.message, "afc_packet_num_mismatch");
+        assert!(!afc.is_alive());
         handle.join().unwrap();
     }
 }

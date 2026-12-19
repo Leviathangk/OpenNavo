@@ -44,3 +44,19 @@ export async function pickListFile(): Promise<string | null> {
   const selected = await open({ multiple: false, directory: false });
   return typeof selected === 'string' ? selected : null;
 }
+
+/** Choose a single file filtered by extensions (e.g. .ipa or audio files); return null on cancel. */
+export async function pickFileByExtensions(
+  name: string,
+  extensions: string[],
+  browserFallback: string
+): Promise<string | null> {
+  if (!isTauri()) return browserFallback;
+  const { open } = await import('@tauri-apps/plugin-dialog');
+  const selected = await open({
+    multiple: false,
+    directory: false,
+    filters: [{ name, extensions }]
+  });
+  return typeof selected === 'string' ? selected : null;
+}

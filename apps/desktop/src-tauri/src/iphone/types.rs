@@ -318,6 +318,24 @@ pub struct IphonePhotoItem {
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct IphonePhotoThumbRequest {
+    pub remote_path: String,
+    pub filename: String,
+    pub kind: IphonePhotoKind,
+    pub size_bytes: u64,
+    pub captured_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct IphonePhotoPreviewResult {
+    /// `"image"` or `"video"`
+    pub media_kind: String,
+    pub local_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct IphonePhotoArchiveSummary {
     pub dest_dir: String,
     pub total_count: u64,
@@ -486,6 +504,8 @@ pub struct IphoneAppItem {
     pub data_bytes: u64,
     pub file_sharing: bool,
     pub in_app_cache_hint: Option<String>,
+    #[serde(default)]
+    pub icon_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type, PartialEq)]

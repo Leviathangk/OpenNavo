@@ -3554,9 +3554,9 @@
       "cancel": "Annulla",
       "close": "Chiudi",
       "loading": "Lettura informazioni del dispositivo…",
+      "notProbed": "Non rilevato",
       "iosVersion": "iOS {version}",
       "percentValue": "{value}%",
-      "notProbed": "Non rilevato",
       "loadFailedTitle": "Impossibile caricare i dettagli del dispositivo",
       "loadFailedDescription": "La connessione con il dispositivo si è interrotta o non ha risposto. Riprova o passa alla modalità backup offline."
     },
@@ -3588,6 +3588,7 @@
       "apps": "App e file"
     },
     "banners": {
+      "usb2Pill": "Cavo USB 2.0 lento",
       "usb2Slow": "Questo cavo sta operando in USB 2.0 (480 Mbps). {model} supporta USB 3 (10 Gbps): passare a un cavo ad alta velocità velocizza notevolmente i backup e il trasferimento di video 4K.",
       "offlineMode": "Modalità backup offline: puoi esplorare gli snapshot ed esportare i messaggi liberamente. Stato in tempo reale, pulizia e archiviazione foto richiedono un dispositivo collegato.",
       "returnToDevice": "Torna al dispositivo collegato"
@@ -3596,6 +3597,14 @@
       "title": "Autorizza questo Mac su {device}",
       "description": "Sblocca iPhone, tocca “Autorizza” nell’avviso, inserisci il codice di sblocco e poi fai clic sul pulsante qui sotto per riconnetterti.",
       "retry": "Autorizzato, riconnetti"
+    },
+    "passcodeLocked": {
+      "title": "Sblocca «{device}» per continuare",
+      "description": "Inserisci il codice sull’iPhone, quindi fai clic su Aggiorna per accedere ai dati del dispositivo e ai backup."
+    },
+    "disconnected": {
+      "title": "«{device}» è disconnesso",
+      "description": "Ricollega il cavo USB o verifica la sincronizzazione Wi-Fi sulla stessa rete, oppure passa alla modalità backup offline per sfogliare gli snapshot esistenti."
     },
     "empty": {
       "title": "Nessun iPhone o backup locale rilevato",
@@ -3613,7 +3622,11 @@
       "batteryUnavailable": "Collega il dispositivo per leggere la capacità reale della batteria",
       "batteryPowerTemp": "{watts} W · {temp} °C",
       "batteryLevelOnly": "Livello carica {level}%",
+      "batteryCharging": "In carica",
+      "batteryOnBattery": "A batteria",
+      "batteryLastRecorded": "Ultimo rilevamento: {time}",
       "recordToday": "Registra oggi",
+      "batteryRecordUnavailable": "I dati dettagliati su cicli e capacità della batteria non sono disponibili su questa connessione",
       "backupCardTitle": "Ultimo backup crittografato",
       "repoOnline": "Disco collegato",
       "repoOffline": "Disco non montato",
@@ -3622,6 +3635,7 @@
       "backupNow": "Backup incrementale",
       "storageBreakdownTitle": "Distribuzione spazio",
       "storageBreakdownHint": "Letto in tempo reale dal dispositivo; i Dati di sistema sono mostrati solo a titolo indicativo",
+      "storageNotProbed": "Spazio non ancora rilevato; tieni sbloccato il dispositivo e riprova",
       "systemDataChip": "Dati di sistema {size}",
       "storageKeys": {
         "photos": "Foto e video",
@@ -3642,7 +3656,9 @@
         "readOnlyBadge": "Verifica in sola lettura",
         "noneFound": "Nessuna anomalia rilevata",
         "matchedCount": "Corrispondenze trovate: {count}",
+        "enabled": "Attivato",
         "offOrNeutral": "Disattivata / Normale",
+        "notProbed": "Non rilevato",
         "stix2Neutral": "Nessuna corrispondenza · non garantisce l’assenza di minacce",
         "basedOnBackup": "dal backup ({time})",
         "footerNote": "iOS richiede di rimuovere profili e certificati attendibili direttamente su iPhone (Impostazioni → Generali → VPN e gestione dispositivi). Configura la sincronizzazione Wi-Fi nelle impostazioni generali dell’iPhone in Finder di macOS.",
@@ -3663,12 +3679,8 @@
             "title": "Verifica locale indicatori STIX2",
             "hint": "Scansione offline dell’ultimo backup rispetto a indicatori pubblici; l’assenza di corrispondenze non garantisce che il dispositivo sia pulito"
           }
-        },
-        "notProbed": "Non rilevato",
-        "enabled": "Attivato"
-      },
-      "storageNotProbed": "Spazio del dispositivo non ancora rilevato (richiede lettura attiva tramite ideviceinfo)",
-      "batteryRecordUnavailable": "I dati dettagliati su cicli e capacità della batteria non sono disponibili su questa connessione"
+        }
+      }
     },
     "cleanup": {
       "summary": {
@@ -3684,18 +3696,35 @@
         "title": "Foto di iCloud è attivo",
         "body": "Quando Foto di iCloud è attivo, Apple impedisce agli strumenti su Mac di eliminare le foto via USB. I contenuti multimediali vengono archiviati con verifica SHA-256 e un elenco di eliminazione per il telefono. Consiglio: attiva “Ottimizza spazio iPhone” in Impostazioni → Foto su iOS."
       },
+      "icloudInlineNote": "Solo archiviazione con verifica SHA-256 ed elenco di eliminazione; gli originali restano intatti",
+      "icloudUnknownBanner": "Impossibile verificare lo stato di Foto di iCloud; per sicurezza i file multimediali vengono solo archiviati e verificati senza eliminare gli originali su iPhone.",
       "boundaryNotice": "Limiti tecnici: la sandbox di iOS consente al Mac solo di copiare/archiviare i log di arresto anomalo e pulire i documenti con Condivisione file. Cache private e Dati di sistema non possono essere eliminati via USB.",
+      "boundaryShort": "La sandbox iOS consente solo di archiviare i log di arresto e gestire i file condivisi",
+      "boundaryTrigger": "Limiti iOS",
+      "boundaryModalTitle": "Limiti della pulizia iOS",
+      "itemCount": "{count} elementi",
+      "logGroupTitle": "{name} ({count} log)",
+      "logGroupedHint": "Raggruppati in {groups} processi ({total} file originali)",
+      "expandRawLogs": "Mostra tutti i {count} file originali",
+      "collapseRawLogs": "Raggruppa per processo",
+      "sandboxUnavailableReason": "La pulizia sicura con backup preventivo per i file condivisi non è ancora attiva",
+      "mediaTopHint": "Primi 30 elementi più grandi ({count} da archiviare)",
+      "openPhotosButton": "Sfoglia in Foto",
       "resultBanner": {
         "summary": "Liberati {released} sul dispositivo e copiati/archiviati {archived} sul Mac.",
+        "archivedOnly": "Copiati/archiviati in sicurezza {archived} sul Mac (spazio del dispositivo invariato).",
+        "nothingChanged": "Non è stato liberato spazio sul dispositivo né sono stati archiviati nuovi file.",
         "recoveryPath": "Cartella di ripristino sandbox (conservata per 30 giorni): {path}",
         "withChecklist": "Elenco di eliminazione per il telefono salvato in: {path}",
-        "errorsHeading": "{count} elementi non sono stati completati:",
-        "archivedOnly": "Copiati/archiviati in sicurezza {archived} sul Mac (spazio del dispositivo invariato).",
-        "nothingChanged": "Non è stato liberato spazio sul dispositivo né sono stati archiviati nuovi file."
+        "errorsHeading": "{count} elementi non sono stati completati:"
       },
       "undo30Days": "Copia prima nel ripristino · annullabile entro 30 giorni",
       "inAppPath": "Pulisci nell’app: {path}",
       "categoryEmpty": "Nessun elemento da elaborare in questa categoria al momento.",
+      "notScannedBadge": "Non ancora scansionato",
+      "notScannedHint": "I log di crash vengono saltati all’avvio per evitare copie USB; fai clic su «Riscansiona» per rilevarli su richiesta.",
+      "unavailableBadge": "Non disponibile",
+      "unavailableHint": "Impossibile analizzare questa categoria al momento: {reason}",
       "risks": {
         "safe_direct": "Sicuro (consigliato)",
         "undoable": "Backup prima della rimozione (deselezionata)",
@@ -3710,7 +3739,7 @@
       "categories": {
         "logs": {
           "title": "Log di diagnostica e arresti anomali",
-          "description": "Copia i log di crash .ips e Jetsam nella cartella di ripristino del Mac con idevicecrashreport -k (solo copia/archivio; non conteggiato come spazio liberato sul dispositivo). Solo questa voce è selezionata per impostazione predefinita."
+          "description": "Copia i log .ips e Jetsam nella cartella di ripristino del Mac (solo archivio, non libera spazio sul dispositivo). Selezionato per impostazione predefinita."
         },
         "sandbox": {
           "title": "File di grandi dimensioni in Condivisione file",
@@ -3727,6 +3756,7 @@
       },
       "systemData": {
         "title": "“Dati di sistema” occupa {size}",
+        "titleUnknown": "Spazio «Dati di sistema» non rilevato",
         "highRiskBadge": "Alto rischio · Sperimentale",
         "excludedBadge": "Escluso dal totale liberabile",
         "description": "I “Dati di sistema” non possono essere svuotati con un clic e non è garantita alcuna riduzione in GB. Valuta la procedura di backup, inizializzazione e ripristino solo dopo aver verificato un backup crittografato completo.",
@@ -3756,26 +3786,21 @@
             "title": "Verifica i dati delle app ripristinate e lo spazio libero",
             "body": "iOS ricostruisce l’indice nelle 24 ore successive; la riduzione effettiva dello spazio varia in base alla versione di iOS e al tipo di cache."
           }
-        },
-        "titleUnknown": "Spazio «Dati di sistema» non rilevato"
+        }
       },
       "footer": {
         "selected": "Categorie selezionate: {count} ({size})",
         "note": "Liberazione diretta sul dispositivo {direct} · Copiati/archiviati sul Mac {archive}",
         "nothing": "Seleziona almeno una categoria di pulizia o archiviazione",
-        "execute": "Esegui selezione ({size})"
+        "execute": "Esegui selezione ({size})",
+        "executeArchive": "Archivia su Mac ({size})"
       },
       "confirm": {
         "title": "Eseguire le azioni di pulizia su iPhone?",
         "bodySafe": "Verranno copiati solo i log di crash o archiviati i file multimediali selezionati sul disco. Nessuna foto personale o app verrà eliminata.",
         "bodyWithSandbox": "Include file personali di Condivisione file: OpenNavo li copierà e verificherà prima in {recoveryDir} prima di rimuoverli dal dispositivo (ripristinabili entro 30 giorni).",
         "confirmButton": "Conferma ed esegui"
-      },
-      "icloudUnknownBanner": "Impossibile verificare lo stato di Foto di iCloud; per sicurezza i file multimediali vengono solo archiviati e verificati senza eliminare gli originali su iPhone.",
-      "unavailableBadge": "Non disponibile",
-      "unavailableHint": "Impossibile analizzare questa categoria al momento: {reason}",
-      "notScannedBadge": "Non ancora scansionato",
-      "notScannedHint": "I log di crash vengono saltati all’avvio per evitare copie USB; fai clic su «Riscansiona» per rilevarli su richiesta."
+      }
     },
     "backups": {
       "defaultRepo": "Archivio backup esterno",
@@ -3798,20 +3823,41 @@
       "locked": "Password richiesta",
       "unlocked": "Sbloccato",
       "verified": "Verificato",
-      "explorerTitle": "{device} · Esplorazione domini Manifest.db",
-      "explorerFallback": "Esplorazione domini Manifest.db",
+      "explorerTitle": "{device} · Esplora backup",
+      "explorerFallback": "Esplora backup",
       "verifySha256": "Verifica integrità (SHA-1)",
       "searchPlaceholder": "Cerca domini o percorsi (es. sms.db, WhatsApp)",
       "passcodePlaceholder": "Password del backup crittografato (se bloccato)",
       "unlockAction": "Sblocca",
       "verifySummary": "Verificati {checked} file: {missing} mancanti, {corrupted} danneggiati ({time})",
+      "verifySummaryPartial": "{checked} file controllati ({digest} verificati via SHA-1, {sizeOnly} solo dimensione, {unverifiable} senza digest, {time}) — integrità completa non confermata",
       "fileCount": "{count} file",
       "extract": "Estrai",
+      "lockedDomainsTitle": "Inserisci la password per sbloccare questo backup",
+      "lockedDomainsBody": "Inserisci la password sopra e fai clic su Sblocca per esplorare ed estrarre i domini in sola lettura.",
+      "domainNames": {
+        "cameraRoll": "Rullino · Foto e video",
+        "home": "Messaggi, chiamate e dati principali",
+        "media": "Media locali e memo vocali",
+        "system": "Preferenze di sistema"
+      },
+      "domainKinds": {
+        "photos": "Foto e media",
+        "messages_and_system": "Messaggi e sistema",
+        "whatsapp": "Messaggistica",
+        "app": "Dati app",
+        "system": "Sistema"
+      },
+      "knownApps": {
+        "wechat": "WeChat",
+        "xiaohongshu": "Xiaohongshu",
+        "bilibili": "Bilibili",
+        "douyin": "Douyin"
+      },
       "noDomainsTitle": "Nessun dominio di backup corrispondente",
       "noDomainsBody": "Prova con un’altra parola chiave oppure inserisci la password del backup crittografato per sbloccarlo.",
       "emptyTitle": "Nessuno snapshot di backup",
-      "emptyBody": "Collega il tuo iPhone per salvare i backup crittografati direttamente su un disco esterno invece di riempire il Mac.",
-      "verifySummaryPartial": "{checked} file controllati ({digest} verificati via SHA-1, {sizeOnly} solo dimensione, {unverifiable} senza digest, {time}) — integrità completa non confermata"
+      "emptyBody": "Collega il tuo iPhone per salvare i backup crittografati direttamente su un disco esterno invece di riempire il Mac."
     },
     "photos": {
       "archiveSummaryTitle": "Archivio fotografico incrementale su disco esterno",
@@ -3830,10 +3876,10 @@
       "filters": {
         "all": "Tutti",
         "unarchived": "Non archiviati",
+        "video": "Video",
         "pro_raw": "ProRAW",
         "live_photo": "Live Photo",
-        "icloud_only": "Solo su iCloud",
-        "video": "Video"
+        "icloud_only": "Solo su iCloud"
       },
       "status": {
         "archived": "Archiviato",
@@ -3843,24 +3889,37 @@
       "kinds": {
         "photo": "Foto",
         "live_photo": "Live Photo",
+        "video": "Video",
         "pro_raw": "ProRAW",
-        "screenshot": "Istantanea",
-        "video": "Video"
+        "screenshot": "Istantanea"
       },
       "icloudOnlyTooltip": "Su questo iPhone è presente solo un segnaposto cloud da 0 KB. Scarica prima l’originale nell’app Foto su iOS.",
       "zeroKbGuard": "0 KB (solo iCloud)",
+      "loadingThumb": "Caricamento anteprima…",
+      "loadingPreview": "Caricamento foto HD / video dal dispositivo…",
+      "previewAction": "Anteprima di {name}",
+      "previewUnavailable": "Anteprima non disponibile per questo elemento (video grandi o segnaposto iCloud sono visibili dopo l’archiviazione)",
+      "previewVideoUnavailable": "Impossibile caricare il video dal dispositivo. Mantienilo connesso o archivalo su Mac per riprodurlo.",
+      "previewVideoTooLarge": "Questo video supera i 500 MB per la riproduzione diretta. Archivialo su Mac per guardarlo.",
+      "previewImageTooLarge": "Questa immagine supera gli 80 MB per l’anteprima HD. Archiviala su Mac per visualizzare l’originale.",
+      "prevItem": "Precedente",
+      "nextItem": "Successivo",
+      "archiveSingle": "Archivia questo elemento",
+      "emptyFilterTitle": "Nessuna foto o video per questo filtro",
+      "loadMore": "Carica altri ({remaining} rimanenti)",
+      "loadFailedTitle": "Impossibile leggere le foto del dispositivo",
+      "retryLoad": "Riprova",
       "footer": {
         "selected": "Elementi selezionati: {count} ({size})",
         "allUnarchived": "Nuovi elementi pronti per l’archiviazione: {count} ({size})",
         "archiveOnlyHint": "Solo archiviazione e verifica SHA-256; non elimina mai le foto su iPhone",
         "archiveSelected": "Archivia selezionati",
         "archiveAllNew": "Archivia tutti i nuovi"
-      },
-      "loadFailedTitle": "Impossibile leggere le foto del dispositivo",
-      "retryLoad": "Riprova"
+      }
     },
     "messages": {
       "backupSourceBanner": "Origine dati: gli elementi qui sotto provengono in sola lettura dallo snapshot di backup del {date} ({time}), non in tempo reale dal dispositivo.",
+      "backupSourceCompact": "Snapshot locale · {time}",
       "backupAndRefresh": "Esegui backup e aggiorna",
       "exportSuccess": "Esportati {count} record in {path}",
       "sources": {
@@ -3896,16 +3955,16 @@
       "unlockTitle": "Istantanea crittografata “{device}”",
       "unlockBody": "Inserisci la password del backup per leggere localmente iMessage, WhatsApp, chiamate e note. La password rimane solo in memoria per questa sessione.",
       "unlockAction": "Sblocca e carica",
+      "threadLoadFailed": "Impossibile caricare i messaggi della conversazione",
+      "sourceReadFailedTitle": "Impossibile leggere questa sorgente del backup (database o file WAL mancante o illeggibile)",
+      "sourceErrorCount": "Errore",
       "pdfModal": {
         "title": "Esporta conversazione in PDF locale",
         "honestNote": "Nota: il PDF generato include nome del dispositivo, data e ora del backup e digest SHA-256 del file sorgente per archivio personale. Riflette esclusivamente lo snapshot di backup e non costituisce certificazione forense.",
         "metaLine": "Messaggi nella conversazione: {count} · Data backup {date}",
         "includeHeader": "Includi origine del backup e digest SHA-256 nell’intestazione",
         "confirmExport": "Genera PDF"
-      },
-      "threadLoadFailed": "Impossibile caricare i messaggi della conversazione",
-      "sourceReadFailedTitle": "Impossibile leggere questa sorgente del backup (database o file WAL mancante o illeggibile)",
-      "sourceErrorCount": "Errore"
+      }
     },
     "apps": {
       "subTabs": {
@@ -3914,6 +3973,22 @@
         "ringtone": "Studio suonerie (sperimentale)"
       },
       "noReinstallNotice": "La firma del codice Apple impedisce agli strumenti su Mac di reinstallare le app dell’App Store. Conferma prima di disinstallare (per scaricarle di nuovo dovrai usare l’App Store su iPhone); usa Backup per estrarre i dati dell’app in sola lettura.",
+      "searchPlaceholder": "Cerca nome app o Bundle ID",
+      "appCount": "{count} app",
+      "sortLabel": "Ordina app",
+      "sortBySize": "Per dimensione",
+      "sortByName": "Per nome",
+      "noSearchMatch": "Nessuna app corrispondente",
+      "chooseFile": "Scegli file",
+      "cacheHints": {
+        "wechat": "WeChat → Io → Impostazioni → Generali → Archiviazione → Cache",
+        "xiaohongshu": "Xiaohongshu → Io → Impostazioni → Generali → Svuota cache",
+        "bilibili": "Bilibili → Mio → Cache offline / Impostazioni → Svuota cache",
+        "douyin": "Douyin → Io → Menu → Impostazioni → Svuota cache",
+        "telegram": "Telegram → Impostazioni → Dati e archivio → Utilizzo archivio",
+        "spotify": "Spotify → Impostazioni → Archiviazione → Cancella cache",
+        "instagram": "Instagram → Profilo → Impostazioni → Archiviazione"
+      },
       "fileSharingBadge": "Condivisione file",
       "cacheHint": "Pulisci nell’app: {hint}",
       "binarySize": "Binario app {size}",
@@ -3938,7 +4013,7 @@
       "files": {
         "appsHeader": "App con Condivisione file",
         "noSharedApps": "Nessuna app con Condivisione file trovata su questo dispositivo",
-        "containerHeader": "Cartella condivisa Documents (house_arrest)",
+        "containerHeader": "Cartella condivisa Documents",
         "emptyContainer": "La cartella condivisa di questa app è vuota",
         "loadFailedTitle": "Impossibile caricare la cartella condivisa"
       },
@@ -3951,7 +4026,7 @@
         "buildAction": "Crea suoneria .m4r",
         "waveformLabel": "Anteprima ritaglio",
         "maxDuration": "Max 30 s",
-        "afconvertNote": "Usa localmente /usr/bin/afconvert di macOS per codificare in AAC, completamente offline senza caricamenti esterni.",
+        "afconvertNote": "Codifica AAC localmente usando gli strumenti audio integrati di macOS senza caricamenti.",
         "resultTitle": "Suoneria creata: {name}",
         "garagebandFallback": "La scrittura diretta delle suonerie non è disponibile su questa versione di iOS: il file .m4r è stato salvato in locale nel percorso sopra indicato. Invialo a iPhone con AirDrop ed esportalo come suoneria tramite GarageBand."
       }
@@ -3992,22 +4067,14 @@
       "cleanupCompleted": "Pulizia di iPhone completata",
       "cleanupPartial": "Pulizia iPhone completata con errori",
       "verifyPassed": "Verifica integrità del backup (SHA-1) completata",
+      "verifyUnverifiable": "Digest del manifest incompleti; impossibile confermare l’integrità",
       "verifyIssues": "La verifica del backup ha rilevato file mancanti o danneggiati",
       "domainExtracted": "Estratti {count} file di backup in sola lettura",
       "photosArchived": "Archiviazione incrementale completata: {count} foto/video",
       "photosPartial": "{exported} elementi archiviati, {failed} non riusciti",
       "messagesExported": "Esportazione conversazioni completata",
       "appUninstalled": "App disinstallata dal dispositivo",
-      "ringtoneBuilt": "File suoneria .m4r creato",
-      "verifyUnverifiable": "Digest del manifest incompleti; impossibile confermare l’integrità"
-    },
-    "passcodeLocked": {
-      "title": "Sblocca «{device}» per continuare",
-      "description": "Inserisci il codice sull’iPhone, quindi fai clic su Aggiorna per accedere ai dati del dispositivo e ai backup."
-    },
-    "disconnected": {
-      "title": "«{device}» è disconnesso",
-      "description": "Ricollega il cavo USB o verifica la sincronizzazione Wi-Fi sulla stessa rete, oppure passa alla modalità backup offline per sfogliare gli snapshot esistenti."
+      "ringtoneBuilt": "File suoneria .m4r creato"
     },
     "errors": {
       "toolMissing": "Strumento locale richiesto mancante ({tool}). Installa prima le utilità libimobiledevice",

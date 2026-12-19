@@ -34,6 +34,14 @@ const batteryLevel = computed<number | null>(
   () => props.overview.battery?.currentPercent ?? props.overview.device.batteryPercent ?? null
 );
 
+const isCharging = computed<boolean>(() =>
+  Boolean(props.overview.battery?.isCharging ?? props.overview.device.isCharging)
+);
+
+const latestRecordedPoint = computed(
+  () => props.overview.batteryHistory[props.overview.batteryHistory.length - 1] ?? null
+);
+
 const storageItems = computed<OnStackItem[]>(() =>
   props.overview.storage.map(item => ({
     key: item.key,
@@ -140,9 +148,9 @@ function postureBadge(id: string, state: IphonePostureState, count: number): str
         <div class="flex items-start justify-between gap-8px">
           <div class="text-12px text-ink-tertiary">{{ t('iphone.overview.batteryCardTitle') }}</div>
           <OnIcon
-            :name="(overview.battery?.isCharging ?? overview.device.isCharging) ? 'battery-charging' : 'battery'"
+            :name="isCharging ? 'battery-charging' : 'battery'"
             :size="15"
-            class="text-status-success"
+            :class="isCharging ? 'text-status-success' : 'text-ink-tertiary'"
           />
         </div>
         <div class="mt-8px flex items-baseline gap-8px">
@@ -182,9 +190,9 @@ function postureBadge(id: string, state: IphonePostureState, count: number): str
                   : t('iphone.common.notProbed')
             }}
           </span>
-          <OnButton variant="ghost" size="xs" :disabled="busy || !overview.battery" @click="emit('recordBattery')">
-            {{ t('iphone.overview.recordToday') }}
-          </OnButton>
+          <OnChip v-if="batteryLevel != null" size="sm" :tone="isCharging ? 'success' : 'neutral'">
+            {{ isCharging ? t('iphone.overview.batteryCharging') : t('iphone.overview.batteryOnBattery') }}
+          </OnChip>
         </div>
       </OnCard>
 
@@ -218,7 +226,7 @@ function postureBadge(id: string, state: IphonePostureState, count: number): str
       </OnCard>
     </div>
 
-    <!-- Storage breakdown + Battery history -->
+    <!-- Storage breakdown + Battery history (single source of truth for recording readings) -->
     <div class="grid grid-cols-2 gap-16px max-[960px]:grid-cols-1">
       <OnCard>
         <div class="mb-12px flex items-center justify-between gap-8px">
@@ -305,15 +313,14 @@ function postureBadge(id: string, state: IphonePostureState, count: number): str
           <span>{{
             t('iphone.overview.batteryChipModel', { chip: overview.device.chip, ios: overview.device.iosVersion })
           }}</span>
-          <span v-if="overview.battery">
+          <span v-if="!overview.battery">{{ t('iphone.overview.batteryRecordUnavailable') }}</span>
+          <span v-else-if="latestRecordedPoint">
             {{
-              t('iphone.overview.batteryDesignNote', {
-                nominal: overview.battery.nominalMah,
-                design: overview.battery.designMah
+              t('iphone.overview.batteryLastRecorded', {
+                time: formatRelativeTime(latestRecordedPoint.recordedAt * 1000, { locale: appLocale })
               })
             }}
           </span>
-          <span v-else>{{ t('iphone.overview.batteryRecordUnavailable') }}</span>
         </div>
       </OnCard>
     </div>

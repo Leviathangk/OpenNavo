@@ -199,6 +199,28 @@ pub async fn iphone_photos_export(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn iphone_photo_thumbnails(
+    state: State<'_, Arc<Service>>,
+    udid: String,
+    items: Vec<IphonePhotoThumbRequest>,
+) -> Result<std::collections::BTreeMap<String, String>, AppError> {
+    let service = state.inner().clone();
+    crate::blocking(move || service.photo_thumbnails(&udid, &items)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn iphone_photo_preview(
+    state: State<'_, Arc<Service>>,
+    udid: String,
+    item: IphonePhotoThumbRequest,
+) -> Result<IphonePhotoPreviewResult, AppError> {
+    let service = state.inner().clone();
+    crate::blocking(move || service.photo_preview(&udid, &item)).await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn iphone_messages_overview(
     state: State<'_, Arc<Service>>,
     snapshot_id: String,

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { OnButton, OnCard, OnChip, OnEmpty, OnIcon, OnMenu, OnPageHeader, OnProgressMeter, OnTabs } from '@opennavo/ui';
@@ -39,6 +39,26 @@ function iphoneErrorText(err: unknown): string {
 
 const busy = ref(false);
 const devDrawerOpen = ref(false);
+const usbTipOpen = ref(false);
+const usbTipRef = ref<HTMLElement | null>(null);
+
+watch([() => store.activeDevice?.udid, () => store.mode], () => {
+  usbTipOpen.value = false;
+});
+
+function onDocumentPointerDown(event: MouseEvent) {
+  if (!usbTipOpen.value) return;
+  const root = usbTipRef.value;
+  if (root && event.target instanceof Node && !root.contains(event.target)) {
+    usbTipOpen.value = false;
+  }
+}
+
+function onDocumentKeyDown(event: KeyboardEvent) {
+  if (usbTipOpen.value && event.key === 'Escape') {
+    usbTipOpen.value = false;
+  }
+}
 
 const activeTab = computed<IphoneTab>({
   get() {
@@ -333,6 +353,8 @@ watch(
 );
 
 onMounted(() => {
+  document.addEventListener('pointerdown', onDocumentPointerDown);
+  document.addEventListener('keydown', onDocumentKeyDown);
   const rootsChanged = store.hasRootSettingsChanged(
     settings.value?.iphoneBackupRoot ?? null,
     settings.value?.iphonePhotoExportDir ?? null
@@ -341,11 +363,50 @@ onMounted(() => {
     void store.refreshDevices();
   }
 });
+
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', onDocumentPointerDown);
+  document.removeEventListener('keydown', onDocumentKeyDown);
+});
 </script>
 
 <template>
   <div class="flex min-w-0 flex-col pb-24px">
-    <OnPageHeader :title="t('iphone.title')" :subtitle="subtitleText">
+    <OnPageHeader :title="t('iphone.title')">
+      <div class="mt-6px flex flex-wrap items-center gap-8px text-13.5px text-ink-secondary">
+        <span>{{ subtitleText }}</span>
+        <!-- Compact USB 2.0 slow-cable pill with on-demand detail popover (replaces full-width yellow banner) -->
+        <span
+          v-if="store.mode === 'device' && store.activeDevice?.usbSpeed === 'usb2_slow'"
+          ref="usbTipRef"
+          class="relative inline-flex"
+        >
+          <button
+            type="button"
+            class="inline-flex cursor-pointer items-center gap-5px rounded-full border border-solid border-status-warning-border bg-status-warning-subtle px-9px py-2px text-11.5px font-500 text-status-warning transition-opacity duration-fast hover:opacity-85 outline-none focus-visible:shadow-focus-ring"
+            :aria-expanded="usbTipOpen"
+            @click="usbTipOpen = !usbTipOpen"
+          >
+            <OnIcon name="usb" :size="12" />
+            <span>{{ t('iphone.banners.usb2Pill') }}</span>
+          </button>
+          <div
+            v-if="usbTipOpen"
+            role="status"
+            class="absolute left-0 top-[calc(100%+8px)] z-popover w-320px rounded-panel border border-solid border-line-default bg-surface-popover p-12px text-12px leading-[1.55] text-ink-secondary shadow-popover"
+          >
+            <p class="m-0 text-ink-primary">
+              {{ t('iphone.banners.usb2Slow', { model: store.activeDevice.modelName }) }}
+            </p>
+            <div class="mt-8px flex justify-end">
+              <OnButton variant="secondary" size="xs" @click="usbTipOpen = false">
+                {{ t('iphone.common.close') }}
+              </OnButton>
+            </div>
+          </div>
+        </span>
+      </div>
+
       <template #actions>
         <OnMenu :label="t('iphone.header.switchDevice')" :items="deviceMenuItems" @select="onDeviceMenuSelect">
           <template #trigger="{ attrs }">
@@ -371,6 +432,7 @@ onMounted(() => {
           size="sm"
           icon="square-terminal"
           icon-only
+          :title="t('iphone.devDrawer.title')"
           :aria-label="t('iphone.devDrawer.title')"
           @click="devDrawerOpen = true"
         />
@@ -387,18 +449,6 @@ onMounted(() => {
         <span class="truncate font-mono text-11.5px text-ink-tertiary">{{ store.progress.protocolCmd }}</span>
       </div>
       <OnProgressMeter :value="store.progress.percent" :label="store.progress.detail" />
-    </div>
-
-    <!-- USB 2.0 slow cable warning -->
-    <div
-      v-if="store.mode === 'device' && store.activeDevice?.usbSpeed === 'usb2_slow'"
-      class="mb-14px flex items-start gap-10px rounded-default border border-solid border-line-subtle bg-status-warning-subtle px-14px py-10px text-12.5px leading-[1.5] text-ink-primary"
-      role="status"
-    >
-      <OnIcon name="usb" :size="16" class="mt-2px shrink-0 text-status-warning" />
-      <span>
-        {{ t('iphone.banners.usb2Slow', { model: store.activeDevice.modelName }) }}
-      </span>
     </div>
 
     <!-- Top-level error banner (visible in all modes, never hidden behind non-empty devices/snapshots) -->
@@ -566,6 +616,7 @@ onMounted(() => {
       <IphoneCleanupTab
         v-else-if="activeTab === 'cleanup' && store.cleanupPlan"
         :plan="store.cleanupPlan"
+        :apps="store.apps"
         :last-result="store.lastCleanupResult"
         :busy="busy"
         @rescan="runBusy(() => store.rescanCleanup(true))"
@@ -580,6 +631,7 @@ onMounted(() => {
         :snapshots="store.snapshots"
         :selected-snapshot-id="store.selectedSnapshotId"
         :domains="store.domains"
+        :apps="store.apps"
         :last-verify="store.lastVerify"
         :locked="store.activeSnapshot ? store.isSnapshotLocked(store.activeSnapshot.id) : false"
         :default-encrypted="settings.value?.iphoneBackupEncrypted ?? true"

@@ -179,6 +179,8 @@ commands.allow = [
   "iphone_backup_extract",
   "iphone_photos_list",
   "iphone_photos_export",
+  "iphone_photo_thumbnails",
+  "iphone_photo_preview",
   "iphone_messages_overview",
   "iphone_messages_thread",
   "iphone_messages_export",
