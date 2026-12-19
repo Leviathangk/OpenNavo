@@ -3554,9 +3554,9 @@
       "cancel": "Cancelar",
       "close": "Cerrar",
       "loading": "Leyendo detalles del dispositivo…",
+      "notProbed": "Sin detectar",
       "iosVersion": "iOS {version}",
       "percentValue": "{value}%",
-      "notProbed": "Sin detectar",
       "loadFailedTitle": "No se pudieron cargar los detalles del dispositivo",
       "loadFailedDescription": "La conexión con el dispositivo se interrumpió o dejó de responder. Reintenta o cambia al modo de copia sin conexión."
     },
@@ -3588,6 +3588,7 @@
       "apps": "Apps y archivos"
     },
     "banners": {
+      "usb2Pill": "Cable USB 2.0 lento",
       "usb2Slow": "Este cable ha negociado USB 2.0 (480 Mbps). {model} admite USB 3 (10 Gbps); cambiar a un cable de alta velocidad acelera notablemente las copias de seguridad y la transferencia de vídeos 4K.",
       "offlineMode": "Modo de copia sin conexión: explora instantáneas y exporta mensajes libremente. El estado en tiempo real, la limpieza y el archivado de fotos requieren conectar el dispositivo.",
       "returnToDevice": "Volver al dispositivo conectado"
@@ -3596,6 +3597,14 @@
       "title": "Confía en este Mac desde {device}",
       "description": "Desbloquea tu iPhone, pulsa «Confiar» en el aviso, introduce tu código y haz clic en Reintentar más abajo.",
       "retry": "Ya confío, reconectar"
+    },
+    "passcodeLocked": {
+      "title": "Desbloquea «{device}» para continuar",
+      "description": "Introduce el código en tu iPhone y pulsa Actualizar para consultar la información del dispositivo y las copias."
+    },
+    "disconnected": {
+      "title": "«{device}» está desconectado",
+      "description": "Vuelve a conectar el cable USB o comprueba la sincronización por Wi-Fi en la misma red, o cambia al modo sin conexión para explorar tus instantáneas."
     },
     "empty": {
       "title": "No se ha encontrado ningún iPhone ni copias locales",
@@ -3613,7 +3622,11 @@
       "batteryUnavailable": "Conecta el dispositivo para consultar la capacidad real de la batería",
       "batteryPowerTemp": "{watts} W · {temp} °C",
       "batteryLevelOnly": "Nivel de carga {level}%",
+      "batteryCharging": "Cargando",
+      "batteryOnBattery": "Con batería",
+      "batteryLastRecorded": "Último registro: {time}",
       "recordToday": "Registrar lectura de hoy",
+      "batteryRecordUnavailable": "Los datos detallados de ciclos y capacidad de batería no están disponibles en esta conexión",
       "backupCardTitle": "Última copia cifrada",
       "repoOnline": "Unidad conectada",
       "repoOffline": "Unidad no montada",
@@ -3622,6 +3635,7 @@
       "backupNow": "Copia incremental",
       "storageBreakdownTitle": "Distribución del almacenamiento",
       "storageBreakdownHint": "Leído en tiempo real del dispositivo; «Datos del sistema» se muestra solo como referencia",
+      "storageNotProbed": "Almacenamiento aún no detectado; mantén el dispositivo desbloqueado y reintenta",
       "systemDataChip": "Datos del sistema {size}",
       "storageKeys": {
         "photos": "Fotos y vídeos",
@@ -3642,7 +3656,9 @@
         "readOnlyBadge": "Comprobación de solo lectura",
         "noneFound": "Sin anomalías detectadas",
         "matchedCount": "{count} coincidencias",
+        "enabled": "Activado",
         "offOrNeutral": "Desactivado / Normal",
+        "notProbed": "Sin detectar",
         "stix2Neutral": "Sin coincidencias · no garantiza ausencia de amenazas",
         "basedOnBackup": "según copia de {time}",
         "footerNote": "iOS exige eliminar perfiles y certificados de confianza directamente en el iPhone (Ajustes → General → VPN y gestión de dispositivos). Configura la sincronización Wi-Fi en los ajustes generales del iPhone en Finder de macOS.",
@@ -3663,12 +3679,8 @@
             "title": "Comprobación local de indicadores STIX2",
             "hint": "Análisis sin conexión frente a indicadores públicos en tu última copia; no hallar coincidencias no garantiza que el dispositivo esté limpio"
           }
-        },
-        "notProbed": "Sin detectar",
-        "enabled": "Activado"
-      },
-      "storageNotProbed": "Capacidad de almacenamiento aún no detectada (requiere lectura en vivo de ideviceinfo)",
-      "batteryRecordUnavailable": "Los datos detallados de ciclos y capacidad de batería no están disponibles en esta conexión"
+        }
+      }
     },
     "cleanup": {
       "summary": {
@@ -3684,18 +3696,35 @@
         "title": "Fotos en iCloud está activado",
         "body": "Apple impide que las herramientas USB del Mac borren fotos mientras Fotos en iCloud esté activado. El contenido multimedia se archiva con verificación SHA-256 y se genera una lista para borrarlo desde el teléfono. Consejo: activa «Optimizar almacenamiento del iPhone» en Ajustes → Fotos de iOS."
       },
+      "icloudInlineNote": "Solo archivado con verificación SHA-256 y lista de borrado; los originales se conservan",
+      "icloudUnknownBanner": "No se pudo comprobar el estado de Fotos en iCloud; por seguridad, el contenido multimedia solo se archiva y verifica sin borrar originales del iPhone.",
       "boundaryNotice": "Límites técnicos: el aislamiento de iOS solo permite al Mac copiar y archivar registros de fallos y limpiar documentos con Compartir archivos. Las cachés privadas y los Datos del sistema no se pueden borrar por USB.",
+      "boundaryShort": "El entorno aislado de iOS solo permite archivar registros de fallos y gestionar archivos compartidos",
+      "boundaryTrigger": "Límites de iOS",
+      "boundaryModalTitle": "Límites de limpieza en iOS",
+      "itemCount": "{count} elementos",
+      "logGroupTitle": "{name} ({count} registros)",
+      "logGroupedHint": "Agrupados en {groups} procesos ({total} archivos originales)",
+      "expandRawLogs": "Mostrar los {count} archivos originales",
+      "collapseRawLogs": "Agrupar por proceso",
+      "sandboxUnavailableReason": "La limpieza segura con copia previa para archivos compartidos aún no está habilitada",
+      "mediaTopHint": "Mostrando los 30 elementos más grandes ({count} pendientes de archivar)",
+      "openPhotosButton": "Explorar en Fotos",
       "resultBanner": {
         "summary": "Se liberaron {released} en el dispositivo y se copiaron/archivaron {archived} en el Mac.",
+        "archivedOnly": "Se copiaron/archivaron {archived} en el Mac de forma segura (sin modificar el espacio del dispositivo).",
+        "nothingChanged": "No se liberó espacio en el dispositivo ni se archivaron archivos nuevos.",
         "recoveryPath": "Carpeta de recuperación de archivos compartidos (30 días): {path}",
         "withChecklist": "Lista de eliminación para el teléfono guardada en: {path}",
-        "errorsHeading": "No se pudieron completar {count} elementos:",
-        "archivedOnly": "Se copiaron/archivaron {archived} en el Mac de forma segura (sin modificar el espacio del dispositivo).",
-        "nothingChanged": "No se liberó espacio en el dispositivo ni se archivaron archivos nuevos."
+        "errorsHeading": "No se pudieron completar {count} elementos:"
       },
       "undo30Days": "Copia previa en recuperación · 30 días para deshacer",
       "inAppPath": "Limpiar dentro de la app: {path}",
       "categoryEmpty": "No hay nada que procesar en esta categoría ahora mismo.",
+      "notScannedBadge": "Sin analizar aún",
+      "notScannedHint": "Los registros de fallos se omiten en el arranque para evitar transferencias USB; pulsa «Volver a analizar» para comprobarlos bajo demanda.",
+      "unavailableBadge": "No disponible",
+      "unavailableHint": "No se puede analizar esta categoría ahora: {reason}",
       "risks": {
         "safe_direct": "Seguro (recomendado)",
         "undoable": "Copia previa antes de limpiar (desmarcado por defecto)",
@@ -3710,7 +3739,7 @@
       "categories": {
         "logs": {
           "title": "Registros de fallos y diagnóstico del sistema",
-          "description": "Copia los registros de fallos .ips y Jetsam en la carpeta de recuperación del Mac con idevicecrashreport -k (solo copia/archivo; no se cuenta como espacio liberado en el dispositivo). Solo esta opción viene marcada por defecto."
+          "description": "Copia los registros de fallos .ips y Jetsam a la carpeta de recuperación del Mac (solo archivo, no libera espacio en el dispositivo). Marcado por defecto."
         },
         "sandbox": {
           "title": "Archivos grandes de Compartir archivos de apps",
@@ -3727,6 +3756,7 @@
       },
       "systemData": {
         "title": "«Datos del sistema» ocupa {size}",
+        "titleUnknown": "Uso de «Datos del sistema» sin detectar",
         "highRiskBadge": "Alto riesgo · Experimental",
         "excludedBadge": "Excluido del total liberable",
         "description": "«Datos del sistema» no se puede limpiar en un clic y no se garantiza cuánto espacio se reducirá. Realiza un proceso de copia, borrado y restauración solo tras verificar una copia cifrada completa.",
@@ -3756,26 +3786,21 @@
             "title": "Comprueba los datos restaurados de las apps y el espacio libre",
             "body": "iOS reconstruirá los índices durante las siguientes 24 horas; la reducción real de espacio depende de la versión de iOS y del tipo de cachés."
           }
-        },
-        "titleUnknown": "Uso de «Datos del sistema» sin detectar"
+        }
       },
       "footer": {
         "selected": "{count} categorías seleccionadas ({size})",
         "note": "Liberación directa en dispositivo {direct} · Copiado/archivado al Mac {archive}",
         "nothing": "Selecciona al menos una categoría de limpieza o archivado",
-        "execute": "Ejecutar selección ({size})"
+        "execute": "Ejecutar selección ({size})",
+        "executeArchive": "Archivar en Mac ({size})"
       },
       "confirm": {
         "title": "¿Ejecutar las acciones de limpieza seleccionadas en el iPhone?",
         "bodySafe": "Solo se copiarán los registros de fallos o se archivará el contenido multimedia seleccionado en tu disco. No se borrarán fotos personales ni apps.",
         "bodyWithSandbox": "Incluye archivos personales de Compartir archivos: OpenNavo los copiará y verificará primero en {recoveryDir} antes de quitarlos del dispositivo (30 días para deshacer).",
         "confirmButton": "Confirmar y ejecutar"
-      },
-      "icloudUnknownBanner": "No se pudo comprobar el estado de Fotos en iCloud; por seguridad, el contenido multimedia solo se archiva y verifica sin borrar originales del iPhone.",
-      "unavailableBadge": "No disponible",
-      "unavailableHint": "No se puede analizar esta categoría ahora: {reason}",
-      "notScannedBadge": "Sin analizar aún",
-      "notScannedHint": "Los registros de fallos se omiten en el arranque para evitar transferencias USB; pulsa «Volver a analizar» para comprobarlos bajo demanda."
+      }
     },
     "backups": {
       "defaultRepo": "Repositorio de copias externo",
@@ -3798,20 +3823,41 @@
       "locked": "Requiere contraseña",
       "unlocked": "Desbloqueada",
       "verified": "Verificada",
-      "explorerTitle": "{device} · Explorador de dominios de Manifest.db",
-      "explorerFallback": "Explorador de dominios de Manifest.db",
+      "explorerTitle": "{device} · Explorador de copias",
+      "explorerFallback": "Explorador de copias",
       "verifySha256": "Verificar integridad (SHA-1)",
       "searchPlaceholder": "Buscar dominios o rutas (p. ej., sms.db, WhatsApp)",
       "passcodePlaceholder": "Contraseña de copia cifrada (si está bloqueada)",
       "unlockAction": "Desbloquear",
       "verifySummary": "{checked} archivos verificados: {missing} ausentes, {corrupted} dañados ({time})",
+      "verifySummaryPartial": "{checked} archivos comprobados ({digest} verificados con SHA-1, {sizeOnly} solo tamaño, {unverifiable} sin resumen, {time}) — no se pudo confirmar la integridad total",
       "fileCount": "{count} archivos",
       "extract": "Extraer",
+      "lockedDomainsTitle": "Introduce la contraseña para desbloquear esta copia",
+      "lockedDomainsBody": "Introduce la contraseña arriba y pulsa Desbloquear para explorar y extraer dominios en modo solo lectura.",
+      "domainNames": {
+        "cameraRoll": "Carrete · Fotos y vídeos",
+        "home": "Mensajes, llamadas y datos base",
+        "media": "Multimedia local y notas de voz",
+        "system": "Preferencias del sistema"
+      },
+      "domainKinds": {
+        "photos": "Fotos y vídeo",
+        "messages_and_system": "Mensajes y sistema",
+        "whatsapp": "Mensajería",
+        "app": "Datos de app",
+        "system": "Sistema"
+      },
+      "knownApps": {
+        "wechat": "WeChat",
+        "xiaohongshu": "Xiaohongshu",
+        "bilibili": "Bilibili",
+        "douyin": "Douyin"
+      },
       "noDomainsTitle": "No hay dominios de copia coincidentes",
       "noDomainsBody": "Prueba con otra palabra clave o introduce la contraseña de la copia cifrada para desbloquearla.",
       "emptyTitle": "Todavía no hay instantáneas de copia",
-      "emptyBody": "Conecta tu iPhone para guardar copias cifradas directamente en un disco externo sin llenar el almacenamiento interno de tu Mac.",
-      "verifySummaryPartial": "{checked} archivos comprobados ({digest} verificados con SHA-1, {sizeOnly} solo tamaño, {unverifiable} sin resumen, {time}) — no se pudo confirmar la integridad total"
+      "emptyBody": "Conecta tu iPhone para guardar copias cifradas directamente en un disco externo sin llenar el almacenamiento interno de tu Mac."
     },
     "photos": {
       "archiveSummaryTitle": "Archivado incremental de fotos en unidad externa",
@@ -3830,10 +3876,10 @@
       "filters": {
         "all": "Todo",
         "unarchived": "Sin archivar",
+        "video": "Vídeos",
         "pro_raw": "ProRAW",
         "live_photo": "Live Photos",
-        "icloud_only": "Solo en iCloud",
-        "video": "Vídeos"
+        "icloud_only": "Solo en iCloud"
       },
       "status": {
         "archived": "Archivado",
@@ -3843,24 +3889,37 @@
       "kinds": {
         "photo": "Foto",
         "live_photo": "Live Photo",
+        "video": "Vídeo",
         "pro_raw": "ProRAW",
-        "screenshot": "Captura de pantalla",
-        "video": "Vídeo"
+        "screenshot": "Captura de pantalla"
       },
       "icloudOnlyTooltip": "En este iPhone solo existe un marcador de 0 KB en la nube. Descarga primero el original desde Fotos de iOS.",
       "zeroKbGuard": "0 KB (solo en iCloud)",
+      "loadingThumb": "Cargando vista previa…",
+      "loadingPreview": "Cargando foto HD / vídeo del dispositivo…",
+      "previewAction": "Vista previa de {name}",
+      "previewUnavailable": "Vista previa no disponible para este elemento (vídeos grandes o marcadores de iCloud pueden verse tras archivarlos)",
+      "previewVideoUnavailable": "No se pudo cargar el vídeo desde el dispositivo. Mantén la conexión o archívalo en el Mac para reproducirlo.",
+      "previewVideoTooLarge": "Este vídeo supera los 500 MB para reproducirlo aquí. Archívalo en el Mac para verlo.",
+      "previewImageTooLarge": "Esta imagen supera los 80 MB para la vista previa HD. Archiva el original en el Mac para verlo.",
+      "prevItem": "Anterior",
+      "nextItem": "Siguiente",
+      "archiveSingle": "Archivar este elemento",
+      "emptyFilterTitle": "No hay fotos ni vídeos con este filtro",
+      "loadMore": "Cargar más ({remaining} restantes)",
+      "loadFailedTitle": "No se pudieron leer las fotos del dispositivo",
+      "retryLoad": "Reintentar",
       "footer": {
         "selected": "{count} elementos seleccionados ({size})",
         "allUnarchived": "Listo para archivar los {count} elementos nuevos ({size})",
         "archiveOnlyHint": "Solo archiva y verifica SHA-256; nunca elimina fotos del iPhone",
         "archiveSelected": "Archivar selección",
         "archiveAllNew": "Archivar todo lo nuevo"
-      },
-      "loadFailedTitle": "No se pudieron leer las fotos del dispositivo",
-      "retryLoad": "Reintentar"
+      }
     },
     "messages": {
       "backupSourceBanner": "Origen de la instantánea: los registros siguientes se leen en modo solo lectura desde la copia del {date} ({time}), no en tiempo real del dispositivo.",
+      "backupSourceCompact": "Copia local · {time}",
       "backupAndRefresh": "Hacer copia y actualizar",
       "exportSuccess": "Exportados {count} registros a {path}",
       "sources": {
@@ -3896,16 +3955,16 @@
       "unlockTitle": "Copia cifrada «{device}»",
       "unlockBody": "Introduce la contraseña de la copia de seguridad para leer iMessage, WhatsApp, llamadas y notas en local. La contraseña solo se mantiene en memoria durante esta sesión.",
       "unlockAction": "Desbloquear y cargar",
+      "threadLoadFailed": "Error al cargar los mensajes de la conversación",
+      "sourceReadFailedTitle": "No se pudo leer esta fuente de la copia (la base de datos o el archivo WAL puede faltar o estar dañado)",
+      "sourceErrorCount": "Error",
       "pdfModal": {
         "title": "Exportar conversación a PDF local",
         "honestNote": "Nota: el PDF generado incluye el nombre del dispositivo, la fecha de la copia y el resumen SHA-256 de origen para archivo personal. Solo refleja el contenido de esa instantánea y no constituye una certificación pericial.",
         "metaLine": "{count} mensajes en la conversación · Fecha de copia {date}",
         "includeHeader": "Incluir origen de copia y resumen SHA-256 en el encabezado",
         "confirmExport": "Generar PDF"
-      },
-      "threadLoadFailed": "Error al cargar los mensajes de la conversación",
-      "sourceReadFailedTitle": "No se pudo leer esta fuente de la copia (la base de datos o el archivo WAL puede faltar o estar dañado)",
-      "sourceErrorCount": "Error"
+      }
     },
     "apps": {
       "subTabs": {
@@ -3914,6 +3973,22 @@
         "ringtone": "Taller de tonos (experimental)"
       },
       "noReinstallNotice": "La firma de código de Apple impide que las herramientas del Mac reinstalen apps de la App Store. Confirma antes de desinstalar (deberás volver a descargarlas desde la App Store del iPhone); usa Copias para extraer datos en solo lectura.",
+      "searchPlaceholder": "Buscar nombre de app o Bundle ID",
+      "appCount": "{count} apps",
+      "sortLabel": "Ordenar apps",
+      "sortBySize": "Por tamaño",
+      "sortByName": "Por nombre",
+      "noSearchMatch": "No hay apps coincidentes",
+      "chooseFile": "Elegir archivo",
+      "cacheHints": {
+        "wechat": "WeChat → Yo → Ajustes → General → Almacenamiento → Caché",
+        "xiaohongshu": "Xiaohongshu → Yo → Ajustes → General → Borrar caché",
+        "bilibili": "Bilibili → Mío → Caché sin conexión / Ajustes → Borrar caché",
+        "douyin": "Douyin → Yo → Menú → Ajustes → Borrar caché",
+        "telegram": "Telegram → Ajustes → Datos y almacenamiento → Uso de almacenamiento",
+        "spotify": "Spotify → Ajustes → Almacenamiento → Borrar caché",
+        "instagram": "Instagram → Perfil → Ajustes → Almacenamiento"
+      },
       "fileSharingBadge": "Compartir archivos",
       "cacheHint": "Limpiar dentro de la app: {hint}",
       "binarySize": "Binario de la app {size}",
@@ -3938,7 +4013,7 @@
       "files": {
         "appsHeader": "Apps con Compartir archivos",
         "noSharedApps": "No hay apps con Compartir archivos en este dispositivo",
-        "containerHeader": "Contenedor Documents (house_arrest)",
+        "containerHeader": "Carpeta compartida Documents",
         "emptyContainer": "La carpeta compartida de esta app está vacía",
         "loadFailedTitle": "No se pudo abrir la carpeta compartida"
       },
@@ -3951,7 +4026,7 @@
         "buildAction": "Crear tono .m4r",
         "waveformLabel": "Vista previa del recorte",
         "maxDuration": "Máx. 30 s",
-        "afconvertNote": "Usa /usr/bin/afconvert de macOS en local para codificar en AAC sin subir nada a la nube.",
+        "afconvertNote": "Codifica AAC localmente usando las herramientas de audio nativas de macOS sin subidas.",
         "resultTitle": "Tono creado: {name}",
         "garagebandFallback": "La escritura directa de tonos no está disponible en esta versión de iOS: tu archivo .m4r se ha guardado localmente arriba. Envíalo al iPhone por AirDrop y expórtalo como tono con GarageBand."
       }
@@ -3992,22 +4067,14 @@
       "cleanupCompleted": "Limpieza del iPhone completada",
       "cleanupPartial": "Limpieza de iPhone finalizada con errores",
       "verifyPassed": "Verificación de integridad de la copia (SHA-1) superada",
+      "verifyUnverifiable": "Faltan resúmenes en el manifiesto; no se pudo confirmar la integridad",
       "verifyIssues": "La verificación de la copia detectó archivos ausentes o dañados",
       "domainExtracted": "Extraídos {count} archivos de copia en solo lectura",
       "photosArchived": "Se han archivado {count} fotos/vídeos de forma incremental",
       "photosPartial": "{exported} elementos archivados y {failed} con error",
       "messagesExported": "Exportación de conversaciones completada",
       "appUninstalled": "App desinstalada del dispositivo",
-      "ringtoneBuilt": "Archivo de tono .m4r creado",
-      "verifyUnverifiable": "Faltan resúmenes en el manifiesto; no se pudo confirmar la integridad"
-    },
-    "passcodeLocked": {
-      "title": "Desbloquea «{device}» para continuar",
-      "description": "Introduce el código en tu iPhone y pulsa Actualizar para consultar la información del dispositivo y las copias."
-    },
-    "disconnected": {
-      "title": "«{device}» está desconectado",
-      "description": "Vuelve a conectar el cable USB o comprueba la sincronización por Wi-Fi en la misma red, o cambia al modo sin conexión para explorar tus instantáneas."
+      "ringtoneBuilt": "Archivo de tono .m4r creado"
     },
     "errors": {
       "toolMissing": "Falta una herramienta local necesaria ({tool}). Instala primero las utilidades de libimobiledevice",

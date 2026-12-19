@@ -2,9 +2,22 @@
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { formatBytes, formatDate } from '@opennavo/shared';
-import { OnButton, OnCard, OnChip, OnConfirm, OnEmpty, OnIcon, OnSegmented } from '@opennavo/ui';
+import {
+  OnAppIcon,
+  OnButton,
+  OnCard,
+  OnChip,
+  OnConfirm,
+  OnEmpty,
+  OnIcon,
+  OnSearchField,
+  OnSegmented
+} from '@opennavo/ui';
 import type { IphoneAppItem, IphoneIpaPreflight, IphoneRingtoneBuildResult, IphoneSandboxFile } from '@/ipc/bindings';
 import { useAppLocale } from '@/composables/useAppLocale';
+import { useLocalAppsStore } from '@/stores';
+import { pickFileByExtensions } from '@/utils/files';
+import { localizedCacheHint, resolveIphoneAppIconSrc } from '@/utils/iphoneDisplay';
 
 const props = defineProps<{
   deviceUdid?: string | null;
@@ -26,17 +39,53 @@ const emit = defineEmits<{
   openBackupExplorer: [domainQuery: string];
 }>();
 
-const { t } = useI18n();
+const { t, te } = useI18n();
 const { appLocale } = useAppLocale();
+const localApps = useLocalAppsStore();
 const fmtBytes = (bytes: number) => formatBytes(bytes, { locale: appLocale.value });
 
 type SubTab = 'apps' | 'files' | 'ringtone';
+type AppSortKey = 'size' | 'name';
+
 const subTab = ref<SubTab>('apps');
+const appQuery = ref('');
+const appSort = ref<AppSortKey>('size');
+
 const subTabOptions = computed(() => [
   { value: 'apps' as const, label: t('iphone.apps.subTabs.apps') },
   { value: 'files' as const, label: t('iphone.apps.subTabs.files') },
   { value: 'ringtone' as const, label: t('iphone.apps.subTabs.ringtone') }
 ]);
+
+const sortOptions = computed(() => [
+  { value: 'size' as const, label: t('iphone.apps.sortBySize') },
+  { value: 'name' as const, label: t('iphone.apps.sortByName') }
+]);
+
+function appIconSrc(app: IphoneAppItem): string | null {
+  return resolveIphoneAppIconSrc(app.bundleId, app.iconPath, localApps.findByBundleId);
+}
+
+function appCacheHint(app: IphoneAppItem): string | null {
+  return localizedCacheHint(app.bundleId, app.inAppCacheHint, t, te);
+}
+
+const maxAppTotalBytes = computed(() =>
+  props.apps.reduce((max, app) => Math.max(max, app.dataBytes + app.binaryBytes), 1)
+);
+
+const filteredApps = computed(() => {
+  const q = appQuery.value.trim().toLowerCase();
+  const list = q
+    ? props.apps.filter(a => a.name.toLowerCase().includes(q) || a.bundleId.toLowerCase().includes(q))
+    : [...props.apps];
+  if (appSort.value === 'name') {
+    list.sort((a, b) => a.name.localeCompare(b.name, appLocale.value));
+  } else {
+    list.sort((a, b) => b.dataBytes + b.binaryBytes - (a.dataBytes + a.binaryBytes));
+  }
+  return list;
+});
 
 // Careful uninstall confirmation bound to the exact target device UDID.
 const uninstallTarget = ref<{ app: IphoneAppItem; udid: string | undefined } | null>(null);
@@ -63,6 +112,7 @@ watch(
   () => {
     uninstallTarget.value = null;
     selectedBundleId.value = '';
+    appQuery.value = '';
   }
 );
 
@@ -101,11 +151,32 @@ function pickSandboxApp(bundleId: string) {
 // IPA preflight
 const ipaPath = ref('~/Downloads/OpenNavo-Beta.ipa');
 
+async function chooseIpaFile() {
+  const picked = await pickFileByExtensions('IPA', ['ipa'], '~/Downloads/OpenNavo-Beta.ipa');
+  if (picked) ipaPath.value = picked;
+}
+
 // Experimental ringtone studio
 const ringtoneSource = ref('~/Music/Morning-Chime.m4a');
 const ringtoneName = ref('Morning Chime');
 const ringtoneDuration = ref(28);
 const waveformBars = [24, 42, 68, 52, 86, 94, 62, 74, 88, 56, 44, 78, 92, 64, 50, 38, 72, 82, 58, 40, 30, 48, 66, 36];
+
+async function chooseAudioFile() {
+  const picked = await pickFileByExtensions(
+    'Audio',
+    ['mp3', 'm4a', 'wav', 'aac', 'flac', 'aiff'],
+    '~/Music/Morning-Chime.m4a'
+  );
+  if (picked) {
+    ringtoneSource.value = picked;
+    const base = picked
+      .split('/')
+      .pop()
+      ?.replace(/\.[^.]+$/, '');
+    if (base) ringtoneName.value = base;
+  }
+}
 </script>
 
 <template>
@@ -120,30 +191,61 @@ const waveformBars = [24, 42, 68, 52, 86, 94, 62, 74, 88, 56, 44, 78, 92, 64, 50
     <!-- Sub-tab 1: Installed Apps + .ipa preflight -->
     <template v-if="subTab === 'apps'">
       <div
-        class="flex items-start gap-10px rounded-default border border-solid border-line-subtle bg-surface-card-alt px-14px py-10px text-12px leading-[1.5] text-ink-secondary"
+        class="flex items-start gap-10px rounded-default border border-solid border-line-subtle bg-surface-card-alt px-14px py-9px text-12px leading-[1.5] text-ink-secondary"
       >
-        <OnIcon name="info" :size="15" class="mt-2px shrink-0 text-status-info" />
+        <OnIcon name="info" :size="14" class="mt-2px shrink-0 text-status-info" />
         <span>{{ t('iphone.apps.noReinstallNotice') }}</span>
       </div>
 
+      <!-- Search + Sort toolbar -->
+      <div v-if="apps.length" class="flex flex-wrap items-center justify-between gap-10px">
+        <div class="min-w-220px flex-1 max-w-360px">
+          <OnSearchField v-model="appQuery" :placeholder="t('iphone.apps.searchPlaceholder')" />
+        </div>
+        <div class="flex items-center gap-10px">
+          <span class="text-12px tabular-nums text-ink-tertiary">
+            {{ t('iphone.apps.appCount', { count: filteredApps.length }) }}
+          </span>
+          <OnSegmented v-model="appSort" size="sm" :options="sortOptions" :aria-label="t('iphone.apps.sortLabel')" />
+        </div>
+      </div>
+
       <OnCard padding="none">
-        <ul v-if="apps.length" class="m-0 list-none p-0">
+        <ul v-if="filteredApps.length" class="m-0 list-none p-0">
           <li
-            v-for="app in apps"
+            v-for="app in filteredApps"
             :key="app.bundleId"
             class="flex flex-wrap items-center justify-between gap-12px border-b border-b-solid border-line-subtle px-18px py-12px last:border-b-0"
           >
-            <div class="min-w-0 flex-1">
-              <div class="flex flex-wrap items-center gap-8px">
-                <span class="text-13.5px font-600 text-ink-primary">{{ app.name }}</span>
-                <span class="font-mono text-11.5px text-ink-tertiary">{{ app.version }}</span>
-                <OnChip v-if="app.fileSharing" size="sm" tone="info">
-                  {{ t('iphone.apps.fileSharingBadge') }}
-                </OnChip>
-              </div>
-              <div class="mt-2px truncate font-mono text-11.5px text-ink-tertiary">{{ app.bundleId }}</div>
-              <div v-if="app.inAppCacheHint" class="mt-4px text-11.5px text-ink-secondary">
-                {{ t('iphone.apps.cacheHint', { hint: app.inAppCacheHint }) }}
+            <div class="flex min-w-0 flex-1 items-start gap-12px">
+              <OnAppIcon
+                kind="mas"
+                :token="app.bundleId"
+                :name="app.name"
+                :src="appIconSrc(app)"
+                :size="32"
+                class="mt-1px shrink-0 overflow-hidden rounded-app-icon"
+              />
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-8px">
+                  <span class="truncate text-13.5px font-600 text-ink-primary">{{ app.name }}</span>
+                  <span class="font-mono text-11.5px text-ink-tertiary">{{ app.version }}</span>
+                  <OnChip v-if="app.fileSharing" size="sm" tone="info">
+                    {{ t('iphone.apps.fileSharingBadge') }}
+                  </OnChip>
+                </div>
+                <div class="mt-2px truncate font-mono text-11.5px text-ink-tertiary">{{ app.bundleId }}</div>
+                <div class="mt-5px h-4px max-w-280px overflow-hidden rounded-full bg-surface-chip">
+                  <div
+                    class="h-full rounded-full bg-brand-coral/80"
+                    :style="{
+                      width: `${Math.max(4, Math.round(((app.dataBytes + app.binaryBytes) / maxAppTotalBytes) * 100))}%`
+                    }"
+                  ></div>
+                </div>
+                <div v-if="appCacheHint(app)" class="mt-4px text-11.5px text-ink-secondary">
+                  {{ t('iphone.apps.cacheHint', { hint: appCacheHint(app) }) }}
+                </div>
               </div>
             </div>
 
@@ -169,6 +271,7 @@ const waveformBars = [24, 42, 68, 52, 86, 94, 62, 74, 88, 56, 44, 78, 92, 64, 50
             </div>
           </li>
         </ul>
+        <OnEmpty v-else-if="apps.length" icon="lucide:search" :title="t('iphone.apps.noSearchMatch')" />
         <OnEmpty
           v-else
           icon="lucide:package"
@@ -180,18 +283,21 @@ const waveformBars = [24, 42, 68, 52, 86, 94, 62, 74, 88, 56, 44, 78, 92, 64, 50
       <!-- Signed .ipa Preflight Card -->
       <OnCard>
         <div class="flex flex-wrap items-center justify-between gap-10px">
-          <div>
+          <div class="min-w-0 flex-1">
             <h3 class="m-0 text-14px font-600 text-ink-primary">{{ t('iphone.apps.ipa.title') }}</h3>
             <p class="m-0 mt-2px text-12px text-ink-tertiary">{{ t('iphone.apps.ipa.subtitle') }}</p>
           </div>
-          <div class="flex flex-wrap items-center gap-8px">
+          <div class="flex flex-wrap items-center gap-6px">
             <input
               v-model="ipaPath"
               type="text"
               :placeholder="t('iphone.apps.ipa.pathPlaceholder')"
               :aria-label="t('iphone.apps.ipa.pathPlaceholder')"
-              class="h-30px w-240px rounded-small border border-solid border-line-default bg-surface-control px-8px font-mono text-12px text-ink-primary outline-none focus-visible:shadow-focus-ring"
+              class="h-30px w-220px rounded-small border border-solid border-line-default bg-surface-control px-8px font-mono text-12px text-ink-primary outline-none focus-visible:shadow-focus-ring"
             />
+            <OnButton variant="ghost" size="sm" icon="folder" @click="chooseIpaFile">
+              {{ t('iphone.apps.chooseFile') }}
+            </OnButton>
             <OnButton
               variant="secondary"
               size="sm"
@@ -231,7 +337,7 @@ const waveformBars = [24, 42, 68, 52, 86, 94, 62, 74, 88, 56, 44, 78, 92, 64, 50
       </OnCard>
     </template>
 
-    <!-- Sub-tab 2: File Sharing (house_arrest VendDocuments) -->
+    <!-- Sub-tab 2: File Sharing -->
     <template v-else-if="subTab === 'files'">
       <div class="grid grid-cols-[240px_minmax(0,1fr)] gap-14px max-[900px]:grid-cols-1">
         <OnCard padding="none">
@@ -243,7 +349,7 @@ const waveformBars = [24, 42, 68, 52, 86, 94, 62, 74, 88, 56, 44, 78, 92, 64, 50
               v-for="app in sharedApps"
               :key="app.bundleId"
               type="button"
-              class="flex w-full cursor-pointer items-center justify-between border-0 border-b border-b-solid border-line-subtle bg-transparent px-14px py-10px text-left text-13px last:border-b-0 outline-none focus-visible:shadow-focus-ring"
+              class="flex w-full cursor-pointer items-center justify-between gap-8px border-0 border-b border-b-solid border-line-subtle bg-transparent px-14px py-10px text-left text-13px last:border-b-0 outline-none focus-visible:shadow-focus-ring"
               :class="
                 selectedBundleId === app.bundleId
                   ? 'bg-component-item-active font-600 text-ink-primary'
@@ -251,7 +357,17 @@ const waveformBars = [24, 42, 68, 52, 86, 94, 62, 74, 88, 56, 44, 78, 92, 64, 50
               "
               @click="pickSandboxApp(app.bundleId)"
             >
-              <span class="truncate">{{ app.name }}</span>
+              <span class="flex min-w-0 items-center gap-8px">
+                <OnAppIcon
+                  kind="mas"
+                  :token="app.bundleId"
+                  :name="app.name"
+                  :src="appIconSrc(app)"
+                  :size="24"
+                  class="shrink-0 overflow-hidden rounded-app-icon"
+                />
+                <span class="truncate">{{ app.name }}</span>
+              </span>
               <span class="shrink-0 text-11.5px tabular-nums text-ink-tertiary">{{ fmtBytes(app.dataBytes) }}</span>
             </button>
           </div>
@@ -309,11 +425,16 @@ const waveformBars = [24, 42, 68, 52, 86, 94, 62, 74, 88, 56, 44, 78, 92, 64, 50
           <div class="flex flex-col gap-10px">
             <label class="flex flex-col gap-4px text-12px text-ink-secondary">
               <span>{{ t('iphone.apps.ringtone.sourceLabel') }}</span>
-              <input
-                v-model="ringtoneSource"
-                type="text"
-                class="h-32px rounded-small border border-solid border-line-default bg-surface-control px-10px font-mono text-12.5px text-ink-primary outline-none focus-visible:shadow-focus-ring"
-              />
+              <div class="flex items-center gap-6px">
+                <input
+                  v-model="ringtoneSource"
+                  type="text"
+                  class="h-32px min-w-0 flex-1 rounded-small border border-solid border-line-default bg-surface-control px-10px font-mono text-12.5px text-ink-primary outline-none focus-visible:shadow-focus-ring"
+                />
+                <OnButton variant="secondary" size="sm" icon="folder" @click="chooseAudioFile">
+                  {{ t('iphone.apps.chooseFile') }}
+                </OnButton>
+              </div>
             </label>
             <label class="flex flex-col gap-4px text-12px text-ink-secondary">
               <span>{{ t('iphone.apps.ringtone.nameLabel') }}</span>

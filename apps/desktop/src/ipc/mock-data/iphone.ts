@@ -22,6 +22,8 @@ import type {
   IphonePhotoArchiveSummary,
   IphonePhotoExportMode,
   IphonePhotoExportResult,
+  IphonePhotoPreviewResult,
+  IphonePhotoThumbRequest,
   IphonePortForward,
   IphoneRingtoneBuildResult,
   IphoneSandboxFile,
@@ -340,6 +342,16 @@ export function createIphoneMock({ flags, settings }: IphoneMockOptions) {
     }
   ];
 
+  const mockIconSvg = (bg: string, label: string) =>
+    `data:image/svg+xml;utf8,${encodeURIComponent(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="${bg}"/><text x="32" y="40" text-anchor="middle" font-family="sans-serif" font-size="24" font-weight="700" fill="#fff">${label}</text></svg>`
+    )}`;
+
+  const mockThumbSvg = (from: string, to: string, label: string) =>
+    `data:image/svg+xml;utf8,${encodeURIComponent(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240" viewBox="0 0 320 240"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${from}"/><stop offset="100%" stop-color="${to}"/></linearGradient></defs><rect width="320" height="240" fill="url(#g)"/><circle cx="240" cy="68" r="24" fill="rgba(255,255,255,0.28)"/><path d="M0 190 L95 118 L175 168 L235 130 L320 192 L320 240 L0 240 Z" fill="rgba(0,0,0,0.22)"/><text x="16" y="220" font-family="sans-serif" font-size="13" fill="rgba(255,255,255,0.85)">${label}</text></svg>`
+    )}`;
+
   let apps: IphoneAppItem[] = [
     {
       bundleId: 'com.tencent.xin',
@@ -348,7 +360,8 @@ export function createIphoneMock({ flags, settings }: IphoneMockOptions) {
       binaryBytes: Math.round(0.72 * GB),
       dataBytes: Math.round(34.6 * GB),
       fileSharing: false,
-      inAppCacheHint: 'Me > Settings > General > Storage > Cache'
+      inAppCacheHint: 'Me > Settings > General > Storage > Cache',
+      iconPath: mockIconSvg('#07C160', 'W')
     },
     {
       bundleId: 'com.firecore.infuse',
@@ -357,7 +370,8 @@ export function createIphoneMock({ flags, settings }: IphoneMockOptions) {
       binaryBytes: Math.round(0.19 * GB),
       dataBytes: Math.round(22.8 * GB),
       fileSharing: true,
-      inAppCacheHint: null
+      inAppCacheHint: null,
+      iconPath: mockIconSvg('#F97316', 'I')
     },
     {
       bundleId: 'com.xingin.discover',
@@ -366,7 +380,8 @@ export function createIphoneMock({ flags, settings }: IphoneMockOptions) {
       binaryBytes: Math.round(0.34 * GB),
       dataBytes: Math.round(11.4 * GB),
       fileSharing: false,
-      inAppCacheHint: 'Me > Settings > General > Clear Cache'
+      inAppCacheHint: 'Me > Settings > General > Clear Cache',
+      iconPath: mockIconSvg('#FF2442', 'X')
     },
     {
       bundleId: 'tv.danmaku.bilianime',
@@ -375,7 +390,8 @@ export function createIphoneMock({ flags, settings }: IphoneMockOptions) {
       binaryBytes: Math.round(0.51 * GB),
       dataBytes: Math.round(9.78 * GB),
       fileSharing: false,
-      inAppCacheHint: 'Mine > Offline Cache / Settings > Clear Cache'
+      inAppCacheHint: 'Mine > Offline Cache / Settings > Clear Cache',
+      iconPath: null
     },
     {
       bundleId: 'org.videolan.vlc-ios',
@@ -384,7 +400,8 @@ export function createIphoneMock({ flags, settings }: IphoneMockOptions) {
       binaryBytes: Math.round(0.14 * GB),
       dataBytes: Math.round(6.1 * GB),
       fileSharing: true,
-      inAppCacheHint: null
+      inAppCacheHint: null,
+      iconPath: null
     },
     {
       bundleId: 'com.goodnotesapp.x',
@@ -393,7 +410,8 @@ export function createIphoneMock({ flags, settings }: IphoneMockOptions) {
       binaryBytes: Math.round(0.42 * GB),
       dataBytes: Math.round(1.92 * GB),
       fileSharing: true,
-      inAppCacheHint: null
+      inAppCacheHint: null,
+      iconPath: null
     }
   ];
 
@@ -940,6 +958,38 @@ export function createIphoneMock({ flags, settings }: IphoneMockOptions) {
         destDir,
         checklistPath: exportedCount > 0 ? `${destDir}/opennavo-archived-delete-checklist.md` : null,
         failedFiles: []
+      };
+    },
+
+    iphone_photo_thumbnails: (args: Record<string, unknown>): Record<string, string> => {
+      const items = (args.items as IphonePhotoThumbRequest[] | undefined) ?? [];
+      const out: Record<string, string> = {};
+      const palettes: [string, string][] = [
+        ['#2a4d69', '#4b86b4'],
+        ['#5c3d6e', '#c06c84'],
+        ['#2b5876', '#4e4376'],
+        ['#1f4037', '#4a7c59'],
+        ['#7b4397', '#dc2430']
+      ];
+      items.forEach((item, idx) => {
+        if (item.sizeBytes <= 0) return;
+        const [from, to] = palettes[idx % palettes.length]!;
+        out[item.remotePath] = mockThumbSvg(from, to, item.filename);
+      });
+      return out;
+    },
+
+    iphone_photo_preview: (args: Record<string, unknown>): IphonePhotoPreviewResult => {
+      const item = args.item as IphonePhotoThumbRequest;
+      if (item.kind === 'video') {
+        return {
+          mediaKind: 'video',
+          localPath: 'data:video/mp4;base64,'
+        };
+      }
+      return {
+        mediaKind: 'image',
+        localPath: mockThumbSvg('#2a4d69', '#4b86b4', `${item.filename} (HD)`)
       };
     },
 

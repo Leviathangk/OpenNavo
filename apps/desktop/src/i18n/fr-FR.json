@@ -3554,9 +3554,9 @@
       "cancel": "Annuler",
       "close": "Fermer",
       "loading": "Lecture des informations de l’appareil…",
+      "notProbed": "Non détecté",
       "iosVersion": "iOS {version}",
       "percentValue": "{value} %",
-      "notProbed": "Non détecté",
       "loadFailedTitle": "Impossible de charger les informations de l’appareil",
       "loadFailedDescription": "La connexion avec l’appareil a été interrompue ou n’a pas répondu. Réessayez ou passez en mode sauvegarde hors ligne."
     },
@@ -3588,6 +3588,7 @@
       "apps": "Apps et fichiers"
     },
     "banners": {
+      "usb2Pill": "Câble USB 2.0 lent",
       "usb2Slow": "Ce câble n’a négocié que l’USB 2.0 (480 Mbps). {model} prend en charge l’USB 3 (10 Gbps) : utiliser un câble haut débit accélère nettement les sauvegardes et les transferts de vidéos 4K.",
       "offlineMode": "Mode sauvegarde hors ligne : explorez vos instantanés et exportez vos messages librement. Le diagnostic en direct, le nettoyage et l’archivage photo nécessitent un appareil connecté.",
       "returnToDevice": "Revenir à l’appareil connecté"
@@ -3596,6 +3597,14 @@
       "title": "Faire confiance à ce Mac sur {device}",
       "description": "Déverrouillez votre iPhone, touchez « Faire confiance » dans l’alerte, saisissez votre code d’accès, puis cliquez sur Reconnecter ci-dessous.",
       "retry": "Approuvé, reconnecter"
+    },
+    "passcodeLocked": {
+      "title": "Déverrouillez « {device} » pour continuer",
+      "description": "Saisissez votre code sur l’iPhone puis cliquez sur Actualiser pour accéder aux données de l’appareil et aux sauvegardes."
+    },
+    "disconnected": {
+      "title": "« {device} » est déconnecté",
+      "description": "Rebranchez le câble USB ou vérifiez la synchronisation Wi-Fi sur le même réseau, ou passez en mode sauvegarde hors ligne pour parcourir les instantanés existants."
     },
     "empty": {
       "title": "Aucun iPhone ni sauvegarde locale détecté",
@@ -3613,7 +3622,11 @@
       "batteryUnavailable": "Connectez l’appareil pour lire la capacité réelle de la batterie",
       "batteryPowerTemp": "{watts} W · {temp} °C",
       "batteryLevelOnly": "Niveau de charge {level} %",
+      "batteryCharging": "En charge",
+      "batteryOnBattery": "Sur batterie",
+      "batteryLastRecorded": "Dernier relevé : {time}",
       "recordToday": "Enregistrer le relevé du jour",
+      "batteryRecordUnavailable": "Les données détaillées de cycles et capacité batterie ne sont pas disponibles via cette connexion",
       "backupCardTitle": "Dernière sauvegarde chiffrée",
       "repoOnline": "Disque connecté",
       "repoOffline": "Disque non monté",
@@ -3622,6 +3635,7 @@
       "backupNow": "Sauvegarde incrémentielle",
       "storageBreakdownTitle": "Répartition du stockage",
       "storageBreakdownHint": "Lu en direct depuis l’appareil ; Données système affiché à titre indicatif",
+      "storageNotProbed": "Stockage non encore détecté ; gardez l’appareil déverrouillé et réessayez",
       "systemDataChip": "Données système {size}",
       "storageKeys": {
         "photos": "Photos et vidéos",
@@ -3642,7 +3656,9 @@
         "readOnlyBadge": "Contrôle lecture seule",
         "noneFound": "Aucune anomalie détectée",
         "matchedCount": "{count} correspondances",
+        "enabled": "Activé",
         "offOrNeutral": "Désactivé / Normal",
+        "notProbed": "Non détecté",
         "stix2Neutral": "Aucune correspondance · ne prouve pas l’absence de menace",
         "basedOnBackup": "d’après la sauvegarde du {time}",
         "footerNote": "iOS impose de supprimer les profils et certificats de confiance directement sur l’iPhone (Réglages → Général → VPN et gestion de l’appareil). Configurez la synchronisation Wi-Fi dans le Finder de macOS (onglet Général de l’iPhone).",
@@ -3663,12 +3679,8 @@
             "title": "Contrôle local d’indicateurs STIX2",
             "hint": "Analyse hors ligne des indicateurs publics dans votre dernière sauvegarde ; l’absence de correspondance ne garantit pas un appareil sain"
           }
-        },
-        "notProbed": "Non détecté",
-        "enabled": "Activé"
-      },
-      "storageNotProbed": "Stockage de l’appareil non encore détecté (nécessite une lecture directe via ideviceinfo)",
-      "batteryRecordUnavailable": "Les données détaillées de cycles et capacité batterie ne sont pas disponibles via cette connexion"
+        }
+      }
     },
     "cleanup": {
       "summary": {
@@ -3684,18 +3696,35 @@
         "title": "Photos iCloud est activé",
         "body": "Lorsque Photos iCloud est activé, Apple empêche les outils Mac de supprimer des photos par USB. Les médias sont archivés avec vérification SHA-256 et accompagnés d’une liste de suppression pour l’iPhone. Conseil : activez « Optimiser le stockage de l’iPhone » sur iOS dans Réglages → Photos."
       },
+      "icloudInlineNote": "Archivage avec vérification SHA-256 et liste de suppression ; les originaux restent intacts",
+      "icloudUnknownBanner": "Impossible de vérifier l’état de Photos iCloud ; par sécurité, les médias sont uniquement archivés et vérifiés sans supprimer les originaux de l’iPhone.",
       "boundaryNotice": "Limites techniques : le bac à sable d’iOS autorise uniquement le Mac à copier/archiver les journaux de plantage et nettoyer les documents du Partage de fichiers. Les caches privés et Données système ne peuvent pas être effacés par USB.",
+      "boundaryShort": "Le bac à sable iOS permet uniquement d’archiver les journaux de plantage et gérer les fichiers partagés",
+      "boundaryTrigger": "Limites iOS",
+      "boundaryModalTitle": "Limites du nettoyage iOS",
+      "itemCount": "{count} éléments",
+      "logGroupTitle": "{name} ({count} journaux)",
+      "logGroupedHint": "Regroupés en {groups} processus ({total} fichiers bruts)",
+      "expandRawLogs": "Afficher les {count} fichiers bruts",
+      "collapseRawLogs": "Regrouper par processus",
+      "sandboxUnavailableReason": "Le nettoyage sécurisé avec sauvegarde préalable des fichiers partagés n’est pas encore activé",
+      "mediaTopHint": "30 plus gros fichiers affichés ({count} en attente d’archivage)",
+      "openPhotosButton": "Parcourir dans Photos",
       "resultBanner": {
         "summary": "{released} libérés sur l’appareil et {archived} copiés/archivés sur le Mac.",
+        "archivedOnly": "{archived} copiés/archivés en toute sécurité sur le Mac (stockage de l’appareil inchangé).",
+        "nothingChanged": "Aucun espace n’a été libéré sur l’appareil et aucun nouveau fichier n’a été archivé.",
         "recoveryPath": "Dossier de récupération du bac à sable (conservé 30 jours) : {path}",
         "withChecklist": "Liste de suppression côté iPhone enregistrée dans : {path}",
-        "errorsHeading": "{count} éléments n’ont pas pu être traités :",
-        "archivedOnly": "{archived} copiés/archivés en toute sécurité sur le Mac (stockage de l’appareil inchangé).",
-        "nothingChanged": "Aucun espace n’a été libéré sur l’appareil et aucun nouveau fichier n’a été archivé."
+        "errorsHeading": "{count} éléments n’ont pas pu être traités :"
       },
       "undo30Days": "Sauvegardé en récupération d’abord · annulable 30 jours",
       "inAppPath": "Nettoyer dans l’app : {path}",
       "categoryEmpty": "Rien à traiter dans cette catégorie pour le moment.",
+      "notScannedBadge": "Non analysé",
+      "notScannedHint": "Les journaux de plantage sont ignorés au démarrage pour éviter les copies USB ; cliquez sur « Analyser à nouveau » pour les sonder à la demande.",
+      "unavailableBadge": "Indisponible",
+      "unavailableHint": "Impossible d’analyser cette catégorie pour le moment : {reason}",
       "risks": {
         "safe_direct": "Sûr (recommandé)",
         "undoable": "Sauvegarde préalable (décoché par défaut)",
@@ -3710,7 +3739,7 @@
       "categories": {
         "logs": {
           "title": "Journaux de plantage et de diagnostic système",
-          "description": "Copie les journaux .ips et Jetsam dans le dossier de récupération du Mac via idevicecrashreport -k (copie/archivage uniquement ; non comptabilisé comme espace libéré sur l’appareil). Seul cet élément est coché par défaut."
+          "description": "Copie les journaux .ips et Jetsam dans le dossier de récupération du Mac (archivage uniquement, ne libère pas d’espace). Sélectionné par défaut."
         },
         "sandbox": {
           "title": "Gros fichiers du Partage de fichiers des apps",
@@ -3727,6 +3756,7 @@
       },
       "systemData": {
         "title": "« Données système » occupe {size}",
+        "titleUnknown": "Espace des « Données système » non détecté",
         "highRiskBadge": "Risque élevé · Expérimental",
         "excludedBadge": "Exclu du total libérable",
         "description": "Les Données système ne peuvent pas être purgées en un clic et aucune réduction en GB n’est garantie. N’envisagez la procédure sauvegarde-effacement-restauration qu’après avoir vérifié une sauvegarde chiffrée complète.",
@@ -3756,26 +3786,21 @@
             "title": "Vérifier les données d’apps restaurées et l’espace libre",
             "body": "iOS réindexe l’appareil au cours des 24 heures suivantes ; la réduction réelle varie selon la version d’iOS et la composition du cache."
           }
-        },
-        "titleUnknown": "Espace des « Données système » non détecté"
+        }
       },
       "footer": {
         "selected": "{count} catégories sélectionnées ({size})",
         "note": "Libération directe sur l’appareil {direct} · Copié/archivé sur Mac {archive}",
         "nothing": "Sélectionnez au moins une catégorie de nettoyage ou d’archivage",
-        "execute": "Exécuter la sélection ({size})"
+        "execute": "Exécuter la sélection ({size})",
+        "executeArchive": "Archiver sur Mac ({size})"
       },
       "confirm": {
         "title": "Exécuter les actions de nettoyage iPhone sélectionnées ?",
         "bodySafe": "Seuls les journaux de plantage seront copiés ou les médias sélectionnés archivés sur votre disque. Aucune photo personnelle ni app ne sera supprimée.",
         "bodyWithSandbox": "Inclut des fichiers personnels du Partage de fichiers : OpenNavo les copie et les vérifie d’abord dans {recoveryDir} avant de les retirer de l’appareil (annulable 30 jours).",
         "confirmButton": "Confirmer et exécuter"
-      },
-      "icloudUnknownBanner": "Impossible de vérifier l’état de Photos iCloud ; par sécurité, les médias sont uniquement archivés et vérifiés sans supprimer les originaux de l’iPhone.",
-      "unavailableBadge": "Indisponible",
-      "unavailableHint": "Impossible d’analyser cette catégorie pour le moment : {reason}",
-      "notScannedBadge": "Non analysé",
-      "notScannedHint": "Les journaux de plantage sont ignorés au démarrage pour éviter les copies USB ; cliquez sur « Analyser à nouveau » pour les sonder à la demande."
+      }
     },
     "backups": {
       "defaultRepo": "Dépôt de sauvegarde externe",
@@ -3798,20 +3823,41 @@
       "locked": "Mot de passe requis",
       "unlocked": "Déverrouillée",
       "verified": "Vérifiée",
-      "explorerTitle": "{device} · Explorateur de domaines Manifest.db",
-      "explorerFallback": "Explorateur de domaines Manifest.db",
+      "explorerTitle": "{device} · Explorateur de sauvegarde",
+      "explorerFallback": "Explorateur de sauvegarde",
       "verifySha256": "Vérifier l’intégrité (SHA-1)",
       "searchPlaceholder": "Rechercher un domaine ou un chemin (ex. : sms.db, WhatsApp)",
       "passcodePlaceholder": "Mot de passe de sauvegarde (si verrouillée)",
       "unlockAction": "Déverrouiller",
       "verifySummary": "{checked} fichiers vérifiés : {missing} manquants, {corrupted} corrompus ({time})",
+      "verifySummaryPartial": "{checked} fichiers vérifiés ({digest} confirmés par SHA-1, {sizeOnly} taille uniquement, {unverifiable} sans empreinte, {time}) — intégrité complète non confirmée",
       "fileCount": "{count} fichiers",
       "extract": "Extraire en lecture seule",
+      "lockedDomainsTitle": "Saisissez le mot de passe pour déverrouiller cette sauvegarde",
+      "lockedDomainsBody": "Saisissez le mot de passe ci-dessus puis cliquez sur Déverrouiller pour parcourir et extraire les domaines en lecture seule.",
+      "domainNames": {
+        "cameraRoll": "Pellicule · Photos et vidéos",
+        "home": "Messages, appels et données système",
+        "media": "Médias locaux et mémos vocaux",
+        "system": "Préférences système"
+      },
+      "domainKinds": {
+        "photos": "Photos et médias",
+        "messages_and_system": "Messages et système",
+        "whatsapp": "Messagerie",
+        "app": "Données d’app",
+        "system": "Système"
+      },
+      "knownApps": {
+        "wechat": "WeChat",
+        "xiaohongshu": "Xiaohongshu",
+        "bilibili": "Bilibili",
+        "douyin": "Douyin"
+      },
       "noDomainsTitle": "Aucun domaine de sauvegarde correspondant",
       "noDomainsBody": "Essayez un autre mot-clé ou saisissez le mot de passe de la sauvegarde chiffrée pour la déverrouiller.",
       "emptyTitle": "Aucun instantané de sauvegarde",
-      "emptyBody": "Connectez votre iPhone pour enregistrer des sauvegardes chiffrées directement sur un disque externe plutôt que de saturer votre Mac.",
-      "verifySummaryPartial": "{checked} fichiers vérifiés ({digest} confirmés par SHA-1, {sizeOnly} taille uniquement, {unverifiable} sans empreinte, {time}) — intégrité complète non confirmée"
+      "emptyBody": "Connectez votre iPhone pour enregistrer des sauvegardes chiffrées directement sur un disque externe plutôt que de saturer votre Mac."
     },
     "photos": {
       "archiveSummaryTitle": "Archive photo externe incrémentielle",
@@ -3830,10 +3876,10 @@
       "filters": {
         "all": "Tous",
         "unarchived": "Non archivés",
+        "video": "Vidéos",
         "pro_raw": "ProRAW",
         "live_photo": "Live Photos",
-        "icloud_only": "iCloud uniquement",
-        "video": "Vidéos"
+        "icloud_only": "iCloud uniquement"
       },
       "status": {
         "archived": "Archivé",
@@ -3843,24 +3889,37 @@
       "kinds": {
         "photo": "Photo",
         "live_photo": "Live Photo",
+        "video": "Vidéo",
         "pro_raw": "ProRAW",
-        "screenshot": "Capture d’écran",
-        "video": "Vidéo"
+        "screenshot": "Capture d’écran"
       },
       "icloudOnlyTooltip": "Seul un espace réservé cloud de 0 KB existe sur cet iPhone. Téléchargez d’abord l’original dans l’app Photos sur iOS.",
       "zeroKbGuard": "0 KB (iCloud uniquement)",
+      "loadingThumb": "Chargement de l’aperçu…",
+      "loadingPreview": "Chargement de la photo HD / vidéo depuis l’appareil…",
+      "previewAction": "Aperçu de {name}",
+      "previewUnavailable": "Aperçu indisponible pour cet élément (les grandes vidéos ou fichiers iCloud peuvent être consultés après archivage)",
+      "previewVideoUnavailable": "Impossible de charger la vidéo depuis l’appareil. Gardez-le connecté ou archivez-la sur Mac pour la lire.",
+      "previewVideoTooLarge": "Cette vidéo dépasse 500 Mo pour la lecture directe. Archivez-la sur Mac pour la lire.",
+      "previewImageTooLarge": "Cette image dépasse 80 Mo pour l’aperçu HD. Archivez-la sur Mac pour consulter l’original.",
+      "prevItem": "Précédent",
+      "nextItem": "Suivant",
+      "archiveSingle": "Archiver cet élément",
+      "emptyFilterTitle": "Aucune photo ni vidéo pour ce filtre",
+      "loadMore": "Charger plus ({remaining} restants)",
+      "loadFailedTitle": "Impossible de lire les photos de l’appareil",
+      "retryLoad": "Réessayer",
       "footer": {
         "selected": "{count} éléments sélectionnés ({size})",
         "allUnarchived": "Prêt à archiver les {count} nouveaux éléments ({size})",
         "archiveOnlyHint": "Archivage et vérification SHA-256 uniquement ; ne supprime jamais les photos sur l’iPhone",
         "archiveSelected": "Archiver la sélection",
         "archiveAllNew": "Archiver tous les nouveaux"
-      },
-      "loadFailedTitle": "Impossible de lire les photos de l’appareil",
-      "retryLoad": "Réessayer"
+      }
     },
     "messages": {
       "backupSourceBanner": "Source de l’instantané : les éléments ci-dessous sont lus en lecture seule depuis la sauvegarde du {date} ({time}), et non en direct sur l’appareil.",
+      "backupSourceCompact": "Instantané local · {time}",
       "backupAndRefresh": "Sauvegarder et actualiser",
       "exportSuccess": "{count} enregistrements exportés vers {path}",
       "sources": {
@@ -3896,16 +3955,16 @@
       "unlockTitle": "Instantané chiffré « {device} »",
       "unlockBody": "Saisissez le mot de passe de la sauvegarde pour lire localement iMessage, WhatsApp, les appels et les notes. Le mot de passe reste uniquement en mémoire pour cette session.",
       "unlockAction": "Déverrouiller et charger",
+      "threadLoadFailed": "Échec du chargement des messages de la conversation",
+      "sourceReadFailedTitle": "Impossible de lire cette source de sauvegarde (base de données ou fichier WAL manquant ou illisible)",
+      "sourceErrorCount": "Erreur",
       "pdfModal": {
         "title": "Exporter la conversation en PDF local",
         "honestNote": "Remarque : le PDF généré inclut le nom de l’appareil, l’horodatage de la sauvegarde et l’empreinte SHA-256 source pour vos archives personnelles. Il reflète uniquement l’instantané de sauvegarde et ne constitue pas une certification médico-légale.",
         "metaLine": "{count} messages dans la conversation · Sauvegarde du {date}",
         "includeHeader": "Inclure la source de sauvegarde et l’empreinte SHA-256 dans l’en-tête",
         "confirmExport": "Générer le PDF"
-      },
-      "threadLoadFailed": "Échec du chargement des messages de la conversation",
-      "sourceReadFailedTitle": "Impossible de lire cette source de sauvegarde (base de données ou fichier WAL manquant ou illisible)",
-      "sourceErrorCount": "Erreur"
+      }
     },
     "apps": {
       "subTabs": {
@@ -3914,6 +3973,22 @@
         "ringtone": "Studio de sonneries (Expérimental)"
       },
       "noReinstallNotice": "La signature de code Apple empêche les outils Mac de réinstaller les apps de l’App Store. Confirmez avant de désinstaller (le retéléchargement s’effectue depuis l’App Store sur iPhone) ; utilisez les Sauvegardes pour extraire les données d’app en lecture seule.",
+      "searchPlaceholder": "Rechercher une app ou un Bundle ID",
+      "appCount": "{count} apps",
+      "sortLabel": "Trier les apps",
+      "sortBySize": "Par taille",
+      "sortByName": "Par nom",
+      "noSearchMatch": "Aucune app correspondante",
+      "chooseFile": "Choisir un fichier",
+      "cacheHints": {
+        "wechat": "WeChat → Moi → Paramètres → Général → Stockage → Cache",
+        "xiaohongshu": "Xiaohongshu → Moi → Paramètres → Général → Vider le cache",
+        "bilibili": "Bilibili → Moi → Cache hors ligne / Paramètres → Vider le cache",
+        "douyin": "Douyin → Moi → Menu → Paramètres → Vider le cache",
+        "telegram": "Telegram → Paramètres → Données et stockage → Utilisation du stockage",
+        "spotify": "Spotify → Paramètres → Stockage → Vider le cache",
+        "instagram": "Instagram → Profil → Paramètres → Stockage"
+      },
       "fileSharingBadge": "Partage de fichiers",
       "cacheHint": "Nettoyer dans l’app : {hint}",
       "binarySize": "Binaire de l’app {size}",
@@ -3938,7 +4013,7 @@
       "files": {
         "appsHeader": "Apps avec Partage de fichiers",
         "noSharedApps": "Aucune app avec Partage de fichiers détectée sur cet appareil",
-        "containerHeader": "Conteneur Documents (house_arrest)",
+        "containerHeader": "Dossier partagé Documents",
         "emptyContainer": "Le dossier partagé de cette app est vide",
         "loadFailedTitle": "Impossible de charger le dossier partagé"
       },
@@ -3951,7 +4026,7 @@
         "buildAction": "Créer la sonnerie .m4r",
         "waveformLabel": "Aperçu du découpage",
         "maxDuration": "Max. 30 s",
-        "afconvertNote": "Utilise /usr/bin/afconvert de macOS localement pour l’encodage AAC, entièrement hors ligne sans aucun envoi.",
+        "afconvertNote": "Encode en AAC localement avec les outils audio intégrés de macOS sans envoi externe.",
         "resultTitle": "Sonnerie créée : {name}",
         "garagebandFallback": "L’écriture directe des sonneries n’est pas disponible sur cette version d’iOS : votre fichier .m4r a été enregistré localement ci-dessus. Envoyez-le par AirDrop sur votre iPhone et exportez-le comme sonnerie via GarageBand."
       }
@@ -3992,22 +4067,14 @@
       "cleanupCompleted": "Nettoyage de l’iPhone terminé",
       "cleanupPartial": "Nettoyage de l’iPhone terminé avec des erreurs",
       "verifyPassed": "Vérification d’intégrité de la sauvegarde (SHA-1) réussie",
+      "verifyUnverifiable": "Empreintes du manifeste incomplètes ; intégrité non confirmée",
       "verifyIssues": "La vérification de la sauvegarde a détecté des fichiers manquants ou corrompus",
       "domainExtracted": "{count} fichiers de sauvegarde extraits en lecture seule",
       "photosArchived": "{count} photos/vidéos archivées de façon incrémentielle",
       "photosPartial": "{exported} éléments archivés, {failed} en échec",
       "messagesExported": "Export des conversations et enregistrements terminé",
       "appUninstalled": "App désinstallée de l’appareil",
-      "ringtoneBuilt": "Fichier de sonnerie .m4r créé",
-      "verifyUnverifiable": "Empreintes du manifeste incomplètes ; intégrité non confirmée"
-    },
-    "passcodeLocked": {
-      "title": "Déverrouillez « {device} » pour continuer",
-      "description": "Saisissez votre code sur l’iPhone puis cliquez sur Actualiser pour accéder aux données de l’appareil et aux sauvegardes."
-    },
-    "disconnected": {
-      "title": "« {device} » est déconnecté",
-      "description": "Rebranchez le câble USB ou vérifiez la synchronisation Wi-Fi sur le même réseau, ou passez en mode sauvegarde hors ligne pour parcourir les instantanés existants."
+      "ringtoneBuilt": "Fichier de sonnerie .m4r créé"
     },
     "errors": {
       "toolMissing": "Outil local requis manquant ({tool}). Installez d’abord les utilitaires libimobiledevice",

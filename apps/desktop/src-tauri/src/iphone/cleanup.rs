@@ -262,6 +262,7 @@ mod tests {
                 data_bytes: 11_400_000_000,
                 file_sharing: false,
                 in_app_cache_hint: None,
+                icon_path: None,
             }],
         );
 

@@ -3719,6 +3719,7 @@ const messages: MessageSchema = {
       apps: 'Apps & Files'
     },
     banners: {
+      usb2Pill: 'USB 2.0 slow cable',
       usb2Slow:
         'This cable negotiated USB 2.0 (480 Mbps). {model} supports USB 3 (10 Gbps); switching to a high-speed cable significantly speeds up backups and 4K video transfers.',
       offlineMode:
@@ -3756,6 +3757,9 @@ const messages: MessageSchema = {
       batteryUnavailable: 'Connect device to inspect true battery capacity',
       batteryPowerTemp: '{watts} W · {temp} °C',
       batteryLevelOnly: 'Charge level {level}%',
+      batteryCharging: 'Charging',
+      batteryOnBattery: 'On battery',
+      batteryLastRecorded: 'Last recorded {time}',
       recordToday: 'Record today',
       batteryRecordUnavailable: 'Detailed battery cycle and capacity telemetry is unavailable on this connection',
       backupCardTitle: 'Latest Encrypted Backup',
@@ -3766,7 +3770,7 @@ const messages: MessageSchema = {
       backupNow: 'Incremental Backup',
       storageBreakdownTitle: 'Storage Distribution',
       storageBreakdownHint: 'Read live from the device; System Data is shown for reference only',
-      storageNotProbed: 'Device storage not probed yet (requires live ideviceinfo readout)',
+      storageNotProbed: 'Device storage not probed yet; keep your device unlocked and try refreshing',
       systemDataChip: 'System Data {size}',
       storageKeys: {
         photos: 'Photos & Videos',
@@ -3829,10 +3833,22 @@ const messages: MessageSchema = {
         title: 'iCloud Photos is enabled',
         body: 'Apple blocks Mac USB tools from deleting photos while iCloud Photos is on. Media is archived with SHA-256 verification plus a phone-side deletion checklist. Tip: turn on Optimize iPhone Storage in iOS Settings → Photos.'
       },
+      icloudInlineNote: 'Archive-only with SHA-256 verification and a phone-side checklist; originals stay untouched',
       icloudUnknownBanner:
         'iCloud Photos status could not be probed; for safety, media defaults to verified archive-only without deleting phone originals.',
       boundaryNotice:
         'Capability boundary: iOS sandboxing only lets Mac copy/archive crash logs and clean File Sharing documents. Private App Store caches and System Data cannot be force-deleted over USB.',
+      boundaryShort: 'iOS sandboxing only allows archiving crash logs and handling File Sharing documents',
+      boundaryTrigger: 'iOS Limits',
+      boundaryModalTitle: 'iOS Cleanup Capability Boundaries',
+      itemCount: '{count} items',
+      logGroupTitle: '{name} ({count} logs)',
+      logGroupedHint: 'Grouped into {groups} processes ({total} raw log files)',
+      expandRawLogs: 'Show all {count} raw files',
+      collapseRawLogs: 'Group by process',
+      sandboxUnavailableReason: 'Safe backup-and-verify cleanup for File Sharing documents is not enabled yet',
+      mediaTopHint: 'Showing top 30 largest items ({count} pending archive)',
+      openPhotosButton: 'Browse in Photos',
       resultBanner: {
         summary: 'Released {released} on device and copied/archived {archived} to Mac.',
         archivedOnly: 'Safely copied/archived {archived} to Mac (device storage unchanged).',
@@ -3864,7 +3880,7 @@ const messages: MessageSchema = {
         logs: {
           title: 'System Crash & Diagnostic Logs',
           description:
-            'Copies .ips and Jetsam crash logs to your Mac recovery folder via idevicecrashreport -k (copied/archived only; not counted as device space freed). Only this item is checked by default.'
+            'Copies .ips and Jetsam crash logs to your Mac recovery folder (archived only; does not count as device space freed). Only this item is checked by default.'
         },
         sandbox: {
           title: 'App File Sharing Large Files',
@@ -3922,7 +3938,8 @@ const messages: MessageSchema = {
         selected: '{count} categories selected ({size})',
         note: 'Direct device release {direct} · Copied/archived to Mac {archive}',
         nothing: 'Select at least one cleanup or archive category',
-        execute: 'Run Selected ({size})'
+        execute: 'Run Selected ({size})',
+        executeArchive: 'Archive to Mac ({size})'
       },
       confirm: {
         title: 'Run selected iPhone cleanup actions?',
@@ -3955,8 +3972,8 @@ const messages: MessageSchema = {
       locked: 'Passcode needed',
       unlocked: 'Unlocked',
       verified: 'Verified',
-      explorerTitle: '{device} · Manifest.db Domain Explorer',
-      explorerFallback: 'Manifest.db Domain Explorer',
+      explorerTitle: '{device} · Backup Explorer',
+      explorerFallback: 'Backup Explorer',
       verifySha256: 'Verify Integrity (SHA-1)',
       searchPlaceholder: 'Search domains or paths (e.g. sms.db, WhatsApp)',
       passcodePlaceholder: 'Backup passcode (if locked)',
@@ -3966,6 +3983,27 @@ const messages: MessageSchema = {
         'Checked {checked} files ({digest} SHA-1 digest-verified, {sizeOnly} size-only, {unverifiable} without manifest digest, {time}) — full integrity could not be confirmed',
       fileCount: '{count} files',
       extract: 'Extract',
+      lockedDomainsTitle: 'Enter passcode to unlock this encrypted backup',
+      lockedDomainsBody: 'Enter the backup passcode above and click Unlock to browse and extract domains read-only.',
+      domainNames: {
+        cameraRoll: 'Camera Roll · Photos & Videos',
+        home: 'Messages, Calls & Home Data',
+        media: 'Local Media & Voice Memos',
+        system: 'System Preferences'
+      },
+      domainKinds: {
+        photos: 'Photos & Media',
+        messages_and_system: 'Messages & System',
+        whatsapp: 'Messaging',
+        app: 'App Data',
+        system: 'System'
+      },
+      knownApps: {
+        wechat: 'WeChat',
+        xiaohongshu: 'Xiaohongshu',
+        bilibili: 'Bilibili',
+        douyin: 'Douyin'
+      },
       noDomainsTitle: 'No matching backup domains',
       noDomainsBody: 'Try a different keyword or enter the encrypted backup passcode to unlock.',
       emptyTitle: 'No backup snapshots yet',
@@ -4010,6 +4048,19 @@ const messages: MessageSchema = {
       icloudOnlyTooltip:
         'Only a 0KB cloud placeholder exists on this iPhone. Download the original in iOS Photos first.',
       zeroKbGuard: '0 KB (iCloud only)',
+      loadingThumb: 'Loading preview…',
+      loadingPreview: 'Loading HD photo / video from device…',
+      previewAction: 'Preview {name}',
+      previewUnavailable:
+        'Preview is unavailable for this item (large videos or iCloud placeholders can be viewed after archiving to Mac)',
+      previewVideoUnavailable: 'Couldn’t load video playback from device. Keep it connected or archive to Mac to play.',
+      previewVideoTooLarge: 'This video exceeds 500 MB for inline preview. Archive it to Mac to play.',
+      previewImageTooLarge: 'This image exceeds 80 MB for HD preview. Archive it to Mac to view the original.',
+      prevItem: 'Previous',
+      nextItem: 'Next',
+      archiveSingle: 'Archive This Item',
+      emptyFilterTitle: 'No photos or videos match this filter',
+      loadMore: 'Load more ({remaining} remaining)',
       loadFailedTitle: 'Unable to read device photos',
       retryLoad: 'Retry',
       footer: {
@@ -4023,6 +4074,7 @@ const messages: MessageSchema = {
     messages: {
       backupSourceBanner:
         'Snapshot source: records below are read-only from the {date} ({time}) backup snapshot, not live device data.',
+      backupSourceCompact: 'Local backup snapshot · {time}',
       backupAndRefresh: 'Backup & Refresh',
       exportSuccess: 'Exported {count} records to {path}',
       sources: {
@@ -4080,6 +4132,22 @@ const messages: MessageSchema = {
       },
       noReinstallNotice:
         'Apple code signing prevents Mac tools from reinstalling App Store apps. Confirm before uninstalling (re-downloads must happen in the iPhone App Store); use Backups to extract app data read-only.',
+      searchPlaceholder: 'Search app name or bundle ID',
+      appCount: '{count} apps',
+      sortLabel: 'Sort apps',
+      sortBySize: 'By size',
+      sortByName: 'By name',
+      noSearchMatch: 'No matching apps',
+      chooseFile: 'Choose File',
+      cacheHints: {
+        wechat: 'WeChat → Me → Settings → General → Storage → Cache',
+        xiaohongshu: 'Xiaohongshu → Me → Settings → General → Clear Cache',
+        bilibili: 'Bilibili → Mine → Offline Cache / Settings → Clear Cache',
+        douyin: 'Douyin → Me → Menu → Settings → Clear Cache',
+        telegram: 'Telegram → Settings → Data and Storage → Storage Usage',
+        spotify: 'Spotify → Settings → Storage → Clear Cache',
+        instagram: 'Instagram → Profile → Settings → Storage'
+      },
       fileSharingBadge: 'File Sharing',
       cacheHint: 'Clear inside app: {hint}',
       binarySize: 'App binary {size}',
@@ -4105,7 +4173,7 @@ const messages: MessageSchema = {
       files: {
         appsHeader: 'File Sharing Apps',
         noSharedApps: 'No File Sharing apps found on this device',
-        containerHeader: 'Documents Container (house_arrest)',
+        containerHeader: 'Documents Shared Folder',
         emptyContainer: 'This app’s shared folder is empty',
         loadFailedTitle: 'Couldn’t load shared folder'
       },
@@ -4119,7 +4187,7 @@ const messages: MessageSchema = {
         buildAction: 'Build .m4r Ringtone',
         waveformLabel: 'Trim preview',
         maxDuration: 'Max 30s',
-        afconvertNote: 'Uses macOS /usr/bin/afconvert locally to encode AAC with zero uploads.',
+        afconvertNote: 'Encodes AAC locally using macOS built-in audio tools with zero uploads.',
         resultTitle: 'Ringtone built: {name}',
         garagebandFallback:
           'Direct tone write is unavailable on this iOS version: your .m4r was saved locally above. AirDrop it to iPhone and export as Ringtone via GarageBand.'
