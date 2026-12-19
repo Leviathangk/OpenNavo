@@ -1910,6 +1910,65 @@ fn self_signed_certificate_updates_verify_signer_continuity_and_preserve_quarant
         );
     }
 
+    fn capture(program: &str, args: &[&str]) -> String {
+        let out = Command::new(program).args(args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{program} {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    struct KeychainContext {
+        default: String,
+        search: Vec<String>,
+    }
+
+    impl KeychainContext {
+        fn activate(keychain: &Path) -> Self {
+            let default = capture("/usr/bin/security", &["default-keychain", "-d", "user"])
+                .trim()
+                .trim_matches('"')
+                .to_string();
+            let search = capture("/usr/bin/security", &["list-keychains", "-d", "user"])
+                .lines()
+                .map(|line| line.trim().trim_matches('"').to_string())
+                .filter(|line| !line.is_empty())
+                .collect::<Vec<_>>();
+            let mut list = vec!["list-keychains", "-d", "user", "-s"];
+            list.push(keychain.to_str().unwrap());
+            list.extend(search.iter().map(String::as_str));
+            run("/usr/bin/security", &list);
+            run(
+                "/usr/bin/security",
+                &[
+                    "default-keychain",
+                    "-d",
+                    "user",
+                    "-s",
+                    keychain.to_str().unwrap(),
+                ],
+            );
+            Self { default, search }
+        }
+    }
+
+    impl Drop for KeychainContext {
+        fn drop(&mut self) {
+            if !self.search.is_empty() {
+                let mut list = vec!["list-keychains", "-d", "user", "-s"];
+                list.extend(self.search.iter().map(String::as_str));
+                let _ = Command::new("/usr/bin/security").args(list).output();
+            }
+            if !self.default.is_empty() {
+                let _ = Command::new("/usr/bin/security")
+                    .args(["default-keychain", "-d", "user", "-s", &self.default])
+                    .output();
+            }
+        }
+    }
+
     fn create_identity(dir: &Path, keychain: &Path, cn: &str, stem: &str) {
         let cnf = dir.join(format!("{stem}.cnf"));
         let key = dir.join(format!("{stem}.key.pem"));
@@ -1984,6 +2043,7 @@ fn self_signed_certificate_updates_verify_signer_continuity_and_preserve_quarant
                 keychain.to_str().unwrap(),
                 "-P",
                 "testpass",
+                "-A",
                 "-T",
                 "/usr/bin/codesign",
             ],
@@ -2033,12 +2093,22 @@ fn self_signed_certificate_updates_verify_signer_continuity_and_preserve_quarant
     run(
         "/usr/bin/security",
         &[
+            "set-keychain-settings",
+            "-lut",
+            "21600",
+            keychain.to_str().unwrap(),
+        ],
+    );
+    run(
+        "/usr/bin/security",
+        &[
             "unlock-keychain",
             "-p",
             "testpass",
             keychain.to_str().unwrap(),
         ],
     );
+    let _keychain_context = KeychainContext::activate(&keychain);
     let primary_cn = "OpenNavo Test Self-Signed Release";
     let other_cn = "OpenNavo Test Impostor Release";
     create_identity(&root, &keychain, primary_cn, "primary");
