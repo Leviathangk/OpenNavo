@@ -40,6 +40,8 @@ assert services['worker']['environment']['DB_MAX_OPEN_CONNS'] == '20'
 assert services['api']['environment']['GOMEMLIMIT'] == '600MiB'
 assert services['worker']['environment']['GOMEMLIMIT'] == '750MiB'
 assert int(services['api']['deploy']['resources']['limits']['memory']) == 768 * 1024 * 1024
+assert int(services['web']['deploy']['resources']['limits']['memory']) == 1024 * 1024 * 1024
+assert services['web']['environment']['NODE_OPTIONS'] == '--max-old-space-size=640 --max-semi-space-size=16'
 assert int(services['worker']['deploy']['resources']['limits']['memory']) == 896 * 1024 * 1024
 assert int(services['mcp']['deploy']['resources']['limits']['memory']) == 320 * 1024 * 1024
 assert int(services['public-mcp']['deploy']['resources']['limits']['memory']) == 160 * 1024 * 1024

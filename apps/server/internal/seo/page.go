@@ -163,9 +163,9 @@ func DecidePage(f Facts, ref PageRef, p Policy) PageDecision {
 		return d
 	}
 	d.Robots, d.Hreflang, d.Announce = IndexableRobots, locales, true
-	// A later versions page is a page of its own: once its notes qualify it is listed even when page 1 is thin.
-	// Every other kind is listed only as the first page.
-	listed := page == 1 || ref.Kind == PageVersions
+	// Only canonical page 1 belongs in XML sitemaps; paginated ?page=2+ pages remain indexable via
+	// on-page pagination links without inflating versions sitemaps or stranding out-of-range 404s.
+	listed := page == 1
 	// The versions pilot is an approved list that outlives the global switch: its English pages stay listed
 	// while the sitemap is off. The public settings carry the same list, so the XML cannot list a pilot URL
 	// this decision leaves out.

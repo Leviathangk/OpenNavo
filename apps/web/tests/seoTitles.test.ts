@@ -20,6 +20,7 @@ import {
   pagedDescription,
   pagedTitle,
   reliableVersion,
+  resetTitleOverflowWarnings,
   textWidth,
   TITLE_SUFFIX,
   TITLE_WIDTH,
@@ -281,6 +282,7 @@ describe('Title width budget', () => {
   });
 
   it('publishes an over-width name once and reports language, width and tier (AC-107-07)', () => {
+    resetTitleOverflowWarnings();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const name = 'a'.repeat(61);
     try {
@@ -297,9 +299,13 @@ describe('Title width budget', () => {
           nameWidth: 61,
           tier: 'T4'
         });
+        // Repeated SSR renders of the same overflow signature do not spam logs.
+        overviewTitle({ ...app, displayName: name }, translator(code));
+        expect(warn).toHaveBeenCalledTimes(1);
       }
     } finally {
       warn.mockRestore();
+      resetTitleOverflowWarnings();
     }
   });
 

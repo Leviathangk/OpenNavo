@@ -46,8 +46,8 @@ func TestPageDecisionMatrix(t *testing.T) {
 					// A versions page shares the overview's set because every language has enough translated
 					// notes on this page: one policy, one reciprocal set.
 					require.Equal(t, Locales, d.Hreflang)
-					// Each versions page is listed on its own notes; other kinds only as the first page.
-					require.Equal(t, page == 1 || kind == PageVersions, d.InSitemap)
+					// Only canonical page 1 is listed in XML sitemaps; paginated pages remain indexable via links.
+					require.Equal(t, page == 1, d.InSitemap)
 					require.True(t, d.Announce)
 					require.Empty(t, d.Reason)
 				})
@@ -95,8 +95,8 @@ func TestLaterVersionsPagesAreListedOnTheirOwnNotes(t *testing.T) {
 	second := DecidePage(f, PageRef{Kind: PageVersions, Locale: "en-US", Page: 2}, p)
 	require.Equal(t, IndexableRobots, second.Robots)
 	require.True(t, second.Announce)
-	require.True(t, second.InSitemap)
-	// Switching the versions sitemap off removes both pages without changing their indexability.
+	require.False(t, second.InSitemap, "paginated ?page=2+ URLs stay out of XML sitemaps")
+	// Switching the versions sitemap off keeps page 2 out of sitemaps without changing its indexability.
 	p.VersionsSitemap = false
 	require.False(t, DecidePage(f, PageRef{Kind: PageVersions, Locale: "en-US", Page: 2}, p).InSitemap)
 	require.True(t, DecidePage(f, PageRef{Kind: PageVersions, Locale: "en-US", Page: 2}, p).Announce)

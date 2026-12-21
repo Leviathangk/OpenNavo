@@ -66,15 +66,16 @@ usePageSeo({
   page,
   description: () => t('catalog.appsDescription')
 });
-// Share image (WP13): the list beside the first apps it shows.
-defineOgImage('OgListSatori', {
-  locale: formattingLocale.value,
-  label: t('catalog.appsTitle'),
-  title: brandlessTitle(t('catalog.appsMetaTitle')),
-  description: t('catalog.appsDescription'),
-  icons: ogAppIcons(data.value?.records),
-  ...useOgFrame()
-});
+// Share image (WP13): the list beside the first apps it shows; skip closed locales, sorted/filtered variants and empty lists.
+if (useCanRenderOgImage(data.value?.total === 0))
+  defineOgImage('OgListSatori', {
+    locale: formattingLocale.value,
+    label: t('catalog.appsTitle'),
+    title: brandlessTitle(t('catalog.appsMetaTitle')),
+    description: t('catalog.appsDescription'),
+    icons: ogAppIcons(data.value?.records),
+    ...useOgFrame()
+  });
 </script>
 
 <template>

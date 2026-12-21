@@ -9,15 +9,42 @@ import (
 
 // Public declarations can mention packages whose detail is unavailable. Keep those declarations,
 // but remove private references from dependencies, conflicts and platform-specific requirements.
+// Query the sparse partial index on package_meta(package_id) WHERE private first so Postgres uses
+// primary/foreign-key index lookups instead of hash-joining with full sequential scans of packages
+// and package_aliases on every public query.
 func (s *Store) privateReferences(ctx context.Context) (map[string]map[string]bool, error) {
-	var refs []struct{ Kind, Token string }
-	if err := s.DB.WithContext(ctx).Raw(`SELECT p.kind,p.token FROM packages p JOIN package_meta m ON m.package_id=p.id WHERE m.private
- UNION SELECT p.kind,p.full_token FROM packages p JOIN package_meta m ON m.package_id=p.id WHERE m.private
- UNION SELECT a.kind,a.token FROM package_aliases a JOIN package_meta m ON m.package_id=a.package_id WHERE m.private`).Scan(&refs).Error; err != nil {
+	var privateIDs []int64
+	if err := s.DB.WithContext(ctx).Raw(`SELECT package_id FROM package_meta WHERE private`).Scan(&privateIDs).Error; err != nil {
 		return nil, fmt.Errorf("read package reference visibility: %w", err)
 	}
 	out := map[string]map[string]bool{}
-	for _, ref := range refs {
+	if len(privateIDs) == 0 {
+		return out, nil
+	}
+	var pkgRefs []struct {
+		Kind      string
+		Token     string
+		FullToken string
+	}
+	if err := s.DB.WithContext(ctx).Raw(`SELECT kind,token,full_token FROM packages WHERE id IN ?`, privateIDs).Scan(&pkgRefs).Error; err != nil {
+		return nil, fmt.Errorf("read private package references: %w", err)
+	}
+	for _, ref := range pkgRefs {
+		if out[ref.Kind] == nil {
+			out[ref.Kind] = map[string]bool{}
+		}
+		if ref.Token != "" {
+			out[ref.Kind][ref.Token] = true
+		}
+		if ref.FullToken != "" {
+			out[ref.Kind][ref.FullToken] = true
+		}
+	}
+	var aliasRefs []struct{ Kind, Token string }
+	if err := s.DB.WithContext(ctx).Raw(`SELECT kind,token FROM package_aliases WHERE package_id IN ?`, privateIDs).Scan(&aliasRefs).Error; err != nil {
+		return nil, fmt.Errorf("read private alias references: %w", err)
+	}
+	for _, ref := range aliasRefs {
 		if out[ref.Kind] == nil {
 			out[ref.Kind] = map[string]bool{}
 		}

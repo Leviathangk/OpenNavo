@@ -78,13 +78,14 @@ usePageSeo({
   title: () => t(isFonts.value ? 'browse.fontsMetaTitle' : 'browse.metaTitle'),
   description: () => description.value
 });
-defineOgImage('OgListSatori', {
-  locale: appLocale.value,
-  label: t('browse.crumb'),
-  title: brandlessTitle(t(isFonts.value ? 'browse.fontsMetaTitle' : 'browse.metaTitle')),
-  description: description.value,
-  ...useOgFrame()
-});
+if (useCanRenderOgImage(Boolean(data.value && !error.value && !data.value.buckets.length)))
+  defineOgImage('OgListSatori', {
+    locale: appLocale.value,
+    label: t('browse.crumb'),
+    title: brandlessTitle(t(isFonts.value ? 'browse.fontsMetaTitle' : 'browse.metaTitle')),
+    description: description.value,
+    ...useOgFrame()
+  });
 
 const more = computed(() => [
   ...(isFonts.value ? [{ key: 'browse', label: t('browse.allApps'), href: localePath('/browse') }] : []),

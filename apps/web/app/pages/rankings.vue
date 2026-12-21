@@ -91,15 +91,16 @@ useItemListSchema(
 );
 
 usePageSeo({ title: () => t('rankings.metaTitle'), page, description: () => t('rankings.metaDescription') });
-// Share image (WP13): the ranking beside its first apps.
-defineOgImage('OgListSatori', {
-  locale: formattingLocale.value,
-  label: t('rankings.title'),
-  title: brandlessTitle(t('rankings.metaTitle')),
-  description: t('rankings.description'),
-  icons: ogAppIcons(data.value?.records.map(entry => entry.package)),
-  ...useOgFrame()
-});
+// Share image (WP13): the ranking beside its first apps; skip closed locales, filtered variants and empty lists.
+if (useCanRenderOgImage(data.value?.total === 0))
+  defineOgImage('OgListSatori', {
+    locale: formattingLocale.value,
+    label: t('rankings.title'),
+    title: brandlessTitle(t('rankings.metaTitle')),
+    description: t('rankings.description'),
+    icons: ogAppIcons(data.value?.records.map(entry => entry.package)),
+    ...useOgFrame()
+  });
 </script>
 
 <template>

@@ -19,8 +19,8 @@ export const LOAD_SHED_DEFAULTS = {
 export type LoadShedConfig = typeof LOAD_SHED_DEFAULTS;
 export type LoadShedTier = 'low' | 'medium' | 'protected';
 export type LoadShedLevel = 'normal' | 'mild' | 'heavy' | 'extreme';
-/** Why a request was refused: a load level, the image render limit, or a crawler's spent budget. */
-export type LoadShedReason = Exclude<LoadShedLevel, 'normal'> | 'image_capacity' | 'budget';
+/** Why a request was refused: a load level, the image render limit, OG crawler gating, or a crawler's spent budget. */
+export type LoadShedReason = Exclude<LoadShedLevel, 'normal'> | 'image_capacity' | 'budget' | 'og_crawler';
 
 // Exhaustive mapping: new crawler labels require an explicit priority decision.
 const TIERS: Record<AgentLabel, LoadShedTier> = {
@@ -63,6 +63,15 @@ const TIERS: Record<AgentLabel, LoadShedTier> = {
 };
 
 export const loadShedTier = (agent: AgentLabel): LoadShedTier => TIERS[agent];
+
+/**
+ * Dynamic Satori OG images (/_og/*) are CPU- and heap-heavy and are only needed by real browsers,
+ * search engines, link preview fetchers and Google inspection tools. Bulk web/image scrapers
+ * (ExaSearchBot-Images / other_bot, Meta-WebIndexer, SEO tools, AI training crawlers) are turned
+ * away before og-visibility API lookups, image-cache Redis hits or Satori renders.
+ */
+export const ogImageAllowed = (agent: AgentLabel): boolean =>
+  loadShedTier(agent) === 'protected' || agent === 'google_other';
 
 /**
  * AI training crawlers, held to a request budget whatever the load. SEO tools, unknown bots (our own
@@ -277,11 +286,11 @@ export class LoadShedState {
 export const loadShedState = new LoadShedState();
 
 /** Refuses a request for now: never cached anywhere, with a jittered retry a minute or more away. */
-function refuse(event: H3Event, status: 429 | 503, reason: LoadShedReason, message: string) {
+function refuse(event: H3Event, status: 429 | 503, reason: LoadShedReason, message: string, retryAfter?: number) {
   event.context.loadShed = true;
   setResponseStatus(event, status);
   setHeaders(event, {
-    'retry-after': 60 + Math.floor(Math.random() * 121),
+    'retry-after': retryAfter ?? 60 + Math.floor(Math.random() * 121),
     'cache-control': 'no-store',
     'cdn-cache-control': 'no-store',
     'cloudflare-cdn-cache-control': 'no-store',
@@ -300,13 +309,18 @@ export function shedRequest(event: H3Event, config: LoadShedConfig, state = load
   if (state.admittedImageChild(event)) return;
   state.start();
   const agent = agentLabel(getHeader(event, 'user-agent'));
+  const isOgImage = event.path.startsWith('/_og/');
   const level =
-    event.path.startsWith('/_og/') && state.imageInFlight >= config.imageInFlight
+    isOgImage && state.imageInFlight >= config.imageInFlight
       ? 'image_capacity'
       : loadShedLevel(state.inFlight, state.lagMs, config);
   if (level === 'image_capacity' || (level !== 'normal' && shouldShed(loadShedTier(agent), level))) {
     state.reject(agent, level);
     return refuse(event, 503, level, 'Service temporarily unavailable. Please retry later.\n');
+  }
+  if (isOgImage && !ogImageAllowed(agent)) {
+    state.reject(agent, 'og_crawler');
+    return refuse(event, 429, 'og_crawler', 'Share images are reserved for browsers and link previews.\n', 3600);
   }
   // Only requests the origin would serve spend budget, so a shed request costs the crawler nothing.
   if (crawlerBudgeted(agent) && !state.spend(agent, config.crawlerPerMinute, config.crawlerBurst)) {

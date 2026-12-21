@@ -85,15 +85,15 @@ function policyKey(settings: SiteSettings): string {
 }
 
 /**
- * The English versions pages the pilot lists for one app. The index and the pilot sub-sitemap read this
- * one list, so a bucket whose only qualifying URL is a later page is still discoverable.
+ * The English versions page 1 the pilot lists for one app. Paginated ?page=2+ URLs are omitted from
+ * XML sitemaps so search engines follow pagination links rather than crawling stale query pages.
  */
 function pilotPages(record: SitemapRecord, decisions: boolean): (number | undefined)[] {
   const source = record.locales?.find(entry => entry.locale === 'en-US');
   if (!source) return [];
   const firstListed =
     decisions && source.pages ? isListed(source.pages, 'versions') : (record.notesCount ?? 0) >= VERSION_PAGE_MIN_NOTES;
-  return [...(firstListed ? [undefined] : []), ...(source.versionsPages ?? [])];
+  return firstListed ? [undefined] : [];
 }
 
 // Dynamic sitemap groups (WP3) are injected through @nuxtjs/sitemap's sitemap:input hook rather than
@@ -260,9 +260,7 @@ async function populatedPackageSitemaps(): Promise<Set<string>> {
         const buckets = new Set<string>();
         const add = (group: PackageSitemapGroup, record: SitemapRecord, page: SitemapPage) => {
           const entries = listedLocales(record, page);
-          // A later versions page can populate the bucket on its own when no language lists page 1.
-          const later = page === 'versions' && record.locales?.some(entry => entry.versionsPages?.length);
-          if (entries?.length === 0 && !later) return;
+          if (entries?.length === 0) return;
           const name = packageSitemapName(group, record.token);
           buckets.add(name);
         };
@@ -320,8 +318,8 @@ export async function sitemapSourcesIdle(): Promise<void> {
 function manifestKey(group: PackageGroup, policy: string) {
   // The key names the page-decision contract: a settings revision forces a fresh catalog read, and the
   // pilot flag separates snapshots an old API filled with its own pilot verdict from the ones the new
-  // API decides. v4 retires snapshots built before the contract change.
-  return `sitemap-package-manifest-v4-${PAGE_SIZE}:${policy}:${group}`;
+  // API decides. v5 retires snapshots built before paginated versions?page=N URLs were removed.
+  return `sitemap-package-manifest-v5-${PAGE_SIZE}:${policy}:${group}`;
 }
 
 function cachedPackages(group: PackageGroup, policy: string, bucketIndex?: number): Promise<SitemapRecord[]> {
@@ -557,16 +555,11 @@ function slimLocale(entry: SitemapLocale): ListedLocale {
   const decided = entry.pages;
   // A language without decisions (an older record) keeps every page date, as listedLocales may still list them.
   const listed = decided ? SITEMAP_PAGES.filter(page => isListed(decided, page)) : SITEMAP_PAGES;
-  // A later page is listed on its own decision, so its date survives even when page 1 is not listed.
-  const laterDates = new Set((entry.versionsPages ?? []).map(page => `versions:${page}`));
-  const pageLastmod = Object.entries(entry.pageLastmod ?? {}).filter(
-    ([key]) => laterDates.has(key) || listed.some(page => key === page || key.startsWith(`${page}:`))
-  );
+  const pageLastmod = Object.entries(entry.pageLastmod ?? {}).filter(([key]) => listed.includes(key as SitemapPage));
   return {
     locale: entry.locale,
     lastmod: entry.lastmod,
     ...(pageLastmod.length ? { pageLastmod: Object.fromEntries(pageLastmod) } : {}),
-    ...(entry.versionsPages?.length ? { versionsPages: entry.versionsPages } : {}),
     ...(decided
       ? {
           pages: Object.fromEntries(
@@ -644,33 +637,7 @@ function packageEntries(
       entry.pageLastmod?.[page] ?? (page === 'versions' ? undefined : entry.lastmod)
     ])
   );
-  const first = localizedEntries(path, sitemap, locales, locale => lastmods.get(locale));
-  if (page !== 'versions' || !record.locales) return first;
-  // Later versions pages are listed per language on their own notes. This must not start from the page-1
-  // languages: a language whose page 1 is thin can still qualify for page 2, and it is the only one listed.
-  const laterPages = new Map<number, ListedLocale[]>();
-  for (const entry of record.locales)
-    for (const pageNumber of entry.versionsPages ?? []) {
-      const pageEntries = laterPages.get(pageNumber) ?? [];
-      if (!pageEntries.some(candidate => candidate.locale === entry.locale)) pageEntries.push(entry);
-      laterPages.set(pageNumber, pageEntries);
-    }
-  if (!laterPages.size) return first;
-  const later = [];
-  for (const [pageNumber, pageEntries] of laterPages) {
-    const pageLastmods = new Map(
-      pageEntries.map(entry => [entry.locale, entry.pageLastmod?.[`versions:${pageNumber}`]])
-    );
-    later.push(
-      ...localizedEntries(
-        `${path}?page=${pageNumber}`,
-        sitemap,
-        pageEntries.map(entry => entry.locale),
-        code => pageLastmods.get(code)
-      )
-    );
-  }
-  return [...first, ...later];
+  return localizedEntries(path, sitemap, locales, locale => lastmods.get(locale));
 }
 
 /**

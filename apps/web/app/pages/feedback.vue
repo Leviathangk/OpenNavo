@@ -138,14 +138,15 @@ const inputClass =
   'box-border h-36px rounded-default border border-solid border-line-default bg-component-search-bg px-12px font-sans text-13.5px text-ink-primary outline-none placeholder:text-ink-tertiary focus-visible:shadow-focus-ring';
 
 usePageSeo({ title: () => t('feedback.metaTitle'), description: () => t('feedback.description') });
-// Share image (WP13): the site's default card, as on the home page.
-defineOgImage('OgDefaultSatori', {
-  locale: toAppLocale(locale.value),
-  variant: 'home',
-  title: t('og.homeTitle'),
-  description: t('og.homeDescription'),
-  ...useOgFrame()
-});
+// Share image (WP13): the site's default card, as on the home page; skip closed locales and prefilled report variants.
+if (useCanRenderOgImage())
+  defineOgImage('OgDefaultSatori', {
+    locale: toAppLocale(locale.value),
+    variant: 'home',
+    title: t('og.homeTitle'),
+    description: t('og.homeDescription'),
+    ...useOgFrame()
+  });
 </script>
 
 <template>

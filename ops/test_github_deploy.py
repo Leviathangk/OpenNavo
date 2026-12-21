@@ -2995,6 +2995,7 @@ globalThis.fetch = async () => ({ ok: true, text: async () => '# HELP opennavo_w
             overlay = {'services': {name: {'environment': {}, 'networks': {}} for name in services.values()}}
             overlay['services'][services['web']]['volumes'] = [
                 {'source': str(directory / 'assets'), 'target': '/app/.output/public/_nuxt'}]
+            overlay['services'][services['web']]['environment']['NODE_OPTIONS'] = '--max-old-space-size=448 --max-semi-space-size=8'
             overlay['services'][services['admin']].update({
                 'networks': {'proxy': {'aliases': ['admin-static-previous']}},
                 'volumes': [
@@ -3134,6 +3135,7 @@ globalThis.fetch = async () => ({ ok: true, text: async () => '# HELP opennavo_w
             })
             overlay['services'][services['web']]['volumes'] = [
                 {'source': str(directory / 'assets'), 'target': '/app/.output/public/_nuxt'}]
+            overlay['services'][services['web']]['environment']['NODE_OPTIONS'] = '--max-old-space-size=448 --max-semi-space-size=8'
             overlay['services'][services['web']]['depends_on'] = {
                 services['api']: {'condition': 'service_healthy'},
                 'web-cache': {'condition': 'service_healthy'},
@@ -3187,6 +3189,7 @@ globalThis.fetch = async () => ({ ok: true, text: async () => '# HELP opennavo_w
             overlay = {'services': {name: {'environment': {}, 'networks': {}} for name in services.values()}}
             overlay['services'][services['web']]['volumes'] = [
                 {'source': str(directory / 'assets'), 'target': '/app/.output/public/_nuxt'}]
+            overlay['services'][services['web']]['environment']['NODE_OPTIONS'] = '--max-old-space-size=448 --max-semi-space-size=8'
             overlay['services'][services['admin']]['volumes'] = [
                 {'source': str(directory / 'admin.caddy'), 'target': '/etc/caddy/Caddyfile'},
                 {'source': str(directory / 'admin'), 'target': '/srv/admin'}]
@@ -3208,6 +3211,12 @@ globalThis.fetch = async () => ({ ok: true, text: async () => '# HELP opennavo_w
             cmd = candidate['services']['image-cache']['command']
             self.assertEqual(cmd[cmd.index('--maxmemory') + 1], '192mb')
             self.assertEqual(candidate['services']['image-cache']['deploy']['resources']['limits']['memory'], '256M')
+            web_cache_cmd = candidate['services']['web-cache']['command']
+            self.assertEqual(web_cache_cmd[web_cache_cmd.index('--maxmemory') + 1], '1280mb')
+            self.assertEqual(candidate['services']['web-cache']['deploy']['resources']['limits']['memory'], '1536M')
+            web_svc = candidate['services'][obj.services['web']]
+            self.assertEqual(web_svc['deploy']['resources']['limits']['memory'], '1024M')
+            self.assertEqual(web_svc['environment']['NODE_OPTIONS'], '--max-old-space-size=640 --max-semi-space-size=16')
 
 
 class DesktopApiActions(unittest.TestCase):

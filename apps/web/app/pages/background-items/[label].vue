@@ -15,6 +15,7 @@ import {
   uninstallLink,
   usableContent
 } from '~/utils/backgroundItems';
+import { isNoindexRobots } from '~/utils/ogPolicy';
 import { packagePath } from '~/utils/packageView';
 import { DESCRIPTION_WIDTH, fitSummary, withVariantNames } from '~/utils/seoTitles';
 
@@ -75,7 +76,10 @@ const appNames = computed(() =>
 
 const path = computed(() => labelPath(label.value, localePath('/')));
 // One address per label (the API's decision applied as robots, canonical and hreflang).
-usePageDecision(() => (item.value ? backgroundItemDecision(item.value, appLocale.value, path.value) : undefined));
+const decision = computed(() =>
+  item.value ? backgroundItemDecision(item.value, appLocale.value, path.value) : undefined
+);
+usePageDecision(decision);
 const breadcrumb = computed(() => [
   { label: t('nav.security'), href: localePath('/security') },
   { label: t('backgroundItems.title'), href: localePath('/background-items') },
@@ -89,14 +93,15 @@ const description = computed(() => {
   return summary || t('backgroundItems.item.metaDescription', { label: label.value, apps: appNames.value });
 });
 usePageSeo({ title: () => t('backgroundItems.item.metaTitle', { label: label.value }), description });
-defineOgImage('OgListSatori', {
-  locale: appLocale.value,
-  label: t('backgroundItems.ogLabel'),
-  title: label.value,
-  description: description.value,
-  icons: ogAppIcons(apps.value.map(app => app.package).filter(pkg => pkg.iconUrl)),
-  ...useOgFrame()
-});
+if (item.value && !isNoindexRobots(decision.value?.robots))
+  defineOgImage('OgListSatori', {
+    locale: appLocale.value,
+    label: t('backgroundItems.ogLabel'),
+    title: label.value,
+    description: description.value,
+    icons: ogAppIcons(apps.value.map(app => app.package).filter(pkg => pkg.iconUrl)),
+    ...useOgFrame()
+  });
 </script>
 
 <template>

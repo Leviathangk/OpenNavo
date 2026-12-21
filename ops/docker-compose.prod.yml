@@ -171,9 +171,9 @@ services:
     environment:
       HOST: 0.0.0.0
       PORT: '3000'
-      # Deterministic cap slightly above the current default; keep about 200 MiB in the 768 MiB cgroup
-      # for native/Buffer/WASM allocations. This is capacity control, not a leak fix.
-      NODE_OPTIONS: '--max-old-space-size=448 --max-semi-space-size=8'
+      # Deterministic cap with headroom in the 1024 MiB cgroup (~384 MiB for native/Buffer/WASM
+      # allocations alongside V8 old-space) so bursty SSR renders do not enter Mark-Compact death spirals.
+      NODE_OPTIONS: '--max-old-space-size=640 --max-semi-space-size=16'
       NUXT_API_BASE_INTERNAL: http://api-ssr:8080/api/v1
       NUXT_TRUSTED_PROXIES: ${CADDY_PROXY_IP:-172.30.80.2}
       # Diagnostic trust requires both ingress sanitization and the separately approved CF rule.
@@ -196,7 +196,7 @@ services:
     deploy:
       replicas: 2
       resources:
-        limits: {memory: 768M}
+        limits: {memory: 1024M}
     depends_on:
       api: {condition: service_healthy}
       web-cache: {condition: service_healthy}

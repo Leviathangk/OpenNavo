@@ -6,7 +6,7 @@ import { LOAD_SHED_DEFAULTS, LoadShedState, shedRequest } from '../server/utils/
 
 const states: LoadShedState[] = [];
 const sockets: Socket[] = [];
-function event(path: string, ua = 'PerplexityBot') {
+function event(path: string, ua = 'Mozilla/5.0 Chrome/145') {
   const socket = new Socket();
   sockets.push(socket);
   const req = new IncomingMessage(socket);

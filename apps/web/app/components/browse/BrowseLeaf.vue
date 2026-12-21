@@ -166,13 +166,14 @@ usePageSeo({
   page,
   description: () => description.value
 });
-defineOgImage('OgListSatori', {
-  locale: appLocale.value,
-  label: t('browse.crumb'),
-  title: brandlessTitle(t('browse.leafMetaTitle', { title: heading.value })),
-  description: description.value,
-  ...useOgFrame()
-});
+if (useCanRenderOgImage(sparse.value))
+  defineOgImage('OgListSatori', {
+    locale: appLocale.value,
+    label: t('browse.crumb'),
+    title: brandlessTitle(t('browse.leafMetaTitle', { title: heading.value })),
+    description: description.value,
+    ...useOgFrame()
+  });
 </script>
 
 <template>

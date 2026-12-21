@@ -106,8 +106,8 @@ const others = computed(() =>
     href: categoryHref(node)
   }))
 );
-// Share image (WP13): the category beside the first apps it lists.
-if (category.value)
+// Share image (WP13): the category beside the first apps it lists; skip closed locales, sorted/filtered variants and empty lists.
+if (category.value && useCanRenderOgImage(data.value?.total === 0))
   defineOgImage('OgListSatori', {
     locale: formattingLocale.value,
     label: t('og.category'),
