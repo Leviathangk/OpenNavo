@@ -176,13 +176,74 @@ const subtreeCategoryVisible = `c.visible AND (NOT COALESCE(sk.has_non_link, fal
 
 // Empty categories may be curated in advance; subtrees containing only Formula entries do not enter the catalog.
 const publicCategoryVisible = `c.visible AND (NOT EXISTS (WITH RECURSIVE subtree AS (SELECT c.id UNION ALL SELECT child.id FROM categories child JOIN subtree parent ON child.parent_id=parent.id) SELECT 1 FROM package_categories pc JOIN subtree ON subtree.id=pc.category_id JOIN packages legacy_package ON legacy_package.id=pc.package_id WHERE legacy_package.kind<>'link') OR EXISTS (WITH RECURSIVE subtree AS (SELECT c.id UNION ALL SELECT child.id FROM categories child JOIN subtree parent ON child.parent_id=parent.id) SELECT 1 FROM package_categories pc JOIN subtree ON subtree.id=pc.category_id JOIN packages cp ON cp.id=pc.package_id WHERE cp.kind='cask')) AND c.applies_to<>'formula'`
-const packageView = `SELECT (to_jsonb(p)-ARRAY['raw','raw_hash','search_text','search_vector']) ||
- jsonb_build_object('link',(SELECT jsonb_build_object('homepage',l.homepage,'downloadUrl',l.download_url,'github',CASE WHEN l.github_repo IS NULL THEN NULL ELSE jsonb_build_object('repo',l.github_repo,'latest',l.latest) END,'teamId',l.team_id,'pricing',l.pricing,'notes',l.notes,'adoptedByCask',NULL) FROM link_apps l WHERE l.package_id=p.id AND p.kind='link'),'bundle_ids',(SELECT l.bundle_ids FROM link_apps l WHERE l.package_id=p.id AND p.kind='link'),'upstream_disabled',p.disabled,'disabled',` + PackageDisabledSQL + `,'meta',COALESCE(to_jsonb(m),'{}'::jsonb),'i18n',COALESCE(to_jsonb(i),jsonb_build_object('source_locale',p.source_locale,'locale',p.source_locale)),'icon_url',COALESCE(a.url,m.icon_url),'icon_variants',` + assetResponsiveSQL + `,'source_path',COALESCE(p.raw->>'ruby_source_path',''),
+
+// Project explicit columns instead of to_jsonb(p) - ARRAY[...]: to_jsonb(p) de-TOASTs raw and
+// also serialized search_content (~9 KB/row), which Go immediately discarded on unmarshal.
+// Split across two jsonb_build_object calls to stay well below Postgres's 100-argument function limit.
+const packageView = `SELECT (jsonb_build_object(
+ 'id',p.id,'kind',p.kind,'token',p.token,'full_token',p.full_token,'name',p.name,'names',p.names,'tap',p.tap,
+ 'version',p.version,'version_base',p.version_base,'source_locale',p.source_locale,'desc_en',p.desc_en,
+ 'homepage',p.homepage,'license',p.license,'caveats',p.caveats,'download_url',p.download_url,
+ 'download_size',p.download_size,'min_macos',p.min_macos,'auto_updates',p.auto_updates,'keg_only',p.keg_only,
+ 'supports_arm64',p.supports_arm64,'supports_x86_64',p.supports_x86_64,'deprecated',p.deprecated,
+ 'upstream_disabled',p.disabled,'disabled',` + PackageDisabledSQL + `,'stale_disabled',p.stale_disabled,
+ 'is_font',p.is_font,'is_library',p.is_library,
+ 'deprecation_date',p.deprecation_date,'deprecation_reason',p.deprecation_reason,'deprecation_replacement',p.deprecation_replacement,
+ 'disable_date',p.disable_date,'disable_reason',p.disable_reason,'disable_replacement',p.disable_replacement,
+ 'installs_30d',p.installs_30d,'installs_90d',p.installs_90d,'installs_365d',p.installs_365d,
+ 'on_request_30d',p.on_request_30d,'on_request_90d',p.on_request_90d,'on_request_365d',p.on_request_365d
+) || jsonb_build_object(
+ 'rank_30d',p.rank_30d,'popularity',p.popularity,'version_changed_at',p.version_changed_at,
+ 'updated_at',p.updated_at,'homebrew_checked_at',p.homebrew_checked_at,
+ 'artifacts',p.artifacts,'dependencies',p.dependencies,'conflicts_with',p.conflicts_with,
+ 'link',(SELECT jsonb_build_object('homepage',l.homepage,'downloadUrl',l.download_url,'github',CASE WHEN l.github_repo IS NULL THEN NULL ELSE jsonb_build_object('repo',l.github_repo,'latest',l.latest) END,'teamId',l.team_id,'pricing',l.pricing,'notes',l.notes,'adoptedByCask',NULL) FROM link_apps l WHERE l.package_id=p.id AND p.kind='link'),
+ 'bundle_ids',(SELECT l.bundle_ids FROM link_apps l WHERE l.package_id=p.id AND p.kind='link'),
+ 'meta',COALESCE(to_jsonb(m),'{}'::jsonb),
+ 'i18n',COALESCE(to_jsonb(i),jsonb_build_object('source_locale',p.source_locale,'locale',p.source_locale)),
+ 'icon_url',COALESCE(a.url,m.icon_url),'icon_variants',` + assetResponsiveSQL + `,
+ 'source_path',COALESCE(p.raw->>'ruby_source_path',''),
  'download_sha256',CASE WHEN COALESCE(p.raw->>'sha256',p.raw#>>'{urls,stable,checksum}') ~ '^[a-fA-F0-9]{64}$' THEN lower(COALESCE(p.raw->>'sha256',p.raw#>>'{urls,stable,checksum}')) ELSE NULL END,
  'categories',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',c.id,'source_locale',c.source_locale,'machine_translated',COALESCE(ci.machine_translated,false),'slug',c.slug,'name',COALESCE(ci.name,c.slug),'icon',c.icon,'is_primary',pc.is_primary,'confidence',pc.confidence) ORDER BY pc.is_primary DESC,c.sort,c.id)
  FROM package_categories pc JOIN categories c ON c.id=pc.category_id LEFT JOIN LATERAL (SELECT t.* FROM category_i18n t CROSS JOIN (SELECT ?::text requested) lang WHERE NULLIF(t.name,'') IS NOT NULL AND t.category_id=c.id AND t.locale IN (lang.requested,c.source_locale,'en-US') ORDER BY ` + publicLocaleOrder + ` LIMIT 1) ci ON TRUE
- WHERE pc.package_id=p.id AND c.visible),'[]'::jsonb)) AS data` + publicJoins + `
+ WHERE pc.package_id=p.id AND c.visible),'[]'::jsonb))) AS data` + publicJoins + `
  LEFT JOIN LATERAL (SELECT t.* FROM package_i18n t CROSS JOIN (SELECT ?::text requested) lang WHERE COALESCE(NULLIF(t.display_name,''),NULLIF(t.summary,''),NULLIF(t.description,'')) IS NOT NULL AND t.package_id=p.id AND t.locale IN (lang.requested,p.source_locale,'en-US') ORDER BY ` + publicLocaleOrder + ` LIMIT 1) i ON TRUE LEFT JOIN assets a ON a.id=m.icon_asset_id`
+
+// Lean projection for list, ranking, related, dependent and lookup views that never read
+// dependencies (~18 KB/row), artifacts, conflicts_with, caveats, raw or full descriptions.
+const packageSummaryView = `SELECT jsonb_build_object(
+ 'id',p.id,'kind',p.kind,'token',p.token,'name',p.name,'version',p.version,'version_base',p.version_base,
+ 'source_locale',p.source_locale,'desc_en',p.desc_en,'auto_updates',p.auto_updates,'deprecated',p.deprecated,
+ 'upstream_disabled',p.disabled,'disabled',` + PackageDisabledSQL + `,'stale_disabled',p.stale_disabled,
+ 'is_font',p.is_font,'is_library',p.is_library,
+ 'installs_30d',p.installs_30d,'installs_90d',p.installs_90d,'installs_365d',p.installs_365d,
+ 'rank_30d',p.rank_30d,'popularity',p.popularity,'version_changed_at',p.version_changed_at,
+ 'link',(SELECT jsonb_build_object('homepage',l.homepage,'downloadUrl',l.download_url,'github',CASE WHEN l.github_repo IS NULL THEN NULL ELSE jsonb_build_object('repo',l.github_repo,'latest',l.latest) END,'teamId',l.team_id,'pricing',l.pricing,'notes',l.notes,'adoptedByCask',NULL) FROM link_apps l WHERE l.package_id=p.id AND p.kind='link'),
+ 'bundle_ids',(SELECT l.bundle_ids FROM link_apps l WHERE l.package_id=p.id AND p.kind='link'),
+ 'meta',jsonb_build_object('accent_color',m.accent_color,'editor_choice',COALESCE(m.editor_choice,false),'hidden',COALESCE(m.hidden,false)),
+ 'i18n',CASE WHEN i.package_id IS NULL THEN jsonb_build_object('source_locale',p.source_locale,'locale',p.source_locale)
+  ELSE jsonb_build_object('display_name',i.display_name,'summary',i.summary,'locale',i.locale,'source_locale',i.source_locale,'machine_translated',i.machine_translated) END,
+ 'icon_url',COALESCE(a.url,m.icon_url),'icon_variants',` + assetResponsiveSQL + `,
+ 'categories',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',c.id,'source_locale',c.source_locale,'machine_translated',COALESCE(ci.machine_translated,false),'slug',c.slug,'name',COALESCE(ci.name,c.slug),'icon',c.icon,'is_primary',pc.is_primary) ORDER BY pc.is_primary DESC,c.sort,c.id)
+ FROM package_categories pc JOIN categories c ON c.id=pc.category_id LEFT JOIN LATERAL (SELECT t.name,t.machine_translated FROM category_i18n t CROSS JOIN (SELECT ?::text requested) lang WHERE NULLIF(t.name,'') IS NOT NULL AND t.category_id=c.id AND t.locale IN (lang.requested,c.source_locale,'en-US') ORDER BY ` + publicLocaleOrder + ` LIMIT 1) ci ON TRUE
+ WHERE pc.package_id=p.id AND c.visible AND pc.is_primary),'[]'::jsonb)) AS data` + publicJoins + `
+ LEFT JOIN LATERAL (SELECT t.package_id,t.display_name,t.summary,t.locale,t.source_locale,t.machine_translated FROM package_i18n t CROSS JOIN (SELECT ?::text requested) lang WHERE COALESCE(NULLIF(t.display_name,''),NULLIF(t.summary,''),NULLIF(t.description,'')) IS NOT NULL AND t.package_id=p.id AND t.locale IN (lang.requested,p.source_locale,'en-US') ORDER BY ` + publicLocaleOrder + ` LIMIT 1) i ON TRUE LEFT JOIN assets a ON a.id=m.icon_asset_id`
+
+func (s *Store) publicSummaryRows(ctx context.Context, locale, condition, order string, args ...any) ([]PublicPackage, error) {
+	var rows []struct{ Data json.RawMessage }
+	params := append([]any{locale, locale}, args...)
+	if err := s.DB.WithContext(ctx).Raw(linkSQL(ctx, packageSummaryView+" WHERE p.kind='cask' AND "+publicReadable+" AND "+condition+" "+order), params...).Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("query public package summaries: %w", err)
+	}
+	out := make([]PublicPackage, 0, len(rows))
+	for _, row := range rows {
+		var p PublicPackage
+		if err := json.Unmarshal(row.Data, &p); err != nil {
+			return nil, fmt.Errorf("decode package summary view: %w", err)
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
 
 func (s *Store) publicRows(ctx context.Context, locale, condition, order string, args ...any) ([]PublicPackage, error) {
 	var rows []struct{ Data json.RawMessage }
@@ -218,14 +279,13 @@ func (s *Store) publicRows(ctx context.Context, locale, condition, order string,
 	return out, nil
 }
 
-// publicPage selects the ordered page of IDs before building the JSON view: packageView
-// references the whole row, which would otherwise de-TOAST every candidate row.
+// publicPage selects the ordered page of IDs before building the JSON view.
 func (s *Store) publicPage(ctx context.Context, locale, condition, order string, args ...any) ([]PublicPackage, error) {
 	var ids []int64
 	if err := s.DB.WithContext(ctx).Raw(linkSQL(ctx, "SELECT p.id"+publicJoins+" WHERE p.kind='cask' AND "+condition+" "+order), args...).Scan(&ids).Error; err != nil {
 		return nil, fmt.Errorf("query public package page: %w", err)
 	}
-	return s.PublicPackagesByID(ctx, ids, locale)
+	return s.PublicPackageSummariesByID(ctx, ids, locale)
 }
 func publicCondition(f PublicFilter) (string, []any) {
 	condition := publicVisible
@@ -317,7 +377,7 @@ func (s *Store) PublicPackagesByRef(ctx context.Context, refs []publicapi.Packag
 	if hasLinks {
 		queryCtx = domain.WithLinks(ctx, true)
 	}
-	rows, err := s.publicRows(queryCtx, locale, "(p.kind,p.token) IN ("+strings.Join(placeholders, ",")+") AND p.removed_at IS NULL", "", args...)
+	rows, err := s.publicSummaryRows(queryCtx, locale, "(p.kind,p.token) IN ("+strings.Join(placeholders, ",")+") AND p.removed_at IS NULL", "", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -346,6 +406,21 @@ func (s *Store) PublicPackagesByID(ctx context.Context, ids []int64, locale stri
 	if err != nil {
 		return nil, err
 	}
+	return orderPublicPackages(rows, ids), nil
+}
+
+func (s *Store) PublicPackageSummariesByID(ctx context.Context, ids []int64, locale string) ([]PublicPackage, error) {
+	if len(ids) == 0 {
+		return []PublicPackage{}, nil
+	}
+	rows, err := s.publicSummaryRows(ctx, locale, "p.id IN ?", "", ids)
+	if err != nil {
+		return nil, err
+	}
+	return orderPublicPackages(rows, ids), nil
+}
+
+func orderPublicPackages(rows []PublicPackage, ids []int64) []PublicPackage {
 	// IN returns rows in arbitrary order; keep the caller's order.
 	position := make(map[int64]int, len(ids))
 	for index, id := range ids {
@@ -354,7 +429,7 @@ func (s *Store) PublicPackagesByID(ctx context.Context, ids []int64, locale stri
 		}
 	}
 	sort.SliceStable(rows, func(a, b int) bool { return position[rows[a].ID] < position[rows[b].ID] })
-	return rows, nil
+	return rows
 }
 func (s *Store) PublicCategories(ctx context.Context, locale string) ([]PublicCategory, error) {
 	var rows []PublicCategory
@@ -409,7 +484,7 @@ func (s *Store) PublicRelated(ctx context.Context, p PublicPackage, locale strin
 		}
 		ids = append(ids, candidates...)
 	}
-	return s.PublicPackagesByID(ctx, ids, locale)
+	return s.PublicPackageSummariesByID(ctx, ids, locale)
 }
 func (s *Store) PublicDependents(ctx context.Context, p PublicPackage, locale string) ([]PublicPackage, int, error) {
 	tokens, err := json.Marshal([]string{p.Token})
@@ -440,7 +515,7 @@ func (s *Store) PublicDependents(ctx context.Context, p PublicPackage, locale st
 	for _, row := range rows {
 		ids = append(ids, row.ID)
 	}
-	out, err := s.PublicPackagesByID(ctx, ids, locale)
+	out, err := s.PublicPackageSummariesByID(ctx, ids, locale)
 	return out, rows[0].Total, err
 }
 func (s *Store) PublicScreenshots(ctx context.Context, id int64, locale string) (json.RawMessage, error) {

@@ -6,6 +6,7 @@ import type { RenderedArticle } from '@opennavo/ui/markdown';
 import { hreflangsFor } from '~~/shared/utils/hreflang';
 import { packagePath } from '~/utils/packageView';
 import { withVariantNames } from '~/utils/seoTitles';
+import { isNoindexRobots } from '~/utils/ogPolicy';
 import { localizeArticlePath } from '~/utils/articleLinks';
 import {
   ARTICLE_SLUG,
@@ -102,21 +103,22 @@ const feedPath = useArticleFeed();
 
 // Share image: the headline beside the apps it covers. Its path also stands in for a missing cover
 // in structured data; kept in state so hydration sees the server's value.
-const ogPaths = article.value
-  ? defineOgImage('OgListSatori', {
-      locale: appLocale.value,
-      label: typeLabel.value,
-      title: article.value.title,
-      description: article.value.summary ?? undefined,
-      icons: article.value.packages.slice(0, 4).map(pkg => ({
-        name: pkg.displayName,
-        token: pkg.token,
-        src: pkg.iconUrl,
-        accent: pkg.accentColor
-      })),
-      ...useOgFrame()
-    })
-  : [];
+const ogPaths =
+  article.value && !isNoindexRobots(articleRobots(article.value, appLocale.value, openLocales.value))
+    ? defineOgImage('OgListSatori', {
+        locale: appLocale.value,
+        label: typeLabel.value,
+        title: article.value.title,
+        description: article.value.summary ?? undefined,
+        icons: article.value.packages.slice(0, 4).map(pkg => ({
+          name: pkg.displayName,
+          token: pkg.token,
+          src: pkg.iconUrl,
+          accent: pkg.accentColor
+        })),
+        ...useOgFrame()
+      })
+    : [];
 const shareImage = useState(`article-og:${slug.value}:${locale.value}`, () => ogPaths[0] ?? '');
 
 type ArticleInput = NonNullable<Parameters<typeof defineArticle>[0]>;

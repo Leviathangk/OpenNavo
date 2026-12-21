@@ -122,7 +122,7 @@ func TestSitemapListsLaterVersionsPagesWithEnoughNotes(t *testing.T) {
 	count, err := st.RefreshPackagePageStates(ctx, 100)
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
-	require.Equal(t, []int{2}, laterPages())
+	require.Empty(t, laterPages(), "paginated ?page=2+ versions URLs are omitted from XML sitemaps")
 }
 
 // Page 1 and page 2 are judged separately: when page 1's notes are thin, a qualifying page 2 is still
@@ -162,8 +162,7 @@ func TestSitemapListsLaterVersionsPagesWhenPageOneIsThin(t *testing.T) {
 		}
 	}
 	require.False(t, english.Pages.Versions.InSitemap, "page 1's notes are thin")
-	require.NotNil(t, english.VersionsPages, "page 2 qualifies on its own notes")
-	require.Equal(t, []int{2}, *english.VersionsPages)
+	require.Nil(t, english.VersionsPages, "paginated ?page=2+ URLs are omitted from XML sitemaps")
 
 	first, err := svc.ReleasePage(ctx, "cask", "thin-first-versions", "en-US", 1, seo.VersionsPageSize, false)
 	require.NoError(t, err)
@@ -173,7 +172,7 @@ func TestSitemapListsLaterVersionsPagesWhenPageOneIsThin(t *testing.T) {
 	second, err := svc.ReleasePage(ctx, "cask", "thin-first-versions", "en-US", 2, seo.VersionsPageSize, false)
 	require.NoError(t, err)
 	require.Equal(t, seo.IndexableRobots, string(second.Indexing.Robots))
-	require.True(t, second.Indexing.InSitemap, "the release page reports the URL the sitemap lists")
+	require.False(t, second.Indexing.InSitemap, "paginated ?page=2+ URLs stay indexable via pagination links without entering sitemaps")
 }
 
 // While the global versions sitemap is off, the approved pilot's English pages stay listed in both the

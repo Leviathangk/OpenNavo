@@ -214,13 +214,7 @@ describe('sitemap source snapshot cache', () => {
       _sitemap: VERSIONS_SITEMAP_PILOT_BUCKET
     });
     expect(pilotEntry).not.toHaveProperty('alternatives');
-    const laterEntry = pilotEntries.find(entry => entry.loc === `/apps/${pilot.token}/versions?page=2`);
-    expect(laterEntry).toMatchObject({
-      loc: `/apps/${pilot.token}/versions?page=2`,
-      lastmod: '2026-11-02T00:00:00Z',
-      _sitemap: VERSIONS_SITEMAP_PILOT_BUCKET
-    });
-    expect(laterEntry).not.toHaveProperty('alternatives');
+    expect(pilotEntries.some(entry => entry.loc.includes('?page='))).toBe(false);
     const [secondEntry] = await bucket(secondPilotBucket);
     expect(secondEntry).toMatchObject({
       loc: `/apps/${secondPilot.token}/versions`,
@@ -230,7 +224,7 @@ describe('sitemap source snapshot cache', () => {
     await expect(bucket(packageSitemapName('versions', other.token))).rejects.toMatchObject({ statusCode: 410 });
   });
 
-  it('keeps a pilot bucket whose only listed URL is a later page', async () => {
+  it('omits a pilot bucket when page 1 is not listed even if older APIs report later pages', async () => {
     const app = {
       kind: 'cask',
       token: VERSIONS_SITEMAP_PILOT_TOKEN,
@@ -248,12 +242,9 @@ describe('sitemap source snapshot cache', () => {
     settings.pages.versionsSitemap = false;
     settings.revision += 1;
 
-    // The pilot sub-sitemap lists page 2, so the index must name the bucket even without page 1.
     const name = packageSitemapName('versions', app.token);
-    expect(await index()).toContainEqual({ _sitemapName: name });
-    expect(await bucket(name)).toEqual([
-      expect.objectContaining({ loc: `/apps/${app.token}/versions?page=2`, lastmod: '2026-11-02T00:00:00Z' })
-    ]);
+    expect(await index()).not.toContainEqual({ _sitemapName: name });
+    expect(await bucket(name)).toEqual([]);
   });
 
   it('keeps the legacy pilot page 1 while the API does not apply pilot decisions', async () => {
@@ -309,7 +300,7 @@ describe('sitemap source snapshot cache', () => {
     await expect(bucket(packageSitemapName('versions', removed.token))).rejects.toMatchObject({ statusCode: 410 });
   });
 
-  it('lists later versions pages when the global versions sitemap is on', async () => {
+  it('omits paginated ?page=2+ versions URLs when the global versions sitemap is on', async () => {
     const app = {
       kind: 'cask',
       token: 'later-app',
@@ -324,15 +315,13 @@ describe('sitemap source snapshot cache', () => {
     };
     const { bucket } = await setup([app]);
     const urls = await bucket(packageSitemapName('versions', app.token));
+    expect(urls.map(url => url.loc)).toEqual(['/apps/later-app/versions']);
     expect(urls.find(url => url.loc === '/apps/later-app/versions')).toMatchObject({
       lastmod: '2026-11-01T00:00:00Z'
     });
-    expect(urls.find(url => url.loc === '/apps/later-app/versions?page=2')).toMatchObject({
-      lastmod: '2026-11-02T00:00:00Z'
-    });
   });
 
-  it('keeps a versions bucket whose only URL is a later page', async () => {
+  it('omits a versions bucket whose only qualifying URL would be a paginated later page', async () => {
     const app = {
       kind: 'cask',
       token: 'later-only',
@@ -348,13 +337,11 @@ describe('sitemap source snapshot cache', () => {
     };
     const { index, bucket } = await setup([app]);
     const name = packageSitemapName('versions', app.token);
-    expect(await index()).toContainEqual({ _sitemapName: name });
-    expect(await bucket(name)).toEqual([
-      expect.objectContaining({ loc: '/apps/later-only/versions?page=2', lastmod: '2026-11-02T00:00:00Z' })
-    ]);
+    expect(await index()).not.toContainEqual({ _sitemapName: name });
+    expect(await bucket(name)).toEqual([]);
   });
 
-  it('lists a qualifying later versions page without page 1 and names only its own languages', async () => {
+  it('lists only canonical page 1 languages when page 1 is thin in one locale and omits ?page=2+', async () => {
     const app = {
       kind: 'cask',
       token: 'thin-first-page',
@@ -385,20 +372,8 @@ describe('sitemap source snapshot cache', () => {
     const urls = await bucket(name);
     expect(urls.map(url => url.loc)).toEqual([
       '/zh/apps/thin-first-page/versions',
-      '/ja/apps/thin-first-page/versions',
-      '/apps/thin-first-page/versions?page=2',
-      '/zh/apps/thin-first-page/versions?page=2'
+      '/ja/apps/thin-first-page/versions'
     ]);
-    // Page 2 alternates name only the languages whose own page 2 qualifies, never page-1-only ja-JP.
-    const english = urls.find(url => url.loc === '/apps/thin-first-page/versions?page=2');
-    expect(english).toMatchObject({ lastmod: '2026-11-02T00:00:00Z' });
-    const hreflang = english!.alternatives!.map(alternative => alternative.hreflang);
-    expect(hreflang).toContain('zh-Hans');
-    expect(hreflang).not.toContain('ja-JP');
-    expect(hreflang).not.toContain('ja');
-    expect(urls.find(url => url.loc === '/zh/apps/thin-first-page/versions?page=2')).toMatchObject({
-      lastmod: '2026-11-04T00:00:00Z'
-    });
   });
 
   it('checks source switches even with a warm populated index and restores enabled buckets', async () => {

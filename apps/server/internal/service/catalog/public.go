@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math"
 	"net/url"
-	"slices"
 	"strings"
 	"time"
 
@@ -147,7 +146,7 @@ func Summaries(rows []store.PublicPackage) []publicapi.PackageSummary {
 	return out
 }
 func (s *PublicService) SummariesByID(ctx context.Context, ids []int64, locale string) (map[int64]publicapi.PackageSummary, error) {
-	rows, err := s.Store.PublicPackagesByID(ctx, ids, locale)
+	rows, err := s.Store.PublicPackageSummariesByID(ctx, ids, locale)
 	out := map[int64]publicapi.PackageSummary{}
 	for _, row := range rows {
 		out[row.ID] = summary(row)
@@ -840,7 +839,7 @@ func (s *PublicService) Sitemap(ctx context.Context, group string, current, size
 	// The key names the page-decision contract. Bump its version whenever a decision changes meaning, so a
 	// deployed API never serves pages cached under the previous rule (the web copies these rows into its own
 	// catalog snapshot for up to half an hour). Invalidations still match c:pkg:sitemap:*.
-	key := fmt.Sprintf("c:pkg:sitemap:v2:%s:%d:%d", group, current, size)
+	key := fmt.Sprintf("c:pkg:sitemap:v3:%s:%d:%d", group, current, size)
 	backend := cache.Scope(ctx, s.Cache)
 	// The computation outlives a caller that disconnects, so the page still reaches the cache for the next one.
 	result, err, _ := sitemapLoads.Do(fmt.Sprintf("%p|%s|%s", s.Store, key, cache.Namespace(backend)), func() (any, error) {
@@ -895,22 +894,9 @@ func (s *PublicService) sitemap(ctx context.Context, group string, current, size
 		}
 		dates[state.PackageID][state.Locale][key] = state.ContentModifiedAt.UTC()
 	}
-	// Later versions pages are judged page by page with the same rule the release page reports, so a thin
-	// page 1 cannot hide a page 2 that qualifies and the sitemap never names a page the server marks thin.
-	laterPageNumbers := map[int64][]int{}
-	for _, state := range states {
-		if state.PageKind != "versions" || state.PageNumber < 2 || slices.Contains(laterPageNumbers[state.PackageID], state.PageNumber) {
-			continue
-		}
-		laterPageNumbers[state.PackageID] = append(laterPageNumbers[state.PackageID], state.PageNumber)
-	}
-	// States arrive grouped by language, so a page number first seen in a language with gaps can precede
-	// a lower one found later. Keep the advertised pages ascending.
-	for _, pages := range laterPageNumbers {
-		slices.Sort(pages)
-	}
+	// XML sitemaps list only canonical page 1 for versions; paginated ?page=2+ URLs are omitted so
+	// search engines discover them via pagination links instead of inflating sitemaps or hitting 404s.
 	for _, row := range rows {
-		facts := row.Facts()
 		locales := []publicapi.SitemapLocale{}
 		for _, locale := range seo.Locales {
 			pages := packagePages(row, locale, policy)
@@ -935,16 +921,6 @@ func (s *PublicService) sitemap(ctx context.Context, group string, current, size
 				}
 			}
 			entry := publicapi.SitemapLocale{Locale: publicapi.Locale(locale), Lastmod: lastmod, Pages: &pages, PageLastmod: &pageDates}
-			later := []int{}
-			for _, pageNumber := range laterPageNumbers[row.ID] {
-				ref := seo.PageRef{Kind: seo.PageVersions, Locale: locale, Page: pageNumber}
-				if seo.DecisionRobots(seo.DecidePage(facts, ref, policy).Robots).Index {
-					later = append(later, pageNumber)
-				}
-			}
-			if len(later) > 0 {
-				entry.VersionsPages = &later
-			}
 			locales = append(locales, entry)
 		}
 		if len(locales) == 0 {

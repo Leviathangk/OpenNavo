@@ -44,15 +44,16 @@ useItemListSchema(
 );
 
 usePageSeo({ title: () => t('recent.metaTitle'), page, description: () => t('recent.metaDescription') });
-// Share image (WP13): the list beside the latest updated apps.
-defineOgImage('OgListSatori', {
-  locale: toAppLocale(locale.value),
-  label: t('recent.title'),
-  title: brandlessTitle(t('recent.metaTitle')),
-  description: t('recent.description'),
-  icons: ogAppIcons(data.value?.records),
-  ...useOgFrame()
-});
+// Share image (WP13): the list beside the latest updated apps; skip closed locales, paginated noindex pages and empty lists.
+if (useCanRenderOgImage(data.value?.total === 0))
+  defineOgImage('OgListSatori', {
+    locale: toAppLocale(locale.value),
+    label: t('recent.title'),
+    title: brandlessTitle(t('recent.metaTitle')),
+    description: t('recent.description'),
+    icons: ogAppIcons(data.value?.records),
+    ...useOgFrame()
+  });
 </script>
 
 <template>

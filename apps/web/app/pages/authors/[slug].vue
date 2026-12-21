@@ -96,7 +96,7 @@ useHead(() =>
     ? { meta: [{ name: 'robots', content: 'noindex, follow', tagPriority: 'high' as const }] }
     : {}
 );
-if (author.value)
+if (author.value && useCanRenderOgImage(Boolean(data.value && !total.value)))
   defineOgImage('OgListSatori', {
     locale: toAppLocale(locale.value),
     label: t('authors.label'),

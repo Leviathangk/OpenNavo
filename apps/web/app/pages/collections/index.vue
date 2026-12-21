@@ -79,13 +79,14 @@ const metaDescription = computed(() =>
 
 usePageSeo({ title: () => t('collections.metaTitle'), page, description: metaDescription });
 // Share image (WP13): the brand icon stands beside the text; collections show their own apps.
-defineOgImage('OgListSatori', {
-  locale: formattingLocale.value,
-  label: t('collections.title'),
-  title: brandlessTitle(t('collections.metaTitle')),
-  description: t('collections.description'),
-  ...useOgFrame()
-});
+if (useCanRenderOgImage(data.value?.total === 0))
+  defineOgImage('OgListSatori', {
+    locale: formattingLocale.value,
+    label: t('collections.title'),
+    title: brandlessTitle(t('collections.metaTitle')),
+    description: t('collections.description'),
+    ...useOgFrame()
+  });
 </script>
 
 <template>

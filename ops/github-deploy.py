@@ -1427,6 +1427,10 @@ class Deployment:
             service.setdefault('labels', {})['org.opencontainers.image.revision'] = self.payload['sha']
             if kind == 'web':
                 service.setdefault('deploy', {})['replicas'] = self.web_replicas
+                set_memory_limit(service, '1024M')
+                web_env = service.setdefault('environment', {})
+                if web_env.get('NODE_OPTIONS') == '--max-old-space-size=448 --max-semi-space-size=8':
+                    web_env['NODE_OPTIONS'] = '--max-old-space-size=640 --max-semi-space-size=16'
                 service['stop_grace_period'] = '90s'
                 # Check both the internal listener and a cheap Nitro route; readiness must not flap
                 # when the API is briefly restarting during a rolling deployment.
@@ -1535,6 +1539,14 @@ class Deployment:
         if 'WEB_INTERNAL_URL' in worker_env:
             for old, replacement in {**self.aliases, self.state['services']['web']: self.services['web']}.items():
                 worker_env['WEB_INTERNAL_URL'] = worker_env['WEB_INTERNAL_URL'].replace(old, replacement)
+        # Disposable shared page/API cache. Reconcile legacy 768mb overlays up to 1280mb/1536M so
+        # web HTML entries do not continuously evict API query caches in DB 1.
+        web_cache = overlay['services'].setdefault('web-cache', {
+            'image': '${REDIS_IMAGE:-registry.hub.docker.com/library/redis:8}',
+            'restart': 'unless-stopped',
+            'healthcheck': {'test': ['CMD', 'redis-cli', 'ping'], 'interval': '30s', 'timeout': '3s', 'retries': 3}})
+        web_cache['command'] = ['redis-server', '--save', '', '--appendonly', 'no', '--maxmemory', '1280mb', '--maxmemory-policy', 'allkeys-lru']
+        set_memory_limit(web_cache, '1536M')
         # Disposable isolated OG storage. Also provision it on existing hosts whose base compose
         # predates this service, and update existing overlays to the current cap; no ports/volumes
         # and no changes to business Redis.

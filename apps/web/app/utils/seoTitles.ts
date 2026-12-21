@@ -215,9 +215,25 @@ export interface TitleOverflow {
   titleWidth: number;
 }
 
-/** One warning per title that cannot fit without cutting the name; the name is never truncated. */
+const MAX_REPORTED_TITLE_OVERFLOWS = 512;
+const reportedTitleOverflows = new Set<string>();
+
+/** Clears deduplicated overflow warnings (for tests). */
+export function resetTitleOverflowWarnings(): void {
+  reportedTitleOverflows.clear();
+}
+
+/**
+ * One warning per distinct overflow signature per process; the name is never truncated.
+ * Deduplication keeps repeated SSR renders of long catalog names from flooding production logs.
+ */
 export function reportTitleOverflow(record: TitleOverflow): void {
-  console.warn(`[seo-title] over budget: ${JSON.stringify(record)}`);
+  const payload = JSON.stringify(record);
+  if (reportedTitleOverflows.has(payload)) return;
+  if (reportedTitleOverflows.size < MAX_REPORTED_TITLE_OVERFLOWS) {
+    reportedTitleOverflows.add(payload);
+  }
+  console.warn(`[seo-title] over budget: ${payload}`);
 }
 
 export interface TitleFit {

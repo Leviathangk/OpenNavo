@@ -23,6 +23,7 @@ import {
   loadShedPath,
   loadShedState,
   loadShedTier,
+  ogImageAllowed,
   shedRequest,
   shouldShed,
   type LoadShedTier
@@ -492,5 +493,51 @@ describe('AI training crawler budget', () => {
       crawlerPerMinute: 6,
       crawlerBurst: 12
     });
+  });
+
+  it('blocks non-preview crawlers from dynamic /_og/ renders while allowing browsers, link previews and search engines', async () => {
+    const state = new LoadShedState(() => 0);
+    const server = await serve(state);
+    try {
+      for (const ua of [
+        'Mozilla/5.0 (compatible; ExaSearchBot-Images/1.0; +https://crawler.exa.ai)',
+        'Meta-WebIndexer/1.1',
+        'AhrefsBot/7.0',
+        'SemrushBot/7~bl',
+        'GPTBot/1.4',
+        'ClaudeBot/1.0',
+        'OAI-SearchBot/1.0',
+        'OpenNavo-Probe/1.0 IndexNow'
+      ]) {
+        expect(ogImageAllowed(agentLabel(ua)), ua).toBe(false);
+        expect(await server.status(ua, '/_og/d/c_OgPackageSatori,token_vlc.png'), ua).toBe(429);
+      }
+      for (const ua of [
+        'Mozilla/5.0 Chrome/145',
+        'Twitterbot/1.0',
+        'Slackbot-LinkExpanding 1.0',
+        'facebookexternalhit/1.1',
+        'LinkedInBot/1.0',
+        'Discordbot/2.0',
+        'TelegramBot',
+        'Googlebot/2.1',
+        'Google-InspectionTool',
+        'bingbot/2.0',
+        'BingPreview/1.0',
+        'Applebot/0.1'
+      ]) {
+        expect(ogImageAllowed(agentLabel(ua)), ua).toBe(true);
+        expect(await server.status(ua, '/_og/d/c_OgPackageSatori,token_vlc.png'), ua).toBe(200);
+      }
+      expect(state.render()).toContain(
+        'opennavo_web_load_shed_total{agent="other_bot",tier="low",level="og_crawler"} 1'
+      );
+      expect(state.render()).toContain(
+        'opennavo_web_load_shed_total{agent="meta_webindexer",tier="medium",level="og_crawler"} 1'
+      );
+    } finally {
+      state.stop();
+      await server.close();
+    }
   });
 });

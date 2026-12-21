@@ -6,6 +6,7 @@ import type { PackageKind } from '@opennavo/shared';
 import { OnBreadcrumb, OnErrorState, OnIcon, OnPackageNotice, OnTabs } from '@opennavo/ui';
 import { packageLink, packagePath } from '~/utils/packageView';
 import { lifecycleReason } from '~/utils/packageInstall';
+import { shouldRenderPackageOgImage, type PackageOgTab } from '~/utils/ogPolicy';
 import { appEntityId } from '~/utils/structuredData';
 import { hasTroubleshootingPage, troubleshootingPath } from '~/utils/troubleshooting';
 
@@ -23,9 +24,19 @@ const { data: pkg, error, refresh, token, removed } = await usePackage(props.kin
 const kind = computed(() => pkg.value?.kind ?? props.kind);
 const isLink = computed(() => kind.value === 'link');
 
-// Share image (08 §14, WP13): every tab reuses the app's card; removed apps keep their name.
+type Tab = PackageOgTab;
+
+const tab = computed<Tab>(() => {
+  const last = route.path.split('/').at(-1);
+  return last === 'versions' || last === 'dependencies' || last === 'details' || last === 'troubleshooting'
+    ? last
+    : 'overview';
+});
+
+// Share image (08 §14, WP13): skip dynamic Satori cards on noindex tabs/pages (details, dependencies,
+// closed locales, unindexed fonts) so image-cache stays warm for indexable pages.
 const formattingLocale = toAppLocale(locale.value);
-if (pkg.value)
+if (pkg.value && shouldRenderPackageOgImage(tab.value, pkg.value.indexing))
   defineOgImage('OgPackageSatori', {
     locale: formattingLocale,
     name: pkg.value.displayName,
@@ -39,7 +50,7 @@ if (pkg.value)
     accent: pkg.value.accentColor,
     ...useOgFrame()
   });
-else if (removed.value)
+else if (removed.value && tab.value !== 'details' && tab.value !== 'dependencies')
   defineOgImage('OgPackageSatori', {
     locale: formattingLocale,
     name: removed.value.displayName,
@@ -67,15 +78,6 @@ const { data: fallbackStats } = await useAsyncData(
           .catch(() => null)
 );
 const releaseStats = computed(() => pkg.value?.releaseStats ?? fallbackStats.value);
-
-type Tab = 'overview' | 'versions' | 'dependencies' | 'details' | 'troubleshooting';
-
-const tab = computed<Tab>(() => {
-  const last = route.path.split('/').at(-1);
-  return last === 'versions' || last === 'dependencies' || last === 'details' || last === 'troubleshooting'
-    ? last
-    : 'overview';
-});
 // F7: the troubleshooting page exists (and gets a tab) only with enough verified known issues.
 const troubleshooting = computed(() => hasTroubleshootingPage(pkg.value));
 const tabLabel = (value: Exclude<Tab, 'overview'>) =>

@@ -5,11 +5,31 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 
+	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/opennavo/opennavo/server/internal/domain"
+	"github.com/opennavo/opennavo/server/internal/http/respond"
 )
+
+const statusClientClosedRequest = 499
+
+func handleError(c *gin.Context, logger *slog.Logger, err error, admin bool) {
+	if errors.Is(err, context.Canceled) && c.Request.Context().Err() != nil {
+		attrs := []any{"requestId", c.GetString("requestId"), "route", c.FullPath()}
+		logger.InfoContext(c.Request.Context(), "request canceled", append(attrs, failureDetails(err)...)...)
+		c.AbortWithStatus(statusClientClosedRequest)
+		return
+	}
+	var appErr *domain.AppError
+	if !errors.As(err, &appErr) || appErr.Code == domain.CodeInternal {
+		attrs := []any{"requestId", c.GetString("requestId"), "code", domain.CodeInternal, "route", c.FullPath()}
+		logger.ErrorContext(c.Request.Context(), "request failed", append(attrs, failureDetails(err)...)...)
+	}
+	respond.Error(c, err, admin)
+}
 
 // Raw errors may contain SQL literals, connection credentials or upstream URLs.
 // Log actionable classifications and the error chain's types instead.

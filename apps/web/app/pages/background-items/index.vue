@@ -125,20 +125,21 @@ usePageSeo({
   description: () => t('backgroundItems.description'),
   page
 });
-defineOgImage('OgListSatori', {
-  locale: appLocale.value,
-  label: t('backgroundItems.ogLabel'),
-  title: brandlessTitle(t('backgroundItems.metaTitle')),
-  description: t('backgroundItems.description'),
-  icons: ogAppIcons(
-    [
-      ...new Map(
-        (data.value?.records ?? []).flatMap(item => item.apps.map(owner => [owner.package.token, owner.package]))
-      ).values()
-    ].filter(pkg => pkg.iconUrl)
-  ),
-  ...useOgFrame()
-});
+if (useCanRenderOgImage(noindex.value))
+  defineOgImage('OgListSatori', {
+    locale: appLocale.value,
+    label: t('backgroundItems.ogLabel'),
+    title: brandlessTitle(t('backgroundItems.metaTitle')),
+    description: t('backgroundItems.description'),
+    icons: ogAppIcons(
+      [
+        ...new Map(
+          (data.value?.records ?? []).flatMap(item => item.apps.map(owner => [owner.package.token, owner.package]))
+        ).values()
+      ].filter(pkg => pkg.iconUrl)
+    ),
+    ...useOgFrame()
+  });
 </script>
 
 <template>

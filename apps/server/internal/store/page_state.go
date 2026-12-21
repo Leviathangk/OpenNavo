@@ -229,14 +229,8 @@ func (s *Store) RefreshPackagePageStates(ctx context.Context, limit int) (int, e
 								return err
 							}
 						}
-						var previousPages int
-						if err := tx.Raw("SELECT COALESCE(max(page_number),0) FROM package_page_state WHERE package_id=? AND locale=? AND page_kind='versions'", row.ID, locale).Scan(&previousPages).Error; err != nil {
+						if err := tx.Exec("DELETE FROM package_page_state WHERE package_id=? AND locale=? AND page_kind='versions' AND page_number>?", row.ID, locale, pages).Error; err != nil {
 							return err
-						}
-						for page := pages + 1; page <= previousPages; page++ {
-							if err := save("versions", page, []any{}, &seo.NotesFacts{}, nil); err != nil {
-								return err
-							}
 						}
 					}
 				}

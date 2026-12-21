@@ -163,12 +163,12 @@ describe('sitemap startup warmup', () => {
     const track = vi.spyOn(state, 'track');
     const spend = vi.spyOn(state, 'spend');
     const sockets: Socket[] = [];
-    const event = (path: string) => {
+    const event = (path: string, userAgent = 'GPTBot') => {
       const socket = new Socket();
       sockets.push(socket);
       const req = new IncomingMessage(socket);
       req.url = path;
-      req.headers = { 'user-agent': 'GPTBot' };
+      req.headers = { 'user-agent': userAgent };
       return createEvent(req, new ServerResponse(req));
     };
     try {
@@ -188,8 +188,11 @@ describe('sitemap startup warmup', () => {
       state.lagMs = 0;
       // Even a one-request limit remains entirely available to real foreground work.
       const config = { ...LOAD_SHED_DEFAULTS, imageInFlight: 1, lowInFlight: 1, mediumInFlight: 1, extremeInFlight: 1 };
-      for (const path of ['/_og/image.png', '/apps/example']) {
-        const request = event(path);
+      for (const [path, ua] of [
+        ['/_og/image.png', 'Mozilla/5.0 Chrome/145'],
+        ['/apps/example', 'GPTBot']
+      ] as const) {
+        const request = event(path, ua);
         expect(shedRequest(request, config, state)).toBeUndefined();
         expect(request.context.loadShed).toBeUndefined();
         expect(state.inFlight).toBe(1);

@@ -72,13 +72,14 @@ useHead(() =>
       }
     : {}
 );
-defineOgImage('OgListSatori', {
-  locale: toAppLocale(locale.value),
-  label: t('nav.articles'),
-  title: t('articles.ogTitle'),
-  description: t('articles.subtitle'),
-  ...useOgFrame()
-});
+if (useCanRenderOgImage(Boolean(type.value || (data.value && !data.value.total))))
+  defineOgImage('OgListSatori', {
+    locale: toAppLocale(locale.value),
+    label: t('nav.articles'),
+    title: t('articles.ogTitle'),
+    description: t('articles.subtitle'),
+    ...useOgFrame()
+  });
 </script>
 
 <template>

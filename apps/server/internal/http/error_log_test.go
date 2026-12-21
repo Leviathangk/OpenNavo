@@ -1,11 +1,16 @@
 package httpserver
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
+	"net/http/httptest"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/opennavo/opennavo/server/internal/domain"
 	"github.com/stretchr/testify/require"
@@ -31,4 +36,40 @@ func TestFailureDetailsIdentifyCausesWithoutPayloads(t *testing.T) {
 			require.Contains(t, string(data), "42501")
 		}
 	}
+}
+
+func TestHandleErrorClassifiesClientCancelAs499WithoutErrorLog(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	t.Run("client canceled request context returns 499 and info log", func(t *testing.T) {
+		var logs bytes.Buffer
+		logger := slog.New(slog.NewJSONHandler(&logs, nil))
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		c.Request = httptest.NewRequest("GET", "/api/v1/home", nil).WithContext(ctx)
+
+		handleError(c, logger, fmt.Errorf("query aborted: %w", context.Canceled), false)
+
+		require.Equal(t, statusClientClosedRequest, rec.Code)
+		require.Contains(t, logs.String(), `"level":"INFO"`)
+		require.Contains(t, logs.String(), `"msg":"request canceled"`)
+		require.Contains(t, logs.String(), `"reason":"request_canceled"`)
+		require.NotContains(t, logs.String(), `"level":"ERROR"`)
+	})
+
+	t.Run("internal cancel while request is live still returns 500 and error log", func(t *testing.T) {
+		var logs bytes.Buffer
+		logger := slog.New(slog.NewJSONHandler(&logs, nil))
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest("GET", "/api/v1/home", nil)
+
+		handleError(c, logger, fmt.Errorf("subtask canceled: %w", context.Canceled), false)
+
+		require.Equal(t, 500, rec.Code)
+		require.Contains(t, logs.String(), `"level":"ERROR"`)
+		require.Contains(t, logs.String(), `"msg":"request failed"`)
+	})
 }

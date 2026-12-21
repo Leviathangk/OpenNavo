@@ -8,6 +8,8 @@ import { restoreSiteStylesInCacheValue, stripSiteStylesFromCacheValue } from './
 // not that shared-cache window. Releases need no flush: each build caches under its own namespace
 // (cache-storage.ts), and allkeys-lru evicts the old one.
 export const PAGE_CACHE_TTL_SECONDS = 86400;
+/** Short ceiling for noindex SSR pages (closed locales, unindexed fonts, supporting tabs) so they do not evict indexable pages or API keys. */
+export const NOINDEX_PAGE_CACHE_TTL_SECONDS = 300;
 export const IMAGE_CACHE_TTL_SECONDS = 6 * 3600;
 export const MAX_CACHE_ENTRY_BYTES = 512 * 1024;
 
@@ -45,26 +47,49 @@ function isRedisScanClient(value: unknown): value is RedisScanClient {
 
 // Nitro 2.x uses staleMaxAge for headers, but does not stop SWR reads at that age.
 // Enforce explicit response lifetimes here for both Redis and the memory fallback.
-function responseDeadline(key: string, value: unknown): number | undefined {
+function parseRouteCacheHeaders(
+  key: string,
+  value: unknown
+): { mtime?: number; headers?: Record<string, unknown> } | undefined {
   if (!compressible(key) || typeof value !== 'string') return;
-  if (!value.includes('s-maxage=') || !value.includes('stale-while-revalidate=') || !value.includes('"mtime"')) {
-    return;
-  }
+  if (!value.includes('"headers"')) return;
   try {
     const entry = JSON.parse(value) as {
       mtime?: number;
       value?: { headers?: Record<string, unknown> };
     } | null;
-    const control = entry?.value?.headers?.['cache-control'];
-    if (typeof control !== 'string' || typeof entry?.mtime !== 'number' || !Number.isFinite(entry.mtime)) return;
-    const fresh = /(?:^|,)\s*s-maxage=(\d+)\s*(?=,|$)/i.exec(control);
-    const stale = /(?:^|,)\s*stale-while-revalidate=(\d+)\s*(?=,|$)/i.exec(control);
-    if (!fresh || !stale) return;
-    const deadline = entry.mtime + (Number(fresh[1]) + Number(stale[1])) * 1000;
-    return Number.isFinite(deadline) ? deadline : undefined;
+    if (!entry?.value?.headers || typeof entry.value.headers !== 'object') return;
+    return { mtime: entry.mtime, headers: entry.value.headers };
   } catch {
     return;
   }
+}
+
+function responseDeadline(key: string, value: unknown): number | undefined {
+  if (!compressible(key) || typeof value !== 'string') return;
+  if (!value.includes('s-maxage=') || !value.includes('stale-while-revalidate=') || !value.includes('"mtime"')) {
+    return;
+  }
+  const parsed = parseRouteCacheHeaders(key, value);
+  const control = parsed?.headers?.['cache-control'];
+  if (typeof control !== 'string' || typeof parsed?.mtime !== 'number' || !Number.isFinite(parsed.mtime)) return;
+  const fresh = /(?:^|,)\s*s-maxage=(\d+)\s*(?=,|$)/i.exec(control);
+  const stale = /(?:^|,)\s*stale-while-revalidate=(\d+)\s*(?=,|$)/i.exec(control);
+  if (!fresh || !stale) return;
+  const deadline = parsed.mtime + (Number(fresh[1]) + Number(stale[1])) * 1000;
+  return Number.isFinite(deadline) ? deadline : undefined;
+}
+
+function isNoindexCachedRoute(key: string, value: unknown): boolean {
+  if (!compressible(key) || typeof value !== 'string' || !/noindex/i.test(value)) return false;
+  const headers = parseRouteCacheHeaders(key, value)?.headers;
+  if (!headers) return false;
+  for (const [name, headerValue] of Object.entries(headers)) {
+    if (name.toLowerCase() !== 'x-robots-tag') continue;
+    const text = Array.isArray(headerValue) ? headerValue.join(',') : String(headerValue ?? '');
+    if (/(?:^|[,\s])noindex(?:[,\s]|$)/i.test(text)) return true;
+  }
+  return false;
 }
 
 async function decode(key: string, value: Awaited<ReturnType<Driver['getItem']>>) {
@@ -169,7 +194,9 @@ export function boundedCache(driver: Driver, namespace = ''): PurgableDriver {
         }
         const ceiling = (namespace + key).startsWith('nuxt-og-image:')
           ? IMAGE_CACHE_TTL_SECONDS
-          : PAGE_CACHE_TTL_SECONDS;
+          : isNoindexCachedRoute(namespace + key, value)
+            ? NOINDEX_PAGE_CACHE_TTL_SECONDS
+            : PAGE_CACHE_TTL_SECONDS;
         const requested = options?.ttl;
         const requestedTtl =
           typeof requested === 'number' && Number.isFinite(requested) && requested > 0
