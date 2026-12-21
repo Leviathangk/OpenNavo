@@ -121,7 +121,8 @@
     "sortName": "Name",
     "showDisabled": "Show disabled",
     "emptyTitle": "Nothing here yet",
-    "emptyDescription": "Try different filters, or tell us what you’d like to see listed."
+    "emptyDescription": "Try different filters, or tell us what you’d like to see listed.",
+    "appsMetaDescription": "Browse every macOS app in Homebrew on OpenNavo with descriptions, release notes, and requirements. Sort by installs, recent updates, or name to compare tools."
   },
   "categories": {
     "title": "Categories",
@@ -428,7 +429,7 @@
       "versionsTitle": "{name} Release Notes · OpenNavo",
       "versionsTitleLatest": "{name} Release Notes (Latest {version}) · OpenNavo",
       "versionsDescriptionNoDate": "{name} latest version {version}: see what changed in every release, with supported macOS versions, download links and install and uninstall steps on OpenNavo.",
-      "versionsDescriptionNoVersion": "See what changed in every {name} release, with supported macOS versions, download links and install and uninstall steps on OpenNavo."
+      "versionsDescriptionNoVersion": "See what changed in every {name} release, including supported macOS versions, download links, install and uninstall steps, and release history on OpenNavo."
     },
     "removed": {
       "metaTitle": "{name} Was Removed from Homebrew · OpenNavo",
@@ -985,7 +986,7 @@
     "subtitle": "Mac app picks, reviews, tutorials and roundups",
     "metaTitle": "Mac App Picks, Reviews and Tutorials · OpenNavo",
     "typeMetaTitle": "{type} · Mac App Articles · OpenNavo",
-    "description": "Mac app picks, reviews, tutorials and roundups written by the OpenNavo editors, with their sources.",
+    "description": "Read OpenNavo guides on macOS software, Homebrew workflows, security checks, and app comparisons to install, verify, update, and clean up Mac apps safely.",
     "ogTitle": "Mac app articles",
     "all": "All",
     "typesLabel": "Article type",
@@ -2112,7 +2113,7 @@
   "developerMap": {
     "title": "Developer map",
     "metaTitle": "Developer map — OpenNavo",
-    "description": "Find the teams and countries behind the apps in OpenNavo, and submit or update your own app's location.",
+    "description": "Explore the developer map on OpenNavo to see the teams and countries behind Mac apps in Homebrew, browse software by region, and submit or update your app.",
     "lede": "The people and places behind the apps.",
     "tabs": {
       "map": "Map",
@@ -2326,18 +2327,21 @@
     "pages": {
       "installed": {
         "lede": "OpenNavo lists the apps on your Mac, with their version, size and when you last opened them, so you can decide what to keep.",
-        "metaTitle": "See Installed Mac Apps · OpenNavo"
+        "metaTitle": "See Installed Mac Apps · OpenNavo",
+        "metaDescription": "See every Homebrew, App Store, and direct-download app installed on your Mac with version, size, and last-opened date, then uninstall cleanly without leftovers."
       },
       "updates": {
         "commandTitle": "Check updates from Terminal",
         "commandNote": "Lists available cask updates. It doesn’t install them.",
-        "commandLabel": "Command"
+        "commandLabel": "Command",
+        "metaDescription": "Check Mac app updates daily across Homebrew, App Store, Sparkle, Electron, and GitHub in one list, verify developer signatures, roll back releases, or pin apps."
       },
       "cleanup": {
         "app": {
           "review": "See what a cleanup will free before it runs",
           "undo": "Leftovers go to the Trash, so you can undo"
-        }
+        },
+        "metaDescription": "Run a 30-second read-only Mac cleanup scan sorted into three risk tiers. Preview reclaimed space, undo leftovers from Trash, and keep keychains and VPNs safe."
       },
       "webapps": {
         "lede": "Turn the sites you use into separate Mac apps, each with its own window, icon and data space.",
@@ -2350,7 +2354,11 @@
         "demo": {
           "badge": "Own window and icon",
           "new": "New web app"
-        }
+        },
+        "metaDescription": "Turn everyday websites into separate Mac apps with dedicated windows, Dock icons, and isolated sign-in data. Pick from 40+ built-in sites or add any web URL."
+      },
+      "monitor": {
+        "metaDescription": "Monitor CPU, GPU, memory, disk, network, battery, temperatures, and fan speeds right in your Mac menu bar. Readings stay local with no account or tracking."
       }
     }
   }

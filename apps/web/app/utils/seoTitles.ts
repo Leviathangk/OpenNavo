@@ -532,12 +532,22 @@ export function overviewDescription(pkg: OverviewFacts, t: Translate, list: List
   }
   // A short catalog summary leaves the snippet below Bing's length guidance. The editor-written,
   // already localized introduction says more; use its lead only when it is longer than the summary.
-  // A variant keeps its own branch because the main app's introduction does not name it.
-  if (longEnough(base) || variantLabel(pkg.token ?? '')) return finishDescription(base);
-  const lead = pkg.description
+  // A variant keeps its own name-bearing sentence first, then appends the introduction to meet length.
+  if (longEnough(base)) return finishDescription(base);
+  const intro = pkg.description ? plainText(pkg.description) : '';
+  if (variantLabel(pkg.token ?? '')) {
+    if (!intro) return finishDescription(base);
+    const sep = SENTENCE_CLOSE.test(base) ? (cjk ? '' : ' ') : cjk ? '。' : '. ';
+    const combined = `${base}${sep}${intro}`;
+    const fitted = cjk
+      ? fitSummaryChars(combined, DESCRIPTION_WIDTH, BING_DESCRIPTION_MIN)
+      : fitSummary(combined, DESCRIPTION_WIDTH, BING_DESCRIPTION_MIN);
+    return finishDescription(fitted || base);
+  }
+  const lead = intro
     ? cjk
-      ? fitSummaryChars(plainText(pkg.description), DESCRIPTION_WIDTH, 150)
-      : fitSummary(plainText(pkg.description), DESCRIPTION_WIDTH, 150)
+      ? fitSummaryChars(intro, DESCRIPTION_WIDTH, BING_DESCRIPTION_MIN)
+      : fitSummary(intro, DESCRIPTION_WIDTH, BING_DESCRIPTION_MIN)
     : '';
   const leadWins = cjk ? Array.from(lead).length > Array.from(base).length : textWidth(lead) > textWidth(base);
   return finishDescription(leadWins ? lead : base);
@@ -608,12 +618,12 @@ export function versionsDescription(
   else text = withName(t, 'package.seo.versionsDescriptionNoDate', name, { version });
   // Long app names and versions push the Latin templates past the snippet limit; keep the version and
   // date, which lead the sentence, and trim the trailing explanation at a sentence or clause boundary.
-  // CJK templates are counted in display columns here but in characters by Bing: keep short pages
-  // whole and trim only the ones that would exceed the character limit. The page locale has to be passed
-  // in: vue-i18n's t function has no locale property, unlike the test translator.
+  // CJK templates are counted in display columns here but in characters by Bing: keep pages inside
+  // the character budget while preserving complete sentence boundaries for long names.
+  // The page locale has to be passed in: vue-i18n's t function has no locale property, unlike the test translator.
   return /^(?:zh|ja)/i.test(titleLocale(t, locale) ?? '')
-    ? fitSummaryChars(text, DESCRIPTION_WIDTH)
-    : fitSummary(text, DESCRIPTION_WIDTH);
+    ? finishDescription(fitSummaryChars(text, DESCRIPTION_WIDTH))
+    : finishDescription(fitSummary(text, DESCRIPTION_WIDTH));
 }
 
 /** Joins phrases the way the page's language lists them ("a, b and c", "a、b和c"). */

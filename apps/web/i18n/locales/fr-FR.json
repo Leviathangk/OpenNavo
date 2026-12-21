@@ -121,7 +121,8 @@
     "sortName": "Nom",
     "showDisabled": "Afficher les apps désactivées",
     "emptyTitle": "Rien pour l’instant",
-    "emptyDescription": "Essayez d’autres filtres, ou dites-nous ce que vous aimeriez voir ajouté."
+    "emptyDescription": "Essayez d’autres filtres, ou dites-nous ce que vous aimeriez voir ajouté.",
+    "appsMetaDescription": "Parcourez toutes les apps macOS de Homebrew sur OpenNavo avec descriptions, notes de version et prérequis. Triez par installations, mises à jour ou nom."
   },
   "categories": {
     "title": "Catégories",
@@ -985,7 +986,7 @@
     "subtitle": "Recommandations, tests, tutoriels et sélections d’apps Mac",
     "metaTitle": "Apps Mac : sélections, tests et tutoriels · OpenNavo",
     "typeMetaTitle": "{type} · Articles sur les apps Mac · OpenNavo",
-    "description": "Recommandations, tests, tutoriels et sélections d’apps Mac écrits par l’équipe éditoriale d’OpenNavo, avec leurs sources.",
+    "description": "Lisez les guides OpenNavo sur les logiciels macOS, Homebrew, la sécurité et les comparatifs pour installer, vérifier, mettre à jour et entretenir votre Mac.",
     "ogTitle": "Articles sur les apps Mac",
     "all": "Tous",
     "typesLabel": "Type d’article",
@@ -2112,7 +2113,7 @@
   "developerMap": {
     "title": "Carte des développeurs",
     "metaTitle": "Carte des développeurs — OpenNavo",
-    "description": "Découvrez les équipes et les pays derrière les apps d’OpenNavo, et soumettez ou mettez à jour la localisation de votre propre app.",
+    "description": "Explorez la carte des développeurs sur OpenNavo pour découvrir les équipes et pays derrière les apps Mac de Homebrew, filtrer par région ou soumettre la vôtre.",
     "lede": "Les personnes et les lieux derrière les apps.",
     "tabs": {
       "map": "Carte",
@@ -2326,18 +2327,21 @@
     "pages": {
       "installed": {
         "lede": "OpenNavo liste les apps de votre Mac, avec leur version, leur taille et leur dernière ouverture, pour vous aider à décider quoi garder.",
-        "metaTitle": "Voir les apps installées sur Mac · OpenNavo"
+        "metaTitle": "Voir les apps installées sur Mac · OpenNavo",
+        "metaDescription": "Consultez vos apps Homebrew, App Store et Web installées sur Mac avec version, taille et dernier usage, puis désinstallez-les proprement sans laisser de traces."
       },
       "updates": {
         "commandTitle": "Vérifier les mises à jour dans le Terminal",
         "commandNote": "Liste les mises à jour Cask disponibles. N’installe rien.",
-        "commandLabel": "Commande"
+        "commandLabel": "Commande",
+        "metaDescription": "Vérifiez chaque jour vos mises à jour Mac via Homebrew, App Store, Sparkle, Electron et GitHub, contrôlez les signatures, restaurez une version ou figez-la."
       },
       "cleanup": {
         "app": {
           "review": "Voyez l’espace libéré avant de nettoyer",
           "undo": "Les restes vont à la corbeille, donc c’est réversible"
-        }
+        },
+        "metaDescription": "Lancez une analyse Mac en lecture seule en 30 secondes sur trois niveaux de risque. Prévisualisez l’espace libéré, annulez via la Corbeille et protégez vos VPN."
       },
       "webapps": {
         "lede": "Transformez les sites que vous utilisez en applications Mac distinctes, avec leur propre fenêtre, icône et espace de données.",
@@ -2350,7 +2354,11 @@
         "demo": {
           "badge": "Fenêtre et icône dédiées",
           "new": "Nouvelle application web"
-        }
+        },
+        "metaDescription": "Transformez vos sites favoris en apps Mac dédiées avec fenêtre propre, icône dans le Dock et sessions isolées. Plus de 40 sites intégrés ou toute URL au choix."
+      },
+      "monitor": {
+        "metaDescription": "Surveillez CPU, GPU, mémoire, disque, réseau, batterie, températures et ventilateurs depuis la barre des menus du Mac. Toutes les mesures restent locales."
       }
     }
   }

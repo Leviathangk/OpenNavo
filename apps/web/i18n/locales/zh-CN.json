@@ -121,7 +121,8 @@
     "sortName": "名称",
     "showDisabled": "显示已停用",
     "emptyTitle": "这里还没有内容",
-    "emptyDescription": "换个筛选条件试试，或者告诉我们想收录什么。"
+    "emptyDescription": "换个筛选条件试试，或者告诉我们想收录什么。",
+    "appsMetaDescription": "浏览 OpenNavo 收录的全部 Homebrew macOS 应用与桌面软件，支持按安装量、近期更新时间或名称筛选排序。查看每款 App 的详细介绍、系统要求、定价方式、更新日志、同类替代推荐以及一键安装与彻底卸载步骤，帮你快速挑选并安全管理适合 Mac 的日常工具与专业软件，全面对比版本历史。"
   },
   "categories": {
     "title": "分类",
@@ -427,8 +428,8 @@
       "descriptionUnavailableNoSummary": "{name} 已被 Homebrew 停用，可以查看版本记录和同类软件。",
       "versionsTitle": "{name} 更新日志 · OpenNavo",
       "versionsTitleLatest": "{name} 更新日志（最新 {version}）· OpenNavo",
-      "versionsDescriptionNoDate": "{name} 最新版本 {version}。查看每个版本的更新内容、支持的 macOS 版本、下载方式、安装与卸载步骤以及旧版本信息。",
-      "versionsDescriptionNoVersion": "查看 {name} 每个版本的更新内容、支持的 macOS 版本、下载方式、安装与卸载步骤以及旧版本信息。"
+      "versionsDescriptionNoDate": "{name} 最新版本 {version}。查看每个版本的更新内容、支持的 macOS 版本、系统架构与官方下载方式；了解版本支持状态、安装与卸载步骤，并在 OpenNavo 对比同类替代应用和迁移注意事项。页面还整理了旧版本历史记录、安装包大小与校验信息、系统兼容性说明及常见问题解答以供日常升级参考。",
+      "versionsDescriptionNoVersion": "查看 {name} 每个版本的更新内容、支持的 macOS 版本、系统架构与官方下载方式；了解版本支持状态、安装与卸载步骤，并在 OpenNavo 对比同类替代应用和迁移注意事项。页面还整理了历次版本变更记录、旧版本获取方式、安装包大小与校验信息、系统兼容性说明及常见问题解答的完整升级参考指南。"
     },
     "removed": {
       "metaTitle": "{name} 已从 Homebrew 移除 · OpenNavo",
@@ -985,7 +986,7 @@
     "subtitle": "Mac 软件推荐、评测、教程和合集",
     "metaTitle": "Mac 软件推荐、评测与教程 · OpenNavo",
     "typeMetaTitle": "{type} · Mac 软件文章 · OpenNavo",
-    "description": "OpenNavo 编辑部撰写的 Mac 软件推荐、评测、教程和合集，并注明信息来源。",
+    "description": "阅读 OpenNavo 的 macOS 软件指南、Homebrew 使用教程、系统安全解析与效率工具对比文章。深入了解软件安装与彻底卸载、后台启动项排查、公证与代码签名验证、隐私防护及系统维护技巧，帮助你更安心地挑选、配置并长期管理 Mac 上的常用桌面应用、开源工具与日常开发环境，少走弯路避开踩坑。",
     "ogTitle": "Mac 软件文章",
     "all": "全部",
     "typesLabel": "文章类型",
@@ -2112,7 +2113,7 @@
   "developerMap": {
     "title": "开发者地图",
     "metaTitle": "开发者地图 — OpenNavo",
-    "description": "找到 OpenNavo 里 App 背后的团队和国家，也可以提交或更新自己 App 的位置。",
+    "description": "在 OpenNavo 开发者地图上探索每款 Homebrew macOS 应用背后的开发团队与所在国家或地区，按区域浏览热门软件与独立开发者作品。查看开发商主页、官方网站、应用分类与旗下收录软件，也可以直接提交或更新你自己开发的 Mac App 所在位置，帮助更多用户深入了解软件来源、团队背景与生态分布。",
     "lede": "App 背后的人和地方。",
     "tabs": {
       "map": "地图",
@@ -2326,18 +2327,21 @@
     "pages": {
       "installed": {
         "lede": "OpenNavo 会列出 Mac 上的应用、版本、大小和最近打开时间，方便你决定保留哪些。",
-        "metaTitle": "查看 Mac 上已安装的应用 · OpenNavo"
+        "metaTitle": "查看 Mac 上已安装的应用 · OpenNavo",
+        "metaDescription": "使用 OpenNavo 桌面端一目了然地查看 Mac 上已安装的 Homebrew、App Store 与官网下载应用，集中展示版本号、占用空间与最近打开时间。卸载软件时自动查找关联缓存、偏好设置、数据目录和后台启动项，默认保留共用文件，并完整记录每次安装、更新与卸载操作历史，方便随时核对与放心清理。"
       },
       "updates": {
         "commandTitle": "在终端检查更新",
         "commandNote": "列出可更新的 Cask，不会执行安装。",
-        "commandLabel": "命令"
+        "commandLabel": "命令",
+        "metaDescription": "OpenNavo 每天定时检查 Mac 应用更新，将 Homebrew、App Store、Sparkle、Electron 与 GitHub 来源的更新集中列在菜单栏，点一下即可完成全部更新。支持核对开发者代码签名、对可回滚软件一键退回上一版本，也能固定常用版本或跳过特定更新，省心维护整机常用软件。"
       },
       "cleanup": {
         "app": {
           "review": "清理前先查看能释放多少空间",
           "undo": "残留文件进入废纸篓，可以撤销"
-        }
+        },
+        "metaDescription": "OpenNavo 桌面端约 30 秒完成 Mac 只读扫描，按风险分为三档整理系统缓存、应用残留与大体积垃圾文件，清理前可先预览能够释放的磁盘空间。缓存可直接清理，残留文件移入废纸篓随时可以撤销，同时默认严格保护钥匙串、VPN 与虚拟机等关键数据，让你更加安心、高效地释放 Mac 存储空间与冗余文件。"
       },
       "webapps": {
         "lede": "把常用网站变成独立的 Mac App：有自己的窗口、图标和数据空间，启动后就像一个原生应用。",
@@ -2350,7 +2354,11 @@
         "demo": {
           "badge": "独立窗口与图标",
           "new": "新建网页应用"
-        }
+        },
+        "metaDescription": "用 OpenNavo 把常用网站变成独立的 Mac 桌面应用，每个网页应用拥有专属窗口、独立 Dock 图标与相互隔离的本地登录状态和数据空间，启动体验如同原生 macOS 软件。内置 40 多个常用办公与沟通网站，也支持添加任意网址，告别拥挤的浏览器标签页，让日常工作与多账号切换更加清爽高效省心。"
+      },
+      "monitor": {
+        "metaDescription": "OpenNavo 在 Mac 菜单栏实时显示 CPU、GPU、内存、磁盘、网络、电池健康、硬件温度与风扇转速，常用系统监控项可自由放进顶栏，并支持按需调节风扇转速。全部传感器读数仅保留在本机内存中，无需登录账号、不收集也不上传设备或已装软件信息，轻量安静地守护你的 Mac 日常运行状态与整机散热表现。"
       }
     }
   }

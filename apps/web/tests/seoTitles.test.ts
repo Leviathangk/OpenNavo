@@ -1314,4 +1314,74 @@ describe('Meta descriptions for static and version pages (#208)', () => {
       expect(textWidth(description), `${code} ${key}: ${description}`).toBeLessThanOrEqual(DESCRIPTION_WIDTH);
     }
   });
+
+  it('keeps catalog, map, articles, and client feature descriptions within Bing guidance across all locales', () => {
+    const keys = [
+      'catalog.appsMetaDescription',
+      'developerMap.description',
+      'articles.description',
+      'client.pages.installed.metaDescription',
+      'client.pages.updates.metaDescription',
+      'client.pages.cleanup.metaDescription',
+      'client.pages.monitor.metaDescription',
+      'client.pages.webapps.metaDescription'
+    ] as const;
+    for (const code of LOCALES) {
+      const t = translator(code);
+      for (const key of keys) {
+        const text = t(key);
+        const chars = Array.from(text).length;
+        expect(chars, `${code} ${key}: ${text}`).toBeGreaterThanOrEqual(BING_DESCRIPTION_MIN);
+        expect(chars, `${code} ${key}: ${text}`).toBeLessThanOrEqual(DESCRIPTION_WIDTH);
+      }
+    }
+  });
+
+  it('keeps dateless and versionless CJK version descriptions within 150-160 characters', () => {
+    for (const code of ['zh-CN', 'zh-Hant', 'ja-JP'] as const) {
+      const t = translator(code);
+      const noDate = versionsDescription(
+        { displayName: 'FlClash', version: '0.8.80', latestRelease: null },
+        t,
+        iso => iso,
+        code
+      );
+      expect(Array.from(noDate).length, `${code} noDate: ${noDate}`).toBeGreaterThanOrEqual(BING_DESCRIPTION_MIN);
+      expect(Array.from(noDate).length, `${code} noDate: ${noDate}`).toBeLessThanOrEqual(DESCRIPTION_WIDTH);
+      const noVersion = versionsDescription(
+        { displayName: 'OpenVPN Connect', version: 'latest', latestRelease: null },
+        t,
+        iso => iso,
+        code
+      );
+      expect(Array.from(noVersion).length, `${code} noVersion: ${noVersion}`).toBeGreaterThanOrEqual(
+        BING_DESCRIPTION_MIN
+      );
+      expect(Array.from(noVersion).length, `${code} noVersion: ${noVersion}`).toBeLessThanOrEqual(DESCRIPTION_WIDTH);
+    }
+    const enNoVersion = versionsDescription(
+      { displayName: 'OpenVPN Connect', version: 'latest', latestRelease: null },
+      translator('en-US'),
+      iso => iso,
+      'en-US'
+    );
+    expect(Array.from(enNoVersion).length, enNoVersion).toBeGreaterThanOrEqual(BING_DESCRIPTION_MIN);
+    expect(Array.from(enNoVersion).length, enNoVersion).toBeLessThanOrEqual(DESCRIPTION_WIDTH);
+  });
+
+  it('expands a short variant cask description with its localized introduction while keeping the variant name', () => {
+    const zh = translator('zh-CN');
+    const variant: OverviewFacts = {
+      ...app,
+      token: 'zen@twilight',
+      displayName: 'Zen Twilight',
+      summary: '基于 Gecko 的浏览器。',
+      description:
+        'Zen Twilight 是 Zen 浏览器的前沿测试渠道版本，提供侧边垂直标签页、多工作区切换、分屏浏览与隐私跟踪拦截，适合希望第一时间体验最新界面与实验特性并反馈问题的 macOS 用户。它与正式版相互独立，可单独保留配置和扩展，方便日常对比测试。'
+    };
+    const text = overviewDescription(variant, zh);
+    expect(text).toContain('Zen Twilight');
+    expect(Array.from(text).length, text).toBeGreaterThanOrEqual(BING_DESCRIPTION_MIN);
+    expect(Array.from(text).length, text).toBeLessThanOrEqual(DESCRIPTION_WIDTH);
+  });
 });
