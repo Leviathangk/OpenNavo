@@ -4061,8 +4061,14 @@ test('SSR preserves literal @ in package routes and page-authored metadata', { t
       const page = await (await fetch(`http://127.0.0.1:${imagePort}/apps/ordinary-app`)).text();
       const imageUrl = /<meta property="og:image" content="([^"]+)"/.exec(page)?.[1]?.replaceAll('&amp;', '&');
       assert.ok(imageUrl, output);
-      const response = await fetch(imageUrl.replace('https://example.test', `http://127.0.0.1:${imagePort}`), {
-        headers: { 'user-agent': 'PerplexityBot' }
+      const localImageUrl = imageUrl.replace('https://example.test', `http://127.0.0.1:${imagePort}`);
+      const blocked = await fetch(localImageUrl, {
+        headers: { 'user-agent': 'ExaSearchBot-Images/1.0' }
+      });
+      assert.equal(blocked.status, 429, output);
+      assert.equal(blocked.headers.get('x-opennavo-load-shed'), 'og_crawler');
+      const response = await fetch(localImageUrl, {
+        headers: { 'user-agent': 'Mozilla/5.0 Chrome/145' }
       });
       assert.equal(response.status, 200, output);
       assert.equal(response.headers.get('content-type'), 'image/png');
