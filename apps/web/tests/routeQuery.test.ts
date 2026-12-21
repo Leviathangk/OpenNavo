@@ -44,24 +44,38 @@ describe('Route query contract (S4)', () => {
       expect(canonicalQuery(path, params(query)), `${path}?${query}`).toBe(expected);
   });
 
-  it('keeps sorted, filtered and prefilled variants out of the index', () => {
+  it('keeps sorted, filtered, paginated (?page=2+) and prefilled variants out of the index', () => {
     const indexed = [
       '/apps?sort=popular',
+      '/apps?page=1',
       '/apps?disabled=0',
       '/recent?page=1',
-      '/categories/utilities?page=2',
-      '/rankings?period=30d',
+      '/categories/utilities?page=1',
+      '/rankings?period=30d&page=1',
+      '/articles?page=1',
+      '/browse/a?page=1',
+      '/apps/x/versions?page=1',
       '/download?sort=name'
     ];
     const variants = [
       '/recent?page=2',
       '/zh/recent?page=6',
+      '/apps?page=2',
       '/apps?sort=name',
       '/zh/apps?disabled=1',
+      '/categories/utilities?page=2',
       '/categories/utilities?sort=updated',
+      '/rankings?page=2',
       '/rankings?period=90d',
       '/rankings?category=browsers',
+      '/collections?page=2',
+      '/authors/alice?page=2',
+      '/browse/a?page=2',
+      '/browse/fonts/a?page=2',
+      '/background-items?page=2',
+      '/articles?page=2',
       '/articles?type=review',
+      '/apps/x/versions?page=2',
       '/apps/x/versions?notes=1',
       '/apps/x/versions?original=1',
       '/feedback?q=crash'

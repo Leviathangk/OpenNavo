@@ -61,14 +61,19 @@ func TestGEOPageDecisionPublishedSnapshotsAndReadiness(t *testing.T) {
 	require.Equal(t, "Published fixture description H1", french.Description)
 	require.Equal(t, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", french.SourceHash)
 	assertLocales(after)
-	// Falling below either popularity boundary only removes sitemap membership, preserving published snapshots.
+	// Falling below the popularity boundaries under enforce mode keeps English indexable (unlisted
+	// and unannounced, with English-only hreflang) while noindexing non-English translations without
+	// losing their published snapshots.
 	require.NoError(t, st.DB.Exec(`UPDATE packages SET installs_30d=49,rank_30d=501 WHERE id=901`).Error)
 	lessPopular := read()
 	for _, locale := range seo.Locales {
 		ref := seo.PageRef{Kind: seo.PageOverview, Locale: locale}
-		want := seo.DecidePage(after, ref, policy)
-		want.InSitemap = false
-		require.Equal(t, want, seo.DecidePage(lessPopular, ref, policy), locale)
+		got := seo.DecidePage(lessPopular, ref, policy)
+		if locale == "en-US" {
+			require.Equal(t, seo.PageDecision{Robots: seo.IndexableRobots, Hreflang: []string{"en-US"}, InSitemap: false, Announce: false}, got, locale)
+		} else {
+			require.Equal(t, seo.PageDecision{Robots: "noindex, follow", Hreflang: []string{}, InSitemap: false, Announce: false, Reason: seo.ReasonLocaleBelowRank}, got, locale)
+		}
 	}
 	require.NoError(t, st.DB.Exec(`UPDATE packages SET installs_30d=50,rank_30d=500 WHERE id=901`).Error)
 

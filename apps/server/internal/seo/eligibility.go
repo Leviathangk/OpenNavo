@@ -189,7 +189,9 @@ const (
 	DefaultSitemapNonEnglishTopN = 500
 )
 
-// SitemapAppAllowed only limits sitemap inclusion, never robots, hreflang or announcements.
+// SitemapAppAllowed applies the popularity threshold (English min installs, non-English Top N).
+// Under enforce mode, DecidePage also uses it to keep below-rank non-English translations out of
+// indexing/hreflang (except the app's source language) and to limit IndexNow announcements.
 // Links and fonts have no install analytics. Page-level exclusions still apply.
 func (p Policy) SitemapAppAllowed(f Facts, locale string) bool {
 	if f.Override == OverrideIndex {

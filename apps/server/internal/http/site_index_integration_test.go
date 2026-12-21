@@ -218,9 +218,9 @@ func TestSiteIndexEndpointsFollowTheContract(t *testing.T) {
 	require.Equal(t, base+"/zh/apps/lookup-app/versions", chineseVersions["canonical"])
 	require.Equal(t, englishVersions["hreflang"], chineseVersions["hreflang"], "alternates are reciprocal and name each language's own versions page")
 	for _, tc := range []struct{ path, kind, reason, canonical string }{
-		{"/apps/lookup-app/versions?page=2", "app_versions", "thin_notes_page", "/apps/lookup-app/versions?page=2"},
-		// Page 2 has no notes in either language: each versions page needs its own notes.
-		{"/zh/apps/lookup-app/versions?page=2", "app_versions", "thin_notes_page", "/zh/apps/lookup-app/versions?page=2"},
+		{"/apps/lookup-app/versions?page=2", "app_versions", "paginated_versions", "/apps/lookup-app/versions?page=2"},
+		// Paginated ?page=2+ versions URLs stay crawlable via links but out of the index.
+		{"/zh/apps/lookup-app/versions?page=2", "app_versions", "paginated_versions", "/zh/apps/lookup-app/versions?page=2"},
 		{"/apps/lookup-app/versions?notes=1", "app_versions", "filtered_view", "/apps/lookup-app/versions?notes=1"},
 		{"/apps/lookup-app/details", "app_details", "consolidated", "/apps/lookup-app"},
 		{"/apps/lookup-app/alternatives", "app_alternatives", "intent_not_eligible", "/apps/lookup-app"},

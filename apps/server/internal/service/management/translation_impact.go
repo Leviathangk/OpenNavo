@@ -18,13 +18,15 @@ func translationImpact(rows []store.IndexRow, policy seo.Policy, current, size i
 			ref := seo.PageRef{Kind: seo.PageOverview, Locale: locale, Page: 1}
 			before := seo.DecidePage(row.Facts(), ref, policy)
 			after := seo.DecidePage(row.Facts(), ref, enforced)
-			if before.Announce {
+			beforeIndex := seo.DecisionRobots(before.Robots).Index
+			afterIndex := seo.DecisionRobots(after.Robots).Index
+			if beforeIndex {
 				nowCount++
 			}
-			if after.Announce {
+			if afterIndex {
 				afterCount++
 			}
-			if before.Announce && !after.Announce {
+			if beforeIndex && !afterIndex {
 				losing++
 				total++
 				if total > start && len(records) < size {

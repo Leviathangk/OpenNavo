@@ -116,10 +116,10 @@ func browseDirectory(rows []IndexRow, names map[int64]string, locale string, pol
 	groups := out.Groups
 	for _, row := range rows {
 		// A directory remains navigable even when its font detail pages are noindex.
-		// Sitemap popularity must not remove otherwise indexed apps from browsing.
+		// English keeps low-install apps browseable while non-English follows DecidePage's indexability.
 		facts := row.Facts()
 		facts.IsFont = false
-		if !seo.DecidePage(facts, seo.PageRef{Kind: seo.PageOverview, Locale: locale, Page: 1}, policy).Announce {
+		if !seo.DecisionRobots(seo.DecidePage(facts, seo.PageRef{Kind: seo.PageOverview, Locale: locale, Page: 1}, policy).Robots).Index {
 			continue
 		}
 		name := names[row.ID]

@@ -31,6 +31,11 @@ const (
 const (
 	// ReasonLocaleClosed: the language is closed for indexing (pages.openLocales).
 	ReasonLocaleClosed = "locale_closed"
+	// ReasonLocaleBelowRank: under enforce mode, a non-English translation outside the
+	// SitemapNonEnglishTopN rank threshold stays noindex and out of hreflang/sitemaps.
+	ReasonLocaleBelowRank = "locale_below_rank_threshold"
+	// ReasonPaginatedVersions: paginated ?page=2+ versions URLs stay crawlable via links but out of the index.
+	ReasonPaginatedVersions = "paginated_versions"
 	// ReasonSupportingPage: a dependencies tab with content supports the overview; it keeps its own
 	// canonical and followable links but is never indexed, listed in a sitemap or announced.
 	ReasonSupportingPage = "supporting_page"
@@ -134,12 +139,22 @@ func DecidePage(f Facts, ref PageRef, p Policy) PageDecision {
 		return d
 	}
 	page := max(1, ref.Page)
+	if ref.Kind == PageVersions && page > 1 {
+		d.Reason = ReasonPaginatedVersions
+		return d
+	}
 	minimum := p.VersionsMinNotesChars
 	if minimum <= 0 {
 		minimum = 300
 	}
+	nonEnglishBelowRank := func(locale string) bool {
+		return entity.Enforced && locale != "en-US" && locale != f.SourceLocale && !p.SitemapAppAllowed(f, locale)
+	}
 	locales := []string{}
 	for _, locale := range entity.Locales {
+		if nonEnglishBelowRank(locale) {
+			continue
+		}
 		if !i18n.ValidApp(locale) && !entity.Eligible {
 			continue
 		}
@@ -156,16 +171,21 @@ func DecidePage(f Facts, ref PageRef, p Policy) PageDecision {
 		locales = append(locales, locale)
 	}
 	if !slices.Contains(locales, ref.Locale) {
+		if nonEnglishBelowRank(ref.Locale) {
+			d.Reason = ReasonLocaleBelowRank
+			return d
+		}
 		d.Reason = "locale_not_ready"
 		if ref.Kind == PageVersions && TranslationReady(f, ref.Locale) {
 			d.Reason = "thin_notes_page"
 		}
 		return d
 	}
-	d.Robots, d.Hreflang, d.Announce = IndexableRobots, locales, true
-	// Only canonical page 1 belongs in XML sitemaps; paginated ?page=2+ pages remain indexable via
-	// on-page pagination links without inflating versions sitemaps or stranding out-of-range 404s.
+	// Only canonical page 1 belongs in XML sitemaps; under enforce mode, IndexNow announcements also
+	// follow the SitemapAppAllowed popularity threshold so low-install long-tail pages are not pushed.
 	listed := page == 1
+	announce := listed && (!entity.Enforced || p.SitemapAppAllowed(f, ref.Locale))
+	d.Robots, d.Hreflang, d.Announce = IndexableRobots, locales, announce
 	// The versions pilot is an approved list that outlives the global switch: its English pages stay listed
 	// while the sitemap is off. The public settings carry the same list, so the XML cannot list a pilot URL
 	// this decision leaves out.
@@ -182,7 +202,7 @@ func decideTroubleshootingPage(f Facts, ref PageRef, p Policy) PageDecision {
 		return d
 	}
 	overview := DecidePage(f, PageRef{Kind: PageOverview, Locale: ref.Locale, Page: 1}, p)
-	if !overview.Announce {
+	if !DecisionRobots(overview.Robots).Index {
 		d.Reason = overview.Reason
 		return d
 	}
@@ -194,7 +214,7 @@ func decideTroubleshootingPage(f Facts, ref PageRef, p Policy) PageDecision {
 			d.Hreflang = append(d.Hreflang, locale)
 		}
 	}
-	d.Robots, d.CanonicalPath, d.InSitemap, d.Announce, d.Reason = IndexableRobots, "", overview.InSitemap, true, ""
+	d.Robots, d.CanonicalPath, d.InSitemap, d.Announce, d.Reason = IndexableRobots, "", overview.InSitemap, overview.Announce, ""
 	return d
 }
 
@@ -228,7 +248,7 @@ func decideIntentPage(f Facts, ref PageRef, p Policy) PageDecision {
 		return d
 	}
 	overview := DecidePage(f, PageRef{Kind: PageOverview, Locale: ref.Locale, Page: 1}, p)
-	if !overview.Announce {
+	if !DecisionRobots(overview.Robots).Index {
 		d.Reason = overview.Reason
 		return d
 	}
@@ -241,6 +261,6 @@ func decideIntentPage(f Facts, ref PageRef, p Policy) PageDecision {
 		d.Hreflang = []string{}
 		return d
 	}
-	d.Robots, d.CanonicalPath, d.InSitemap, d.Announce, d.Reason = IndexableRobots, "", overview.InSitemap, true, ""
+	d.Robots, d.CanonicalPath, d.InSitemap, d.Announce, d.Reason = IndexableRobots, "", overview.InSitemap, overview.Announce, ""
 	return d
 }

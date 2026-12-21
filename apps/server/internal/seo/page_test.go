@@ -41,48 +41,52 @@ func TestPageDecisionMatrix(t *testing.T) {
 						require.Equal(t, PageDecision{Robots: "noindex, follow", Hreflang: []string{}, Reason: ReasonSupportingPage}, d)
 						return
 					}
+					if kind == PageVersions && page > 1 {
+						// Paginated ?page=2+ versions URLs remain crawlable via pagination links but stay out of the index.
+						require.Equal(t, PageDecision{Robots: "noindex, follow", Hreflang: []string{}, Reason: ReasonPaginatedVersions}, d)
+						return
+					}
 					require.Equal(t, IndexableRobots, d.Robots)
 					require.Empty(t, d.CanonicalPath)
 					// A versions page shares the overview's set because every language has enough translated
 					// notes on this page: one policy, one reciprocal set.
 					require.Equal(t, Locales, d.Hreflang)
-					// Only canonical page 1 is listed in XML sitemaps; paginated pages remain indexable via links.
+					// Only canonical page 1 is listed in XML sitemaps and announced.
 					require.Equal(t, page == 1, d.InSitemap)
-					require.True(t, d.Announce)
+					require.Equal(t, page == 1, d.Announce)
 					require.Empty(t, d.Reason)
 				})
 			}
 		}
 	}
-	// A thin translation removes that locale from every equivalent page's hreflang set, not just itself.
-	f.NotesPages[2]["fr-FR"] = NotesFacts{Chars: 299, Entries: VersionsMinNoteEntries}
+	// A thin translation on page 1 removes that locale from every equivalent page's hreflang set, not just itself.
+	f.NotesPages[1]["fr-FR"] = NotesFacts{Chars: 299, Entries: VersionsMinNoteEntries}
 	// Long notes on too few releases are thin too: one or two notes repeat the overview's latest release.
-	f.NotesPages[3]["ja-JP"] = NotesFacts{Chars: 5000, Entries: VersionsMinNoteEntries - 1}
-	for page, thin := range map[int]string{2: "fr-FR", 3: "ja-JP"} {
-		want := make([]string, 0, len(Locales)-1)
-		for _, locale := range Locales {
-			if locale != thin {
-				want = append(want, locale)
-			}
+	f.NotesPages[1]["ja-JP"] = NotesFacts{Chars: 5000, Entries: VersionsMinNoteEntries - 1}
+	want := make([]string, 0, len(Locales)-2)
+	for _, locale := range Locales {
+		if locale != "fr-FR" && locale != "ja-JP" {
+			want = append(want, locale)
 		}
-		for _, locale := range Locales {
-			d := DecidePage(f, PageRef{Kind: PageVersions, Locale: locale, Page: page}, p)
-			require.NotContains(t, d.Hreflang, thin)
-			if locale == thin {
-				require.Equal(t, "noindex, follow", d.Robots)
-				require.False(t, d.Announce)
-				require.Empty(t, d.CanonicalPath)
-				require.Empty(t, d.Hreflang)
-				require.Equal(t, "thin_notes_page", d.Reason)
-			} else {
-				// Every qualified language lists the same set, so the links stay reciprocal.
-				require.Equal(t, want, d.Hreflang, locale)
-			}
+	}
+	for _, locale := range Locales {
+		d := DecidePage(f, PageRef{Kind: PageVersions, Locale: locale, Page: 1}, p)
+		require.NotContains(t, d.Hreflang, "fr-FR")
+		require.NotContains(t, d.Hreflang, "ja-JP")
+		if locale == "fr-FR" || locale == "ja-JP" {
+			require.Equal(t, "noindex, follow", d.Robots)
+			require.False(t, d.Announce)
+			require.Empty(t, d.CanonicalPath)
+			require.Empty(t, d.Hreflang)
+			require.Equal(t, "thin_notes_page", d.Reason)
+		} else {
+			// Every qualified language lists the same set, so the links stay reciprocal.
+			require.Equal(t, want, d.Hreflang, locale)
 		}
 	}
 }
 
-func TestLaterVersionsPagesAreListedOnTheirOwnNotes(t *testing.T) {
+func TestLaterVersionsPagesAreNoindexAndUnannounced(t *testing.T) {
 	f := eligible()
 	f.NotesPages = map[int]map[string]NotesFacts{
 		1: {"en-US": {Chars: 120, Entries: 1}},
@@ -93,13 +97,14 @@ func TestLaterVersionsPagesAreListedOnTheirOwnNotes(t *testing.T) {
 	require.Equal(t, "thin_notes_page", first.Reason)
 	require.False(t, first.InSitemap)
 	second := DecidePage(f, PageRef{Kind: PageVersions, Locale: "en-US", Page: 2}, p)
-	require.Equal(t, IndexableRobots, second.Robots)
-	require.True(t, second.Announce)
+	require.Equal(t, "noindex, follow", second.Robots)
+	require.Equal(t, ReasonPaginatedVersions, second.Reason)
+	require.Empty(t, second.Hreflang)
+	require.False(t, second.Announce)
 	require.False(t, second.InSitemap, "paginated ?page=2+ URLs stay out of XML sitemaps")
-	// Switching the versions sitemap off keeps page 2 out of sitemaps without changing its indexability.
 	p.VersionsSitemap = false
 	require.False(t, DecidePage(f, PageRef{Kind: PageVersions, Locale: "en-US", Page: 2}, p).InSitemap)
-	require.True(t, DecidePage(f, PageRef{Kind: PageVersions, Locale: "en-US", Page: 2}, p).Announce)
+	require.False(t, DecidePage(f, PageRef{Kind: PageVersions, Locale: "en-US", Page: 2}, p).Announce)
 }
 
 func TestVersionsPilotStaysListedWhileTheGlobalSitemapIsOff(t *testing.T) {
@@ -375,6 +380,88 @@ func TestFontsNeverAnnounceAndTranslatedVersionsShareTheAppHreflang(t *testing.T
 			}
 		}
 	}
+}
+
+func TestEnforcedPopularityAlignsNonEnglishIndexingHreflangAndAnnounce(t *testing.T) {
+	open := []string{"en-US", "zh-CN", "ja-JP", "es-ES", "pt-BR", "ru-RU"}
+	p := Policy{Mode: "enforce", Scope: "all", TranslationMode: "enforce", OpenLocales: open, VersionsSitemap: true, IntentPagesEnabled: true}
+	f := eligible()
+	f.Kind = "cask"
+	f.PublishedLocales = open
+	f.ReadyLocales = open
+	f.Installs30d = 20
+	f.Rank30d = 800
+	f.NotesPages = map[int]map[string]NotesFacts{1: {}}
+	f.TroubleshootingIssues = map[string]int{}
+	f.IntentLocales = map[PageKind][]string{PageAlternatives: open, PageUninstall: open}
+	for _, locale := range open {
+		f.NotesPages[1][locale] = NotesFacts{Chars: 600, Entries: VersionsMinNoteEntries}
+		f.TroubleshootingIssues[locale] = TroubleshootingMinIssues
+	}
+
+	// Below-rank cask: English stays indexable with English-only hreflang (no broken hreflang to noindex locales),
+	// and IndexNow announcement follows SitemapAppAllowed (false when installs30d < 50).
+	en := DecidePage(f, PageRef{Kind: PageOverview, Locale: "en-US", Page: 1}, p)
+	require.Equal(t, IndexableRobots, en.Robots)
+	require.Equal(t, []string{"en-US"}, en.Hreflang)
+	require.False(t, en.InSitemap)
+	require.False(t, en.Announce)
+
+	// Supporting intent/troubleshooting pages stay indexable in English even when installs30d < 50.
+	for _, kind := range []PageKind{PageAlternatives, PageUninstall, PageTroubleshooting} {
+		d := DecidePage(f, PageRef{Kind: kind, Locale: "en-US", Page: 1}, p)
+		require.Equal(t, IndexableRobots, d.Robots, kind)
+		require.Equal(t, []string{"en-US"}, d.Hreflang, kind)
+		require.False(t, d.InSitemap, kind)
+		require.False(t, d.Announce, kind)
+	}
+
+	// Non-English translations outside Top 500 stay noindex, out of hreflang/sitemap/IndexNow.
+	for _, locale := range []string{"zh-CN", "ja-JP", "es-ES", "ru-RU", "pt-BR"} {
+		for _, kind := range []PageKind{PageOverview, PageVersions, PageAlternatives, PageUninstall, PageTroubleshooting} {
+			d := DecidePage(f, PageRef{Kind: kind, Locale: locale, Page: 1}, p)
+			require.Equal(t, "noindex, follow", d.Robots, "%s/%s", kind, locale)
+			require.Equal(t, ReasonLocaleBelowRank, d.Reason, "%s/%s", kind, locale)
+			require.Empty(t, d.Hreflang, "%s/%s", kind, locale)
+			require.False(t, d.InSitemap, "%s/%s", kind, locale)
+			require.False(t, d.Announce, "%s/%s", kind, locale)
+		}
+	}
+
+	// Mid-tier cask (installs >= 50, rank > 500): English is listed and announced; non-English stays noindex.
+	f.Installs30d = 80
+	en = DecidePage(f, PageRef{Kind: PageOverview, Locale: "en-US", Page: 1}, p)
+	require.True(t, en.InSitemap)
+	require.True(t, en.Announce)
+	require.Equal(t, []string{"en-US"}, en.Hreflang)
+	require.Equal(t, ReasonLocaleBelowRank, DecidePage(f, PageRef{Kind: PageOverview, Locale: "pt-BR", Page: 1}, p).Reason)
+
+	// Native non-English source language is never suppressed by non-English rank threshold.
+	zhNative := f
+	zhNative.SourceLocale = "zh-CN"
+	zh := DecidePage(zhNative, PageRef{Kind: PageOverview, Locale: "zh-CN", Page: 1}, p)
+	require.Equal(t, IndexableRobots, zh.Robots)
+	require.Equal(t, []string{"en-US", "zh-CN"}, zh.Hreflang)
+	require.False(t, zh.InSitemap)
+	require.False(t, zh.Announce)
+
+	// Manual index override unlocks every open published language.
+	overridden := f
+	overridden.Override = OverrideIndex
+	pt := DecidePage(overridden, PageRef{Kind: PageOverview, Locale: "pt-BR", Page: 1}, p)
+	require.Equal(t, IndexableRobots, pt.Robots)
+	require.Equal(t, open, pt.Hreflang)
+	require.True(t, pt.InSitemap)
+	require.True(t, pt.Announce)
+
+	// Top-500 apps remain indexed, listed and announced in every open language.
+	top := f
+	top.Rank30d = 500
+	ja := DecidePage(top, PageRef{Kind: PageOverview, Locale: "ja-JP", Page: 1}, p)
+	require.Equal(t, IndexableRobots, ja.Robots)
+	require.Equal(t, open, ja.Hreflang)
+	require.True(t, ja.InSitemap)
+	require.True(t, ja.Announce)
 }
 
 func TestPopularityDoesNotNoindexSupportingIntentPages(t *testing.T) {

@@ -20,35 +20,41 @@ export interface RouteQueryRule {
   readonly defaults?: Readonly<Record<string, string>>;
 }
 
-const LIST = { canonical: ['page'], cache: ['page'], noindexIf: [] } as const;
+const LIST = { canonical: ['page'], cache: ['page'], noindexIf: ['page'], defaults: { page: '1' } } as const;
 const GRID_FILTERED = {
   canonical: ['page', 'sort', 'disabled'],
   cache: ['page', 'sort', 'disabled'],
-  noindexIf: ['sort', 'disabled'],
-  defaults: { sort: 'popular' }
+  noindexIf: ['page', 'sort', 'disabled'],
+  defaults: { page: '1', sort: 'popular' }
 } as const;
 
 export const ROUTE_QUERY = {
   '/apps': GRID_FILTERED,
   '/categories/:slug': GRID_FILTERED,
-  '/recent': { ...LIST, noindexIf: ['page'], defaults: { page: '1' } },
+  '/recent': LIST,
   '/collections': LIST,
   '/authors/:slug': LIST,
   '/browse/:bucket': LIST,
   '/browse/fonts/:bucket': LIST,
   // F1: the encyclopedia index pages through labels and searches them; a search is a variant.
-  '/background-items': { canonical: ['page'], cache: ['page', 'q'], noindexIf: ['q'] },
+  '/background-items': { canonical: ['page'], cache: ['page', 'q'], noindexIf: ['page', 'q'], defaults: { page: '1' } },
   '/rankings': {
     canonical: ['page', 'period', 'category'],
     cache: ['page', 'period', 'category'],
-    noindexIf: ['period', 'category'],
-    defaults: { period: '30d' }
+    noindexIf: ['page', 'period', 'category'],
+    defaults: { page: '1', period: '30d' }
   },
-  '/articles': { canonical: ['page', 'type'], cache: ['page', 'type'], noindexIf: ['type'] },
+  '/articles': {
+    canonical: ['page', 'type'],
+    cache: ['page', 'type'],
+    noindexIf: ['page', 'type'],
+    defaults: { page: '1' }
+  },
   '/apps/:token/versions': {
     canonical: ['page', 'notes', 'original'],
     cache: ['page', 'notes', 'original'],
-    noindexIf: ['notes', 'original']
+    noindexIf: ['page', 'notes', 'original'],
+    defaults: { page: '1' }
   },
   // Search is never indexed (robots.txt and the page itself); its query only selects the results.
   '/search': { canonical: [], cache: ['q', 'page'], noindexIf: [] },
