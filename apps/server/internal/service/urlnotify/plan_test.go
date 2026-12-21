@@ -12,7 +12,7 @@ import (
 func text(value string) *string { return &value }
 
 func indexRow(id int64, token string) store.IndexRow {
-	return store.IndexRow{ID: id, Token: token, Name: token, Summary: "Edits code", Version: "1.0", Override: seo.OverrideAuto, SourceLocale: "en-US", PublishedLocales: []string{"en-US", "zh-CN"}}
+	return store.IndexRow{ID: id, Token: token, Name: token, Summary: "Edits code", Version: "1.0", Installs30d: 100, Rank30d: 1, Override: seo.OverrideAuto, SourceLocale: "en-US", PublishedLocales: []string{"en-US", "zh-CN"}}
 }
 
 func TestBuildPlanCoversTokensAndAnnouncements(t *testing.T) {
@@ -45,6 +45,11 @@ func TestBuildPlanCoversTokensAndAnnouncements(t *testing.T) {
 
 	enforced := BuildPlan(changes[:1], current, index, seo.Policy{Mode: "enforce", Scope: "all"}, "https://opennavo.example")
 	require.Equal(t, []string{"https://opennavo.example/apps/editor", "https://opennavo.example/zh/apps/editor"}, enforced.IndexNowURLs)
+
+	lowRank := indexRow(1, "editor")
+	lowRank.Installs30d, lowRank.Rank30d = 10, 900
+	suppressed := BuildPlan(changes[:1], current, map[int64]store.IndexRow{1: lowRank}, seo.Policy{Mode: "enforce", Scope: "all"}, "https://opennavo.example")
+	require.Empty(t, suppressed.IndexNowURLs, "enforced mode stops pushing non-sitemap long-tail pages to IndexNow")
 }
 
 func TestBuildPlanPurgesEveryTokenByPrefixInAllLanguages(t *testing.T) {

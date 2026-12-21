@@ -12,8 +12,13 @@ export const HOME_SECTION_SIZE = 12;
 export function useHome() {
   const { locale } = useI18n();
   const api = useApi();
+  // Anchor the UTC day to the server render timestamp carried in payload (plugins/dates.ts) so
+  // cached HTML hydrated across UTC midnight matches its __NUXT_DATA__ entry without hydration
+  // mismatches or post-hydration refetches; client navigations after onNuxtReady use the live clock.
+  const renderedAt = useState<number | null>('onv:rendered-at', () => null);
+  const day = utcDay(new Date(renderedAt.value ?? Date.now()));
   return useAsyncData(
-    () => `home:${locale.value}:${utcDay()}`,
+    () => `home:${locale.value}:${day}`,
     () => unwrap(api.GET('/home', { params: { query: { sectionSize: HOME_SECTION_SIZE } } })),
     { transform: withVariantNames }
   );

@@ -909,11 +909,12 @@ describe('sitemap storage availability', () => {
   });
 });
 
-it.each([false, true])('browse sitemap follows fontsSitemap=%s and preserves pagination', async enabled => {
+it.each([false, true])('browse sitemap follows fontsSitemap=%s and lists canonical page 1 only', async enabled => {
   const { bucket, fetch } = await setup([], enabled);
   const urls = await bucket('browse');
-  expect(urls.some(url => url.loc.includes('/browse/a?page=2'))).toBe(true);
-  expect(urls.some(url => url.loc.includes('/browse/fonts/a?page=2'))).toBe(enabled);
+  expect(urls.some(url => url.loc.endsWith('/browse/a'))).toBe(true);
+  expect(urls.some(url => url.loc.endsWith('/browse/fonts/a'))).toBe(enabled);
+  expect(urls.some(url => url.loc.includes('?page='))).toBe(false);
   const calls = fetch.mock.calls.filter(([url]) => url.endsWith('/browse'));
   expect(calls.length).toBeGreaterThan(0);
   expect(calls.some(([, options]) => options?.query?.kind === 'fonts')).toBe(enabled);

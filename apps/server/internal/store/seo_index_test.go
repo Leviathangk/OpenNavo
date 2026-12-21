@@ -33,8 +33,23 @@ func TestSitemapSettingsDefaultsAndStoredOverrides(t *testing.T) {
 }
 
 func TestBrowseDoesNotApplySitemapPopularityOrHideFonts(t *testing.T) {
-	rows := []IndexRow{{ID: 1, Token: "low-installs", Version: "1", SourceLocale: "en-US"}, {ID: 2, Token: "font-example", IsFont: true, Version: "1", SourceLocale: "en-US"}}
-	directory := browseDirectory(rows, map[int64]string{1: "Low installs", 2: "Example font"}, "en-US", seo.Policy{})
-	require.Len(t, directory.Groups["l"], 1)
-	require.Len(t, directory.Groups["e"], 1)
+	rows := []IndexRow{
+		{ID: 1, Token: "low-installs", Version: "1", Summary: "Low install tool", SourceLocale: "en-US", PublishedLocales: []string{"en-US", "pt-BR"}, ReadyLocales: []string{"en-US", "pt-BR"}, Installs30d: 10, Rank30d: 900},
+		{ID: 2, Token: "font-example", IsFont: true, Version: "1", Summary: "Example font", SourceLocale: "en-US", PublishedLocales: []string{"en-US", "pt-BR"}, ReadyLocales: []string{"en-US", "pt-BR"}},
+		{ID: 3, Token: "top-app", Version: "1", Summary: "Popular tool", SourceLocale: "en-US", PublishedLocales: []string{"en-US", "pt-BR"}, ReadyLocales: []string{"en-US", "pt-BR"}, Installs30d: 500, Rank30d: 10},
+	}
+	names := map[int64]string{1: "Low installs", 2: "Example font", 3: "Top app"}
+	enShadow := browseDirectory(rows, names, "en-US", seo.Policy{})
+	require.Len(t, enShadow.Groups["l"], 1)
+	require.Len(t, enShadow.Groups["e"], 1)
+	require.Len(t, enShadow.Groups["t"], 1)
+
+	enforced := seo.Policy{Mode: "enforce", Scope: "all", TranslationMode: "enforce", OpenLocales: []string{"en-US", "pt-BR"}}
+	enEnforced := browseDirectory(rows, names, "en-US", enforced)
+	require.Len(t, enEnforced.Groups["l"], 1, "English keeps low-install indexable apps browseable")
+	require.Len(t, enEnforced.Groups["t"], 1)
+
+	ptEnforced := browseDirectory(rows, names, "pt-BR", enforced)
+	require.Empty(t, ptEnforced.Groups["l"], "Non-English browse omits below-rank noindex translations")
+	require.Len(t, ptEnforced.Groups["t"], 1, "Non-English browse keeps Top-500 apps")
 }

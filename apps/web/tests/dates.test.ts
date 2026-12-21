@@ -96,4 +96,32 @@ describe('Dates on cached pages', () => {
     ready.forEach(callback => callback());
     expect(formatRelativeTime(published)).toBe('3 hours ago');
   });
+
+  it('keeps useHome cache key anchored to the SSR render day across UTC midnight hydration', async () => {
+    vi.stubGlobal('useI18n', () => ({ locale: ref('ru') }));
+    vi.stubGlobal('useApi', () => ({ GET: vi.fn() }));
+    const keys: string[] = [];
+    vi.stubGlobal('useAsyncData', (key: () => string) => {
+      keys.push(key());
+      return { data: ref(null) };
+    });
+    const { useHome } = await import('../app/composables/useHome');
+
+    // Server renders before UTC midnight (day N).
+    vi.setSystemTime(new Date('2026-12-20T23:30:00Z'));
+    const server = start();
+    useHome();
+
+    // Browser hydrates cached HTML after UTC midnight (day N+1) with the SSR payload timestamp.
+    vi.setSystemTime(new Date('2026-12-21T06:18:00Z'));
+    start({ 'onv:rendered-at': server.state['onv:rendered-at']!.value });
+    useHome();
+    expect(keys[1]).toBe(keys[0]);
+
+    // After onNuxtReady clears onv:rendered-at, subsequent SPA navigations advance to the live UTC day.
+    ready.forEach(callback => callback());
+    useHome();
+    expect(keys[2]).not.toBe(keys[0]);
+    expect(keys[2]).toBe(`home:ru:${Number(keys[0]!.split(':').pop()) + 1}`);
+  });
 });

@@ -3362,10 +3362,9 @@ test('SSR preserves literal @ in package routes and page-authored metadata', { t
       );
       const target = canonical(sized.html);
       assert.equal(target, `https://example.test${path}?page=2`);
-      const checkIndexing = path.endsWith('/recent') ? unindexed : indexed;
-      checkIndexing(sized, path);
+      unindexed(sized, path);
       assert.equal((await get(target.replace('https://example.test', ''))).status, 200, target);
-      checkIndexing(await get(`${path}?page=2`), `${path}?page=2`);
+      unindexed(await get(`${path}?page=2`), `${path}?page=2`);
       assert.equal((await get(`${path}?page=4`)).status, 404, path);
       assert.equal((await get(`${path}?page=7&size=12`)).status, 404, path);
       const ogUrl = /<meta[^>]*property="og:url"[^>]*content="([^"]+)"/.exec(sized.html)?.[1]?.replaceAll('&amp;', '&');
@@ -3385,8 +3384,8 @@ test('SSR preserves literal @ in package routes and page-authored metadata', { t
     for (const size of ['24', '101', 'abc']) {
       const page = await get(`/apps?page=2&size=${size}`);
       assert.equal(canonical(page.html), 'https://example.test/apps?page=2');
-      // The default size, or a value that falls back to it, is the list itself.
-      indexed(page, `size=${size}`);
+      // Paginated ?page=2+ stays noindex, follow while keeping its self-canonical.
+      unindexed(page, `page=2 size=${size}`);
     }
     const first = await get('/apps?page=1&size=012');
     assert.equal(canonical(first.html), 'https://example.test/apps');
@@ -4107,6 +4106,7 @@ test('SSR preserves literal @ in package routes and page-authored metadata', { t
     const second = await page('/articles?page=2');
     assert.equal(second.status, 200);
     assert.equal(canonical(second.html), 'https://example.test/articles?page=2', 'page 2 is its own canonical');
+    assert.deepEqual(robots(second.html), ['noindex, follow']);
     assert.match(second.html, /<title>Mac App Picks, Reviews and Tutorials · Page 2 · OpenNavo<\/title>/);
     assert.equal((await page('/articles?page=3')).status, 404, 'past the last page');
     const filtered = await page('/articles?type=tutorial');

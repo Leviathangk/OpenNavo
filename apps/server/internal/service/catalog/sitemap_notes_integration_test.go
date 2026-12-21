@@ -171,8 +171,10 @@ func TestSitemapListsLaterVersionsPagesWhenPageOneIsThin(t *testing.T) {
 	require.Equal(t, "thin_notes_page", string(first.Indexing.Reason))
 	second, err := svc.ReleasePage(ctx, "cask", "thin-first-versions", "en-US", 2, seo.VersionsPageSize, false)
 	require.NoError(t, err)
-	require.Equal(t, seo.IndexableRobots, string(second.Indexing.Robots))
-	require.False(t, second.Indexing.InSitemap, "paginated ?page=2+ URLs stay indexable via pagination links without entering sitemaps")
+	require.Equal(t, "noindex, follow", string(second.Indexing.Robots))
+	require.Equal(t, seo.ReasonPaginatedVersions, string(second.Indexing.Reason))
+	require.False(t, second.Indexing.Announce)
+	require.False(t, second.Indexing.InSitemap, "paginated ?page=2+ URLs stay noindex and out of XML sitemaps")
 }
 
 // While the global versions sitemap is off, the approved pilot's English pages stay listed in both the
