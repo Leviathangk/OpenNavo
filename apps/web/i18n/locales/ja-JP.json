@@ -121,7 +121,8 @@
     "sortName": "名前",
     "showDisabled": "無効化済みを表示",
     "emptyTitle": "まだコンテンツがありません",
-    "emptyDescription": "別の条件で絞り込むか、収録してほしい App をお知らせください。"
+    "emptyDescription": "別の条件で絞り込むか、収録してほしい App をお知らせください。",
+    "appsMetaDescription": "OpenNavo に収録された Homebrew の macOS アプリを一覧で閲覧できます。インストール数、最近の更新日、名前で並び替え、各アプリの概要、対応 macOS バージョン、価格情報、リリースノート、代替アプリ、インストールやアンインストール手順、安全性情報までまとめて比較・確認できます。"
   },
   "categories": {
     "title": "カテゴリ",
@@ -427,8 +428,8 @@
       "descriptionUnavailableNoSummary": "{name}は Homebrew で無効化されています。バージョン履歴や類似アプリを確認できます。",
       "versionsTitle": "{name}の更新履歴 · OpenNavo",
       "versionsTitleLatest": "{name}の更新履歴（最新 {version}）· OpenNavo",
-      "versionsDescriptionNoDate": "{name}の最新バージョンは{version}です。各リリースの変更内容、macOS の対応バージョン、ダウンロード方法、インストールとアンインストールの手順を OpenNavo で確認できます。旧バージョンのダウンロードとよくある質問も掲載しています。",
-      "versionsDescriptionNoVersion": "{name}の各リリースの変更内容、macOS の対応バージョン、ダウンロード方法、インストールとアンインストールの手順を OpenNavo で確認できます。旧バージョンのダウンロードとよくある質問も掲載しています。"
+      "versionsDescriptionNoDate": "{name} の最新バージョンは {version} です。各リリースの変更内容、対応 macOS バージョン、ダウンロード方法、インストールとアンインストールの手順を OpenNavo で確認できます。旧バージョンの履歴やシステム互換性、よくある質問、アップグレード時の注意点もまとめて掲載しています。",
+      "versionsDescriptionNoVersion": "{name} の各リリースの変更内容、対応 macOS バージョン、ダウンロード方法、インストールとアンインストールの手順、代替アプリとの比較を OpenNavo で確認できます。旧バージョンの更新履歴や入手方法、システム互換性、よくある質問、アップグレード時の注意点もまとめて掲載しています。"
     },
     "removed": {
       "metaTitle": "{name} は Homebrew から削除されました · OpenNavo",
@@ -985,7 +986,7 @@
     "subtitle": "Mac アプリのおすすめ、レビュー、使い方、まとめ",
     "metaTitle": "Mac アプリのおすすめ・レビュー・使い方 · OpenNavo",
     "typeMetaTitle": "{type} · Mac アプリの記事 · OpenNavo",
-    "description": "OpenNavo 編集部による Mac アプリのおすすめ、レビュー、使い方、まとめ。情報源も明記しています。",
+    "description": "OpenNavo の macOS アプリ解説、Homebrew 活用ガイド、セキュリティ記事、ツール比較をまとめて読めます。安全なインストールや完全なアンインストール、バックグラウンド項目の確認、公証と署名検証、日常のシステム保守のコツまで、Mac を快適に使いこなすための実践情報を掲載しています。",
     "ogTitle": "Mac アプリの記事",
     "all": "すべて",
     "typesLabel": "記事の種類",
@@ -2112,7 +2113,7 @@
   "developerMap": {
     "title": "開発者マップ",
     "metaTitle": "開発者マップ — OpenNavo",
-    "description": "OpenNavo のアプリを支えるチームと国を見つけ、自分のアプリの所在地を送信・更新できます。",
+    "description": "OpenNavo の開発者マップで、Homebrew 収録 macOS アプリを支える開発チームや所在国・地域を探索できます。地域別に人気ソフトや個人開発アプリを閲覧し、公式サイトや収録アプリ一覧を確認できるほか、ご自身の Mac アプリの所在地情報の登録や更新もこのページからそのまま送信できます。",
     "lede": "アプリを作る人と場所。",
     "tabs": {
       "map": "地図",
@@ -2326,18 +2327,21 @@
     "pages": {
       "installed": {
         "lede": "OpenNavo は Mac 上のアプリ、バージョン、サイズ、最後に開いた日時を一覧表示し、残すものを判断できます。",
-        "metaTitle": "Mac にインストールされたアプリを見る · OpenNavo"
+        "metaTitle": "Mac にインストールされたアプリを見る · OpenNavo",
+        "metaDescription": "OpenNavo デスクトップアプリで、Mac にインストールされた Homebrew・App Store・公式サイト入手のアプリを一括表示できます。バージョン、容量、最終起動日を確認し、アンインストール時は関連キャッシュや設定、バックグラウンド項目も検出して共有ファイルを残しつつ履歴も記録します。"
       },
       "updates": {
         "commandTitle": "ターミナルで更新を確認",
         "commandNote": "更新可能な Cask を一覧表示します。インストールは行いません。",
-        "commandLabel": "コマンド"
+        "commandLabel": "コマンド",
+        "metaDescription": "OpenNavo は Homebrew、App Store、Sparkle、Electron、GitHub の Mac アプリ更新を毎日自動で検出し、メニューバーからまとめて更新できます。Homebrew 以外は開発元署名を事前検証し、対応アプリのワンクリック復元や特定バージョンの固定・スキップにも対応します。"
       },
       "cleanup": {
         "app": {
           "review": "クリーンアップで解放される容量を事前に確認",
           "undo": "残りファイルはゴミ箱へ入り、元に戻せます"
-        }
+        },
+        "metaDescription": "OpenNavo は約 30 秒の読み取り専用スキャンで Mac のキャッシュや不要な残留ファイルを三段階のリスクに分類し、削除前に解放できる容量を詳しく確認できます。残留ファイルはゴミ箱へ移すため後からいつでも元に戻せるうえ、キーチェーン、VPN、仮想マシンなどの重要データは常に安全に保護されます。"
       },
       "webapps": {
         "lede": "よく使うサイトを独立した Mac アプリに。専用ウィンドウ、アイコン、データ領域を持ち、ネイティブアプリのように起動できます。",
@@ -2350,7 +2354,11 @@
         "demo": {
           "badge": "専用ウィンドウとアイコン",
           "new": "Web アプリを作成"
-        }
+        },
+        "metaDescription": "OpenNavo なら普段よく使う Web サイトを独立した Mac アプリとして作成できます。専用ウィンドウ、Dock アイコン、分離されたサインイン情報とローカルデータを備え、ネイティブアプリのように快適に起動できます。40 以上の定番サイトを内蔵し、任意の URL の追加にも幅広く対応しています。"
+      },
+      "monitor": {
+        "metaDescription": "CPU、GPU、メモリ、ディスク、ネットワーク、バッテリー、温度、ファン回転数を Mac のメニューバーにリアルタイム表示し、ファンの速度調整も行えます。すべてのセンサー計測値は Mac のメモリ内のみで処理され、ログイン不要でアプリ一覧や端末情報を外部送信しないため、軽量かつ安心して利用できます。"
       }
     }
   }

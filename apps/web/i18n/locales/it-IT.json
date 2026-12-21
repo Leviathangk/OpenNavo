@@ -121,7 +121,8 @@
     "sortName": "Nome",
     "showDisabled": "Mostra disattivate",
     "emptyTitle": "Qui non c’è ancora nulla",
-    "emptyDescription": "Prova con altri filtri o dicci cosa vorresti vedere nel catalogo."
+    "emptyDescription": "Prova con altri filtri o dicci cosa vorresti vedere nel catalogo.",
+    "appsMetaDescription": "Esplora tutte le app macOS di Homebrew su OpenNavo con descrizioni, note di rilascio e requisiti di sistema. Ordina per installazioni, aggiornamenti o nome."
   },
   "categories": {
     "title": "Categorie",
@@ -985,7 +986,7 @@
     "subtitle": "Consigli, recensioni, tutorial e rassegne di app per Mac",
     "metaTitle": "App per Mac: consigli, recensioni e guide · OpenNavo",
     "typeMetaTitle": "{type} · Articoli sulle app per Mac · OpenNavo",
-    "description": "Consigli, recensioni, tutorial e rassegne di app per Mac scritti dalla redazione di OpenNavo, con le relative fonti.",
+    "description": "Leggi le guide di OpenNavo su software macOS, flussi Homebrew, sicurezza e confronti tra app per installare, verificare, aggiornare e gestire il tuo Mac.",
     "ogTitle": "Articoli sulle app per Mac",
     "all": "Tutti",
     "typesLabel": "Tipo di articolo",
@@ -2112,7 +2113,7 @@
   "developerMap": {
     "title": "Mappa degli sviluppatori",
     "metaTitle": "Mappa degli sviluppatori — OpenNavo",
-    "description": "Scopri i team e i paesi dietro le app di OpenNavo e invia o aggiorna la posizione della tua app.",
+    "description": "Esplora la mappa sviluppatori di OpenNavo per scoprire i team e i paesi dietro le app Mac su Homebrew, filtrare per area geografica e inviare la tua app.",
     "lede": "Le persone e i luoghi dietro le app.",
     "tabs": {
       "map": "Mappa",
@@ -2326,18 +2327,21 @@
     "pages": {
       "installed": {
         "lede": "OpenNavo elenca le app sul tuo Mac, con versione, dimensione e ultima apertura, così puoi decidere cosa tenere.",
-        "metaTitle": "Vedi le app installate sul Mac · OpenNavo"
+        "metaTitle": "Vedi le app installate sul Mac · OpenNavo",
+        "metaDescription": "Visualizza tutte le app da Homebrew, App Store e siti installate sul tuo Mac con versione, dimensione e ultimo avvio, e disinstallale senza lasciare residui."
       },
       "updates": {
         "commandTitle": "Controlla gli aggiornamenti nel Terminale",
         "commandNote": "Elenca gli aggiornamenti Cask disponibili. Non installa nulla.",
-        "commandLabel": "Comando"
+        "commandLabel": "Comando",
+        "metaDescription": "Controlla ogni giorno aggiornamenti Mac da Homebrew, App Store, Sparkle, Electron e GitHub, verifica le firme degli sviluppatori, ripristina o blocca versioni."
       },
       "cleanup": {
         "app": {
           "review": "Vedi quanto spazio libererai prima di pulire",
           "undo": "I residui vanno nel Cestino, quindi puoi annullare"
-        }
+        },
+        "metaDescription": "Esegui una scansione Mac in sola lettura in 30 secondi su tre livelli di rischio. Verifica lo spazio liberato, annulla dal Cestino e proteggi portachiavi e VPN."
       },
       "webapps": {
         "lede": "Trasforma i siti che usi in app Mac separate, ognuna con la propria finestra, icona e spazio dati.",
@@ -2350,7 +2354,11 @@
         "demo": {
           "badge": "Finestra e icona proprie",
           "new": "Nuova app web"
-        }
+        },
+        "metaDescription": "Trasforma i siti preferiti in app Mac separate con finestra dedicata, icona nel Dock e dati isolati. Scegli tra oltre 40 siti integrati o aggiungi ogni URL."
+      },
+      "monitor": {
+        "metaDescription": "Monitora CPU, GPU, memoria, disco, rete, batteria, temperature e ventole nella barra dei menu del Mac. Le letture restano locali senza account né tracciamento."
       }
     }
   }

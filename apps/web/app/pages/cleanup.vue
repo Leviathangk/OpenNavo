@@ -15,7 +15,7 @@ const appPoints = computed(() => [
 
 usePageSeo({
   title: () => `${t('landing.window.cleanup')} · OpenNavo`,
-  description: () => t('landing.toolkit.cleanup.body')
+  description: () => t('client.pages.cleanup.metaDescription')
 });
 defineOgImage('OgDefaultSatori', {
   locale: toAppLocale(locale.value),

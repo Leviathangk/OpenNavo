@@ -25,7 +25,7 @@ function onCopied(command: string) {
 
 usePageSeo({
   title: () => `${t('landing.window.updates')} · OpenNavo`,
-  description: () => t('landing.updates.body').replaceAll('**', '')
+  description: () => t('client.pages.updates.metaDescription')
 });
 defineOgImage('OgDefaultSatori', {
   locale: toAppLocale(locale.value),

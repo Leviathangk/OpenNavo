@@ -64,7 +64,7 @@ useItemListSchema(
 usePageSeo({
   title: () => t('catalog.appsMetaTitle'),
   page,
-  description: () => t('catalog.appsDescription')
+  description: () => t('catalog.appsMetaDescription')
 });
 // Share image (WP13): the list beside the first apps it shows; skip closed locales, sorted/filtered variants and empty lists.
 if (useCanRenderOgImage(data.value?.total === 0))

@@ -17,7 +17,7 @@ const appPoints = computed(() => [
 
 usePageSeo({
   title: () => t('client.pages.installed.metaTitle'),
-  description: () => t('client.pages.installed.lede')
+  description: () => t('client.pages.installed.metaDescription')
 });
 defineOgImage('OgDefaultSatori', {
   locale: toAppLocale(locale.value),
