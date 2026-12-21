@@ -44,7 +44,12 @@ export const ROUTE_QUERY = {
     noindexIf: ['page', 'period', 'category'],
     defaults: { page: '1', period: '30d' }
   },
-  '/articles': { canonical: ['page', 'type'], cache: ['page', 'type'], noindexIf: ['page', 'type'], defaults: { page: '1' } },
+  '/articles': {
+    canonical: ['page', 'type'],
+    cache: ['page', 'type'],
+    noindexIf: ['page', 'type'],
+    defaults: { page: '1' }
+  },
   '/apps/:token/versions': {
     canonical: ['page', 'notes', 'original'],
     cache: ['page', 'notes', 'original'],
