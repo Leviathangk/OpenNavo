@@ -9,6 +9,7 @@ export default defineNitroPlugin(nitroApp => {
   nitroApp.hooks.hook('render:html', (html, { event }) => {
     event.context.cspScriptHashes = collectAllowedInlineScriptHashes({
       head: html.head,
+      body: html.body,
       bodyAppend: html.bodyAppend
     });
   });

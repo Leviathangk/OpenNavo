@@ -6,18 +6,28 @@ import {
   buildWebCsp,
   collectAllowedInlineScriptHashes,
   EXPECTED_THEME_BOOT_SCRIPT,
+  sha256ScriptHash,
   THEME_BOOT_SCRIPT_HASH
 } from '../server/utils/csp';
 import { metricsAuthorized } from '../server/utils/internalMetricsAuth';
 
 describe('Web strict CSP and Caddyfile policy', () => {
-  it('hashes only themeBootScript and Nuxt bootstrap scripts, never injected scripts', () => {
+  it('hashes only the theme boot script, Nuxt import map and Nuxt bootstrap scripts, never injected scripts', () => {
     const nuxtConfigScript = 'window.__NUXT__={};window.__NUXT__.config={"public":{"apiBase":"https://api.example"}}';
+    const nuxtSiteConfig = 'window.__NUXT_SITE_CONFIG__=(function(){return {}})()';
+    const importMap = '{"imports":{"#entry":"/_nuxt/entry-abc_123.js"}}';
+    const minifiedTheme =
+      'var t=`dark`;try{var s=localStorage.getItem(`onv:theme`);(s===`light`||s===`dark`||s===`system`)&&(t=s)}catch{}t===`system`?delete document.documentElement.dataset.theme:document.documentElement.dataset.theme=t;';
     const hashes = collectAllowedInlineScriptHashes({
       head: [
-        `<script>${EXPECTED_THEME_BOOT_SCRIPT}</script>`,
+        `<script data-opennavo-theme="true">${minifiedTheme}</script>`,
+        `<script type="importmap">${importMap}</script>`,
         '<script>alert("injected-head")</script>',
         '<script type="application/ld+json">{"@context":"https://schema.org"}</script>'
+      ],
+      body: [
+        `<script>${nuxtSiteConfig}</script>`,
+        '<script>alert("injected-rendered-body")</script><p>catalog text</p>'
       ],
       bodyAppend: [
         '<script type="application/json" id="__NUXT_DATA__">[]</script>',
@@ -27,12 +37,25 @@ describe('Web strict CSP and Caddyfile policy', () => {
     });
 
     expect(hashes).toContain(THEME_BOOT_SCRIPT_HASH);
-    expect(hashes).toHaveLength(2);
+    expect(hashes).toContain(sha256ScriptHash(minifiedTheme));
+    expect(hashes).toContain(sha256ScriptHash(importMap));
+    expect(hashes).toContain(sha256ScriptHash(nuxtSiteConfig));
+    expect(hashes).toContain(sha256ScriptHash(nuxtConfigScript));
+    expect(hashes).toHaveLength(5);
+
+    const exact = collectAllowedInlineScriptHashes({
+      head: [`<script>${EXPECTED_THEME_BOOT_SCRIPT}</script>`],
+      body: [],
+      bodyAppend: []
+    });
+    expect(exact).toEqual([THEME_BOOT_SCRIPT_HASH]);
 
     const csp = buildWebCsp(hashes, 'https://api.opennavo.com/api/v1');
     const scriptSrc = csp.split(';').find(part => part.trim().startsWith('script-src')) ?? '';
     expect(scriptSrc).not.toContain("'unsafe-inline'");
     expect(scriptSrc).toContain(THEME_BOOT_SCRIPT_HASH);
+    expect(scriptSrc).toContain(sha256ScriptHash(minifiedTheme));
+    expect(scriptSrc).toContain(sha256ScriptHash(importMap));
     expect(scriptSrc).toContain('https://*.googletagmanager.com');
     expect(scriptSrc).toContain('https://www.pvuv.ai');
     expect(csp).toContain('connect-src');
