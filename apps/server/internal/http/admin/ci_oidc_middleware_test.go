@@ -33,7 +33,7 @@ func TestMiddlewareScopesCIOIDCToAllowedRoutesAndSkipsAdminJWT(t *testing.T) {
 				"kty": "RSA",
 				"kid": "gh-key-1",
 				"use": "sig",
-				"n":   base64.RawURLEncoding.EncodeToString(priv.PublicKey.N.Bytes()),
+				"n":   base64.RawURLEncoding.EncodeToString(priv.N.Bytes()),
 				"e":   base64.RawURLEncoding.EncodeToString(big.NewInt(int64(priv.PublicKey.E)).Bytes()),
 			}},
 		})

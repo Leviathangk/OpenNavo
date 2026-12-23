@@ -1280,11 +1280,9 @@ impl Service {
         {
             let mut afc = usbmux::AfcClient::new(stream);
             match enumerate_dcim_on_afc(&mut afc, |done_b, total_b, count, path| {
-                let pct = if total_b == 0 {
-                    95
-                } else {
-                    ((done_b * 100) / total_b).min(99) as u8
-                };
+                let pct = (done_b * 100)
+                    .checked_div(total_b)
+                    .map_or(95, |percent| percent.min(99) as u8);
                 self.emit_progress(
                     op,
                     "scan",
@@ -1350,11 +1348,9 @@ impl Service {
                 &empty_records,
                 None,
                 |done_b, total_b, count, path| {
-                    let pct = if total_b == 0 {
-                        95
-                    } else {
-                        ((done_b * 100) / total_b).min(99) as u8
-                    };
+                    let pct = (done_b * 100)
+                        .checked_div(total_b)
+                        .map_or(95, |percent| percent.min(99) as u8);
                     self.emit_progress(
                         op,
                         "scan",
@@ -6727,7 +6723,7 @@ mod tests {
         let reg = |sz: u64, ts: i64| -> Result<Vec<u8>, u64> {
             Ok(format!("st_size\0{sz}\0st_mtime\0{ts}000000000\0st_ifmt\0S_IFREG\0").into_bytes())
         };
-        let dir = || -> Result<Vec<u8>, u64> { Ok(b"st_size\068\0st_ifmt\0S_IFDIR\0".to_vec()) };
+        let dir = || -> Result<Vec<u8>, u64> { Ok(b"st_size\x0068\0st_ifmt\0S_IFDIR\0".to_vec()) };
 
         let mut infos = HashMap::new();
         infos.insert("/DCIM/100APPLE".into(), dir());
@@ -6826,7 +6822,7 @@ mod tests {
         let reg = |sz: u64, ts: i64| -> Result<Vec<u8>, u64> {
             Ok(format!("st_size\0{sz}\0st_mtime\0{ts}000000000\0st_ifmt\0S_IFREG\0").into_bytes())
         };
-        let dir = || -> Result<Vec<u8>, u64> { Ok(b"st_size\068\0st_ifmt\0S_IFDIR\0".to_vec()) };
+        let dir = || -> Result<Vec<u8>, u64> { Ok(b"st_size\x0068\0st_ifmt\0S_IFDIR\0".to_vec()) };
 
         let mut infos = HashMap::new();
         infos.insert(
@@ -6895,7 +6891,7 @@ mod tests {
         let reg = |sz: u64, ts: i64| -> Result<Vec<u8>, u64> {
             Ok(format!("st_size\0{sz}\0st_mtime\0{ts}000000000\0st_ifmt\0S_IFREG\0").into_bytes())
         };
-        let dir = || -> Result<Vec<u8>, u64> { Ok(b"st_size\068\0st_ifmt\0S_IFDIR\0".to_vec()) };
+        let dir = || -> Result<Vec<u8>, u64> { Ok(b"st_size\x0068\0st_ifmt\0S_IFDIR\0".to_vec()) };
 
         // 1) Root "/" returning AFC_OP_STATUS must error (never silently claim 0 crash logs).
         let (mut afc_no_root, _, h_no_root) =

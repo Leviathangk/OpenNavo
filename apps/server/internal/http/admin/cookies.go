@@ -55,7 +55,7 @@ func (h *Handler) setAuthCookies(c *gin.Context, pair adminapi.LoginToken) {
 	if refreshMaxAge <= 0 {
 		refreshMaxAge = 7 * 24 * 3600
 	}
-	http.SetCookie(c.Writer, &http.Cookie{
+	http.SetCookie(c.Writer, &http.Cookie{ // #nosec G124 -- HttpOnly and SameSite=Strict are explicit; Secure follows the deployment TLS/app environment.
 		Name:     adminAccessCookieName,
 		Value:    pair.Token,
 		Path:     "/",
@@ -64,7 +64,7 @@ func (h *Handler) setAuthCookies(c *gin.Context, pair adminapi.LoginToken) {
 		Secure:   secure,
 		SameSite: http.SameSiteStrictMode,
 	})
-	http.SetCookie(c.Writer, &http.Cookie{
+	http.SetCookie(c.Writer, &http.Cookie{ // #nosec G124 -- HttpOnly and SameSite=Strict are explicit; Secure follows the deployment TLS/app environment.
 		Name:     adminRefreshCookieName,
 		Value:    pair.RefreshToken,
 		Path:     adminRefreshCookiePath,
@@ -80,7 +80,7 @@ func (h *Handler) clearAuthCookies(c *gin.Context) {
 		return
 	}
 	secure := isSecureCookieRequest(c, h)
-	http.SetCookie(c.Writer, &http.Cookie{
+	http.SetCookie(c.Writer, &http.Cookie{ // #nosec G124 -- HttpOnly and SameSite=Strict are explicit; Secure follows the deployment TLS/app environment.
 		Name:     adminAccessCookieName,
 		Value:    "",
 		Path:     "/",
@@ -89,7 +89,7 @@ func (h *Handler) clearAuthCookies(c *gin.Context) {
 		Secure:   secure,
 		SameSite: http.SameSiteStrictMode,
 	})
-	http.SetCookie(c.Writer, &http.Cookie{
+	http.SetCookie(c.Writer, &http.Cookie{ // #nosec G124 -- HttpOnly and SameSite=Strict are explicit; Secure follows the deployment TLS/app environment.
 		Name:     adminRefreshCookieName,
 		Value:    "",
 		Path:     adminRefreshCookiePath,

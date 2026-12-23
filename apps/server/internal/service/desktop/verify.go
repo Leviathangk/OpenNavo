@@ -105,12 +105,12 @@ func NewReleaseArtifactVerifier(repo string, client *http.Client) func(ctx conte
 			}
 			// Fail fast on wrong key ID, bad global signature, or wrong filename before downloading bytes.
 			if err := VerifyMinisignSignature(pubkey, *artifact.Signature, expectedFile); err != nil {
-				return fmt.Errorf("%w: %v", ErrArtifactInvalid, err)
+				return fmt.Errorf("%w: %w", ErrArtifactInvalid, err)
 			}
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, artifact.URL, nil)
 		if err != nil {
-			return fmt.Errorf("%w: %v", ErrArtifactInvalid, err)
+			return fmt.Errorf("%w: %w", ErrArtifactInvalid, err)
 		}
 		req.Header.Set("User-Agent", "OpenNavo-ReleaseVerifier/1.0")
 		resp, err := client.Do(req) // #nosec G704 -- URL is pinned to GitHub release asset and client enforces public-IP DNS + redirect allowlist.
@@ -146,7 +146,7 @@ func NewReleaseArtifactVerifier(repo string, client *http.Client) func(ctx conte
 			var blakeDigest [64]byte
 			copy(blakeDigest[:], b2Hasher.Sum(nil))
 			if err := VerifyMinisignDigest(pubkey, *artifact.Signature, expectedFile, blakeDigest); err != nil {
-				return fmt.Errorf("%w: %v", ErrArtifactInvalid, err)
+				return fmt.Errorf("%w: %w", ErrArtifactInvalid, err)
 			}
 		}
 		return nil

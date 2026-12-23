@@ -1677,7 +1677,7 @@ mod tests {
                 n,
                 AFC_OP_DATA,
                 &[],
-                b"st_size\04194304\0st_mtime\01734000000000000000\0st_ifmt\0S_IFREG\0",
+                b"st_size\x004194304\0st_mtime\x00173400000000000000\0st_ifmt\0S_IFREG\0",
             );
 
             // 2) Protocol-level missing object (AFC_OP_STATUS = 8) must NOT poison stream
@@ -1694,7 +1694,7 @@ mod tests {
                 n,
                 AFC_OP_DATA,
                 &[],
-                b"st_size\068\0st_mtime\0\0st_birthtime\01735000000000000000\0st_ifmt\0S_IFDIR\0",
+                b"st_size\x0068\0st_mtime\0\0st_birthtime\x00173500000000000000\0st_ifmt\0S_IFDIR\0",
             );
         });
 

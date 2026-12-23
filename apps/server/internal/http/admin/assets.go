@@ -40,7 +40,7 @@ func (h *Handler) assetActor(ctx context.Context) (store.AuditActor, error) {
 		return store.AuditActor{IP: c.ClientIP(), UserAgent: c.GetHeader("User-Agent")}, nil
 	}
 	token := strings.TrimPrefix(c.GetHeader("Authorization"), "Bearer ")
-	if h.authenticateCI(c.Request.Context(), token) {
+	if h.authenticateCI(requestContext(ctx), token) {
 		return store.AuditActor{IP: c.ClientIP(), UserAgent: c.GetHeader("User-Agent")}, nil
 	}
 	return store.AuditActor{}, &domain.AppError{Code: domain.CodeUnauthenticated, HTTPStatus: 401}

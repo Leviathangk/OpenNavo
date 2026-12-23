@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { themeBootScript } from '@opennavo/ui/theme';
+import { themeBootScript } from '@opennavo/ui/theme-boot-script';
 import { THEME_STORAGE_KEY } from '../../shared/utils/theme';
 
 export const EXPECTED_THEME_BOOT_SCRIPT = themeBootScript(THEME_STORAGE_KEY);
