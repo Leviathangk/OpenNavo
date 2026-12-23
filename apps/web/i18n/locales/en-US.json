@@ -264,6 +264,7 @@
       "title": "What’s new in {version}",
       "source": {
         "github_release": "From GitHub Releases",
+        "release_api": "From the official release API",
         "sparkle": "From the app’s update feed",
         "webpage": "From the release notes page",
         "manual": "Curated",
@@ -306,6 +307,10 @@
         "github_release": {
           "title": "GitHub Releases",
           "body": "Release notes and dates published on GitHub"
+        },
+        "release_api": {
+          "title": "Official release API",
+          "body": "Release notes and dates published by the developer’s official release API"
         },
         "sparkle": {
           "title": "In-app update feed",

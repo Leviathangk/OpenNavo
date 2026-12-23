@@ -41,6 +41,12 @@ func New(cfg config.Config, logger *slog.Logger, ready Readiness, deps ...Depend
 	gin.SetMode(gin.ReleaseMode)
 	engine := gin.New()
 	// Accept forwarded client addresses only from configured proxies; direct connections still ignore forged headers.
+	if err := config.ValidateTrustedProxies("TRUSTED_PROXIES", cfg.TrustedProxies); err != nil {
+		return nil, err
+	}
+	if err := config.ValidateTrustedProxies("USAGE_COUNTRY_TRUSTED_PROXIES", cfg.UsageCountryTrustedProxies); err != nil {
+		return nil, err
+	}
 	engine.RemoteIPHeaders = []string{"X-Forwarded-For"}
 	if err := engine.SetTrustedProxies(cfg.TrustedProxies); err != nil {
 		return nil, err

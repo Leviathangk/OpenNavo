@@ -349,6 +349,7 @@
       "title": "Novidades da versão {version}",
       "source": {
         "github_release": "Do GitHub Releases",
+        "release_api": "Da API oficial de lançamentos",
         "sparkle": "Da fonte de atualizações do app",
         "webpage": "Da página de atualizações oficial",
         "manual": "Organizado manualmente",
@@ -393,6 +394,10 @@
         "github_release": {
           "title": "GitHub Releases",
           "body": "Notas de versão e datas de lançamento publicadas pelo projeto no GitHub"
+        },
+        "release_api": {
+          "title": "API oficial de lançamentos",
+          "body": "Notas de versão e datas publicadas pela API oficial do desenvolvedor"
         },
         "sparkle": {
           "title": "Fonte de atualizações do app",
@@ -1050,7 +1055,7 @@
       "saveAndUse": "Salvar e usar",
       "nameRequired": "Digite um nome.",
       "nameInvalid": "Use um nome com até 120 caracteres, sem caracteres de controle.",
-      "urlInvalid": "Digite uma URL HTTP ou HTTPS sem credenciais ou fragmentos.",
+      "urlInvalid": "Digite uma URL HTTPS sem credenciais ou fragmentos.",
       "apiQueryInvalid": "A URL da API não pode conter parâmetros de consulta. Insira uma URL base sem ?.",
       "addressRequired": "Digite pelo menos um endereço personalizado.",
       "deleteConfirm": "Excluir “{name}” deste Mac?",
@@ -3895,6 +3900,7 @@
       },
       "icloudOnlyTooltip": "Existe apenas um marcador de 0 KB na nuvem neste iPhone. Baixe primeiro o original no app Fotos do iOS.",
       "zeroKbGuard": "0 KB (somente no iCloud)",
+      "loadingList": "Escaneando fotos e vídeos no dispositivo…",
       "loadingThumb": "Carregando prévia…",
       "loadingPreview": "Carregando foto em HD / vídeo do dispositivo…",
       "previewAction": "Visualizar {name}",
@@ -4014,6 +4020,7 @@
         "appsHeader": "Apps com Compartilhamento de Arquivos",
         "noSharedApps": "Nenhum app com Compartilhamento de Arquivos encontrado neste dispositivo",
         "containerHeader": "Pasta compartilhada Documents",
+        "loading": "Carregando pasta compartilhada…",
         "emptyContainer": "A pasta compartilhada deste app está vazia",
         "loadFailedTitle": "Não foi possível carregar a pasta compartilhada"
       },

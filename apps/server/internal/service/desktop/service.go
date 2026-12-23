@@ -1,14 +1,17 @@
 package desktop
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
+	"path"
 	"reflect"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/opennavo/opennavo/server/gen/publicapi"
@@ -25,9 +28,11 @@ type Objects interface {
 	Delete(context.Context, string) error
 }
 type Service struct {
-	Store   *store.Store
-	Objects Objects
-	Now     func() time.Time
+	Store            *store.Store
+	Objects          Objects
+	UpdaterPublicKey string
+	VerifyArtifact   func(ctx context.Context, version string, artifact Artifact, pubkey string) error
+	Now              func() time.Time
 }
 type Artifact struct {
 	Target, URL string
@@ -64,7 +69,12 @@ func decodeArtifacts(raw []byte) ([]Artifact, error) {
 	out := []Artifact{}
 	for _, r := range rows {
 		u, err := url.Parse(r.URL)
-		if err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") || !hashPattern.MatchString(r.SHA256) || r.Bytes <= 0 || seen[r.Target] || (r.Target != "darwin-aarch64" && r.Target != "darwin-x86_64" && r.Target != "dmg-universal") {
+		host := ""
+		if u != nil {
+			host = strings.ToLower(u.Hostname())
+		}
+		schemeOK := u != nil && (u.Scheme == "https" || (u.Scheme == "http" && (host == "127.0.0.1" || host == "localhost" || host == "::1")))
+		if err != nil || host == "" || u.User != nil || !schemeOK || !hashPattern.MatchString(r.SHA256) || r.Bytes <= 0 || seen[r.Target] || (r.Target != "darwin-aarch64" && r.Target != "darwin-x86_64" && r.Target != "dmg-universal") {
 			return nil, domain.Validation()
 		}
 		seen[r.Target] = true
@@ -119,12 +129,38 @@ func (s *Service) List(ctx context.Context, channel string, current, size int) (
 }
 func (s *Service) Mutate(ctx context.Context, op string, id int64, body map[string]any, actor store.AuditActor) (any, error) {
 	channel, _ := body["channel"].(string)
+	var verifiedArtifacts []byte
 	if id > 0 {
 		row, err := s.Store.DesktopRelease(ctx, id)
 		if err != nil {
 			return nil, store.MapAdminError(err)
 		}
 		channel = row.Channel
+		if op == "PublishDesktopRelease" {
+			decoded, err := decodeArtifacts(row.Artifacts)
+			if err != nil {
+				return nil, err
+			}
+			// Verify signatures and (when enabled) live artifact payloads before acquiring locks/DB tx.
+			if err := s.verifyArtifacts(ctx, row.Version, decoded); err != nil {
+				return nil, err
+			}
+			verifiedArtifacts = append([]byte(nil), row.Artifacts...)
+		}
+	} else if op == "CreateDesktopRelease" {
+		raw, err := json.Marshal(body["artifacts"])
+		if err != nil {
+			return nil, err
+		}
+		decoded, err := decodeArtifacts(raw)
+		if err != nil {
+			return nil, err
+		}
+		version, _ := body["version"].(string)
+		// Verify signatures and (when enabled) live artifact payloads before acquiring locks/DB tx.
+		if err := s.verifyArtifacts(ctx, version, decoded); err != nil {
+			return nil, err
+		}
 	}
 	var result any
 	err := s.Store.WithAdvisoryLock(ctx, "desktop:"+channel, func(ctx context.Context) error {
@@ -148,7 +184,7 @@ func (s *Service) Mutate(ctx context.Context, op string, id int64, body map[stri
 			if err != nil {
 				return err
 			}
-			row, refresh, err := s.modify(ctx, st, op, &id, body, actor)
+			row, refresh, err := s.modify(ctx, st, op, &id, body, actor, verifiedArtifacts)
 			if err != nil {
 				return err
 			}
@@ -227,13 +263,78 @@ func (s *Service) Mutate(ctx context.Context, op string, id int64, body map[stri
 	}
 	return result, nil
 }
-func (s *Service) modify(ctx context.Context, st *store.Store, op string, id *int64, body map[string]any, actor store.AuditActor) (store.DesktopRelease, bool, error) {
+func verifyUpdaterSignatures(pubkey string, artifacts []Artifact) error {
+	if strings.TrimSpace(pubkey) == "" {
+		return nil
+	}
+	for _, a := range artifacts {
+		if a.Target == "dmg-universal" {
+			continue
+		}
+		if a.Signature == nil || strings.TrimSpace(*a.Signature) == "" {
+			return &domain.AppError{Code: domain.CodeInvalidState}
+		}
+		u, err := url.Parse(a.URL)
+		if err != nil {
+			return domain.Validation()
+		}
+		expectedFile := path.Base(u.Path)
+		if err := VerifyMinisignSignature(pubkey, *a.Signature, expectedFile); err != nil {
+			return domain.Validation()
+		}
+	}
+	return nil
+}
+
+func (s *Service) verifyArtifacts(ctx context.Context, version string, artifacts []Artifact) error {
+	if err := verifyUpdaterSignatures(s.UpdaterPublicKey, artifacts); err != nil {
+		return err
+	}
+	if s.VerifyArtifact == nil {
+		return nil
+	}
+	vctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var (
+		wg       sync.WaitGroup
+		mu       sync.Mutex
+		firstErr error
+	)
+	for _, artifact := range artifacts {
+		wg.Add(1)
+		go func(a Artifact) {
+			defer wg.Done()
+			if err := s.VerifyArtifact(vctx, version, a, s.UpdaterPublicKey); err != nil {
+				mu.Lock()
+				if firstErr == nil {
+					firstErr = err
+					cancel()
+				}
+				mu.Unlock()
+			}
+		}(artifact)
+	}
+	wg.Wait()
+	if firstErr == nil {
+		return nil
+	}
+	if errors.Is(firstErr, ErrArtifactInvalid) {
+		return domain.Validation()
+	}
+	return domain.Internal(firstErr)
+}
+
+func (s *Service) modify(ctx context.Context, st *store.Store, op string, id *int64, body map[string]any, actor store.AuditActor, verifiedArtifacts []byte) (store.DesktopRelease, bool, error) {
 	if op == "CreateDesktopRelease" {
 		raw, err := json.Marshal(body["artifacts"])
 		if err != nil {
 			return store.DesktopRelease{}, false, err
 		}
-		if _, err := decodeArtifacts(raw); err != nil {
+		decoded, err := decodeArtifacts(raw)
+		if err != nil {
+			return store.DesktopRelease{}, false, err
+		}
+		if err := verifyUpdaterSignatures(s.UpdaterPublicKey, decoded); err != nil {
 			return store.DesktopRelease{}, false, err
 		}
 		macos := "13.0"
@@ -326,6 +427,18 @@ func (s *Service) modify(ctx context.Context, st *store.Store, op string, id *in
 		}
 		if _, err := Generate(row); err != nil {
 			return row, false, err
+		}
+		if len(verifiedArtifacts) > 0 && !bytes.Equal(verifiedArtifacts, row.Artifacts) {
+			return row, false, &domain.AppError{Code: domain.CodeInvalidState}
+		}
+		if s.UpdaterPublicKey != "" {
+			decoded, err := decodeArtifacts(row.Artifacts)
+			if err != nil {
+				return row, false, err
+			}
+			if err := verifyUpdaterSignatures(s.UpdaterPublicKey, decoded); err != nil {
+				return row, false, err
+			}
 		}
 		if err := st.DB.WithContext(ctx).Exec("UPDATE desktop_releases SET status='published',pub_date=?,published_by=?,updated_at=? WHERE id=?", row.PubDate, actor.ID, s.now(), *id).Error; err != nil {
 			return row, false, err

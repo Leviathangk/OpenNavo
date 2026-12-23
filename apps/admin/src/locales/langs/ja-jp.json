@@ -222,8 +222,12 @@
     "403": "権限がありません",
     "404": "ページが見つかりません",
     "500": "サーバーエラー",
+    "developer": "開発者",
+    "developer_review": "申請",
+    "developer_picks": "開発者ピック",
     "oauth-consent": "OpenNavo に接続",
     "login": "ログイン",
+    "iframe-page": "iframe ページ",
     "dashboard": "ダッシュボード",
     "catalog": "カタログ",
     "catalog_package": "パッケージ",
@@ -257,11 +261,7 @@
     "system_seo": "サイトとインデックス",
     "system_agent": "Agentアクセス",
     "system_audit": "監査ログ",
-    "user-center": "ユーザーセンター",
-    "developer": "開発者",
-    "developer_review": "申請",
-    "iframe-page": "iframe ページ",
-    "developer_picks": "開発者ピック"
+    "user-center": "ユーザーセンター"
   },
   "page": {
     "shared": {
@@ -727,13 +727,13 @@
           "tagsHint": "タグは最大 10 個、各 20 文字まで",
           "hidden": "非表示",
           "hiddenHint": "一覧には表示されませんが、直接リンクでアクセスできます。検索エンジンには登録されません。",
-          "editorChoice": "編集者のおすすめ",
-          "notes": "内部メモ",
-          "save": "保存",
           "private": "非公開",
           "privateHint": "非公開のアプリは公開ページや API からアクセスできません。",
           "visibilityReason": "公開設定の理由",
-          "visibilityReasonRequired": "一覧から除外する場合や非公開にする場合は、理由を入力してください。"
+          "visibilityReasonRequired": "一覧から除外する場合や非公開にする場合は、理由を入力してください。",
+          "editorChoice": "編集者のおすすめ",
+          "notes": "内部メモ",
+          "save": "保存"
         },
         "i18n": {
           "hint": "原文の言語：{locale}。原文が変更されると、他の言語はAIによって再翻訳されます。他の言語での編集は手動修正としてすぐに反映されます。",
@@ -816,6 +816,7 @@
           },
           "types": {
             "github_releases": "GitHub Releases",
+            "release_api": "公式リリース API",
             "sparkle": "Sparkle",
             "webpage": "ウェブページ",
             "homebrew_commits": "Homebrewのコミット"
@@ -1886,6 +1887,7 @@
         "sources": {
           "editorial": "OpenNavo編集部",
           "github_release": "GitHub Release",
+          "release_api": "公式リリース API",
           "sparkle": "Sparkle",
           "webpage": "リリースノートページ",
           "manual": "編集部選定"

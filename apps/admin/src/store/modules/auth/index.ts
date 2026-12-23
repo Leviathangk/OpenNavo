@@ -9,7 +9,7 @@ import { SetupStoreId } from '@/enum';
 import { $t } from '@/locales';
 import { useRouteStore } from '../route';
 import { useTabStore } from '../tab';
-import { clearAuthStorage, getToken } from './shared';
+import { clearAuthStorage } from './shared';
 
 export const useAuthStore = defineStore(SetupStoreId.Auth, () => {
   const route = useRoute();
@@ -19,7 +19,9 @@ export const useAuthStore = defineStore(SetupStoreId.Auth, () => {
   const { toLogin, redirectFromLogin, routerPush } = useRouterPush(false);
   const { loading: loginLoading, startLoading, endLoading } = useLoading();
 
-  const token = ref('');
+  const authenticated = ref(false);
+  const sessionChecked = ref(false);
+  let sessionProbe: Promise<boolean> | null = null;
 
   const userInfo: Api.Auth.UserInfo = reactive({
     userId: '',
@@ -36,7 +38,7 @@ export const useAuthStore = defineStore(SetupStoreId.Auth, () => {
   });
 
   /** Is login */
-  const isLogin = computed(() => Boolean(token.value));
+  const isLogin = computed(() => authenticated.value);
 
   /** Reset auth store */
   async function resetStore() {
@@ -45,6 +47,9 @@ export const useAuthStore = defineStore(SetupStoreId.Auth, () => {
     clearAuthStorage();
 
     authStore.$reset();
+    authenticated.value = false;
+    sessionChecked.value = true;
+    sessionProbe = null;
 
     if (!route.meta.constant) {
       await toLogin();
@@ -105,10 +110,10 @@ export const useAuthStore = defineStore(SetupStoreId.Auth, () => {
         : undefined;
     startLoading();
 
-    const { data: loginToken, error } = await fetchLogin(userName, password);
+    const { error } = await fetchLogin(userName, password);
 
     if (!error) {
-      const pass = await loginByToken(loginToken);
+      const pass = await establishSession();
 
       if (pass) {
         // Check if the tab needs to be cleared
@@ -138,21 +143,15 @@ export const useAuthStore = defineStore(SetupStoreId.Auth, () => {
     endLoading();
   }
 
-  async function loginByToken(loginToken: Api.Auth.LoginToken) {
-    // 1. stored in the localStorage, the later requests need it in headers
-    localStg.set('token', loginToken.token);
-    localStg.set('refreshToken', loginToken.refreshToken);
+  async function establishSession() {
+    // Purge any legacy localStorage credentials; authentication now rides exclusively on HttpOnly cookies.
+    clearAuthStorage();
 
-    // 2. get user info
     const pass = await getUserInfo();
 
-    if (pass) {
-      token.value = loginToken.token;
-
-      return true;
-    }
-
-    return false;
+    authenticated.value = pass;
+    sessionChecked.value = true;
+    return pass;
   }
 
   async function getUserInfo() {
@@ -169,26 +168,39 @@ export const useAuthStore = defineStore(SetupStoreId.Auth, () => {
   }
 
   async function initUserInfo() {
-    const maybeToken = getToken();
-
-    if (maybeToken) {
-      token.value = maybeToken;
-      const pass = await getUserInfo();
-
-      if (!pass) {
-        resetStore();
-      }
+    clearAuthStorage();
+    const pass = await getUserInfo();
+    authenticated.value = pass;
+    sessionChecked.value = true;
+    if (!pass) {
+      userInfo.userId = '';
+      userInfo.userName = '';
+      userInfo.roles = [];
+      userInfo.buttons = [];
     }
+    return pass;
+  }
+
+  async function ensureSession() {
+    if (sessionChecked.value) {
+      return authenticated.value;
+    }
+    if (!sessionProbe) {
+      sessionProbe = initUserInfo().finally(() => {
+        sessionProbe = null;
+      });
+    }
+    return sessionProbe;
   }
 
   return {
-    token,
     userInfo,
     isStaticSuper,
     isLogin,
     loginLoading,
     resetStore,
     login,
-    initUserInfo
+    initUserInfo,
+    ensureSession
   };
 });

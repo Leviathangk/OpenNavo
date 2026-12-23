@@ -264,6 +264,7 @@
       "title": "Novità della versione {version}",
       "source": {
         "github_release": "Da GitHub Releases",
+        "release_api": "Dall’API ufficiale delle versioni",
         "sparkle": "Dal feed di aggiornamento dell’app",
         "webpage": "Dalla pagina delle note di rilascio",
         "manual": "A cura della redazione",
@@ -306,6 +307,10 @@
         "github_release": {
           "title": "GitHub Releases",
           "body": "Note e date di rilascio pubblicate su GitHub"
+        },
+        "release_api": {
+          "title": "API ufficiale delle versioni",
+          "body": "Note di rilascio e date pubblicate dall’API ufficiale dello sviluppatore"
         },
         "sparkle": {
           "title": "Feed di aggiornamento nell’app",

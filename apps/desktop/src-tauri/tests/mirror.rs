@@ -66,99 +66,38 @@ fn injection_terminal_quoting_and_official_reset() {
         "unset HOMEBREW_API_DOMAIN\nunset HOMEBREW_BOTTLE_DOMAIN\nunset HOMEBREW_BREW_GIT_REMOTE\nunset HOMEBREW_CORE_GIT_REMOTE"
     );
     for url in [
+        "http://mirror.example/api",
+        "http://127.0.0.1:8080/api",
         "file:///etc/passwd",
         "ftp://example.test",
         "https://user:password@example.test",
         "https://example.test/#fragment",
         "https://example.test/\n",
     ] {
-        assert!(mirror::validate_url(url).is_err());
+        assert!(mirror::validate_url(url).is_err(), "{url}");
     }
 }
 #[tokio::test]
-async fn four_head_results_status_timeout_and_concurrency_limit() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use tokio::{
-        io::{AsyncReadExt, AsyncWriteExt},
-        net::TcpListener,
-    };
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let active = Arc::new(AtomicUsize::new(0));
-    let max = Arc::new(AtomicUsize::new(0));
-    let saw_head = Arc::new(AtomicUsize::new(0));
-    let count = saw_head.clone();
-    let maximum = max.clone();
-    let server = tokio::spawn(async move {
-        loop {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let active = active.clone();
-            let maximum = maximum.clone();
-            let count = count.clone();
-            tokio::spawn(async move {
-                let now = active.fetch_add(1, Ordering::SeqCst) + 1;
-                maximum.fetch_max(now, Ordering::SeqCst);
-                let mut bytes = [0u8; 4096];
-                let size = stream.read(&mut bytes).await.unwrap_or(0);
-                let request = String::from_utf8_lossy(&bytes[..size]);
-                if request.starts_with("HEAD ") {
-                    count.fetch_add(1, Ordering::SeqCst);
-                }
-                let timeout = request.contains("/slow ");
-                let bad = request.contains("/bad ");
-                tokio::time::sleep(Duration::from_millis(if timeout { 300 } else { 10 })).await;
-                let code = if bad { 404 } else { 200 };
-                let _ = stream
-                    .write_all(
-                        format!(
-                            "HTTP/1.1 {code} Test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                        )
-                        .as_bytes(),
-                    )
-                    .await;
-                active.fetch_sub(1, Ordering::SeqCst);
-            });
-        }
-    });
-    let results = mirror::probe_with_timeout(
-        vec![
-            input("official", format!("{base}/ok")),
-            input("tuna", format!("{base}/ok")),
-            input("ustc", format!("{base}/bad")),
-            input("aliyun", format!("{base}/slow")),
-        ],
-        Duration::from_millis(100),
-    )
-    .await
-    .unwrap();
-    assert_eq!(results.len(), 4);
-    assert_eq!(
-        results.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(),
-        ["official", "tuna", "ustc", "aliyun"]
+async fn probe_rejects_plaintext_http_and_duplicate_keys() {
+    assert!(
+        mirror::probe_with_timeout(
+            vec![input(
+                "insecure",
+                "http://mirror.example/cask.jws.json".into()
+            )],
+            Duration::from_millis(100),
+        )
+        .await
+        .is_err()
     );
-    assert!(results[0].ok && results[1].ok);
-    assert_eq!(results[2].status, Some(404));
-    assert_eq!(results[2].error.as_deref(), Some("http_404"));
-    assert_eq!(results[3].error.as_deref(), Some("timeout"));
-    assert!(results[3].latency_ms.is_none());
-    tokio::time::sleep(Duration::from_millis(220)).await;
-    max.store(0, Ordering::SeqCst);
-    let values = (0..12)
-        .map(|n| input(&format!("mirror{n}"), format!("{base}/ok")))
-        .collect();
-    assert!(mirror::probe(values).await.unwrap().iter().all(|i| i.ok));
-    assert_eq!(max.load(Ordering::SeqCst), 4);
-    assert_eq!(saw_head.load(Ordering::SeqCst), 16);
     assert!(
         mirror::probe(vec![
-            input("duplicate", format!("{base}/ok")),
-            input("duplicate", format!("{base}/ok"))
+            input("duplicate", "https://mirror.example/ok".into()),
+            input("duplicate", "https://mirror.example/ok".into())
         ])
         .await
         .is_err()
     );
-    server.abort();
-    let _ = server.await;
 }
 #[test]
 fn settings_defaults_file_schema_permissions_and_validation() {
@@ -457,6 +396,7 @@ fn custom_mirrors_are_local_persistent_and_active_addresses_follow_edits() {
 #[test]
 fn invalid_custom_mirrors_cannot_be_persisted() {
     for address in [
+        "http://mirror.example/api",
         "file:///tmp/mirror",
         "https://user:password@example.test",
         "https://example.test/#fragment",

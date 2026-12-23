@@ -246,6 +246,7 @@ describe('Local custom download mirrors', () => {
 
   it('Validates addresses and checks all configured endpoints with stable API paths', () => {
     for (const url of [
+      'http://local.example/api',
       'file:///tmp/mirror',
       'https://user:password@example.test',
       'https://example.test/#fragment',

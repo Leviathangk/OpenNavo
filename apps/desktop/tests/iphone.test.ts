@@ -826,8 +826,7 @@ describe('iPhone Manager', () => {
     expect(filesTab).toBeDefined();
     await filesTab!.trigger('click');
     await flushPromises();
-    await appsPage.store.loadSandbox('com.firecore.infuse', appsPage.store.activeDevice!.udid, { force: true });
-    await flushPromises();
+    expect(sandboxSpy).toHaveBeenCalledTimes(1);
     expect(appsPage.wrapper.text()).toContain('无法读取共享文件夹');
     expect(appsPage.wrapper.text()).toContain('缺少本机依赖工具（afcclient_or_ifuse）');
     expect(appsPage.wrapper.text()).not.toContain('该应用共享目录为空');
@@ -1189,5 +1188,215 @@ describe('iPhone Manager', () => {
     expect(document.body.textContent).toContain('该图片体积超过 80 MB');
     previewErrSpy.mockRestore();
     partialPage.wrapper.unmount();
+  });
+
+  it('shows dedicated photo-scanning copy, deduplicates deep cleanup scans without looping on failure, and loads sandbox lazily', async () => {
+    // 1) Photos tab loading must NOT display generic "正在读取设备信息…"; it shows photo-scanning copy.
+    let resolvePhotos!: (val: Awaited<ReturnType<typeof commands.iphonePhotosList>>) => void;
+    const origPhotos = commands.iphonePhotosList.bind(commands);
+    const photosSpy = vi.spyOn(commands, 'iphonePhotosList').mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolvePhotos = resolve;
+        })
+    );
+    const sandboxSpy = vi.spyOn(commands, 'iphoneSandboxList');
+    const { wrapper, store, router } = await mountIphonePage('/iphone/overview');
+    // Startup/overview load must NOT eagerly trigger house_arrest sandbox listing before visiting File Sharing.
+    expect(sandboxSpy).not.toHaveBeenCalled();
+
+    await router.push('/iphone/photos');
+    await flushPromises();
+    expect(store.loading).toBe(false);
+    expect(store.photosLoading).toBe(true);
+    expect(wrapper.text()).toContain('正在扫描设备照片与视频…');
+    expect(wrapper.text()).not.toContain('正在读取设备信息…');
+    // Calling loadPhotos again while already in-flight for the same device must be deduplicated.
+    await store.loadPhotos(store.activeDevice!.udid);
+    expect(photosSpy).toHaveBeenCalledTimes(1);
+
+    resolvePhotos(await origPhotos(store.activeDevice!.udid));
+    await flushPromises();
+    expect(store.photosLoading).toBe(false);
+    expect(wrapper.text()).toContain('IMG_4912.HEIC');
+
+    // 2) Cleanup tab deduplicates deep scan, does not loop on error, and allows explicit Rescan retry.
+    const origScan = commands.iphoneCleanupScan.bind(commands);
+    let resolveDeep!: (val: Awaited<ReturnType<typeof commands.iphoneCleanupScan>>) => void;
+    const deepSpy = vi.spyOn(commands, 'iphoneCleanupScan').mockImplementation((udid, deep) => {
+      if (!deep) return origScan(udid, deep);
+      return new Promise(resolve => {
+        resolveDeep = resolve;
+      });
+    });
+    await router.push('/iphone/cleanup');
+    await flushPromises();
+    expect(store.cleanupScanning).toBe(true);
+    expect(deepSpy).toHaveBeenCalledTimes(1);
+    // Navigating away and back while still scanning must NOT spawn a second concurrent deep scan.
+    await router.push('/iphone/overview');
+    await flushPromises();
+    await router.push('/iphone/cleanup');
+    await flushPromises();
+    expect(deepSpy).toHaveBeenCalledTimes(1);
+
+    // Fail the deep scan -> must stop cleanly without infinite watcher retry loop.
+    resolveDeep({
+      status: 'error',
+      error: { code: 'E_IPHONE_PROTOCOL', message: 'afc_stream_closed', detail: null }
+    });
+    await flushPromises();
+    expect(store.cleanupScanning).toBe(false);
+    expect(store.cleanupDeepAttempted).toBe(true);
+    expect(deepSpy).toHaveBeenCalledTimes(1);
+
+    // Explicit "重新扫描" button click retries with force.
+    deepSpy.mockImplementation((udid, deep) => origScan(udid, deep));
+    const rescanBtn = wrapper.findAll('button').find(b => b.text().includes('重新扫描'));
+    expect(rescanBtn).toBeDefined();
+    await rescanBtn!.trigger('click');
+    await flushPromises();
+    expect(deepSpy).toHaveBeenCalledTimes(2);
+    expect(store.cleanupDeepScanned).toBe(true);
+
+    // 3) Apps -> File Sharing loads sandbox lazily and shows loading state instead of "目录为空".
+    let resolveSandbox!: (val: Awaited<ReturnType<typeof commands.iphoneSandboxList>>) => void;
+    const origSandbox = commands.iphoneSandboxList.bind(commands);
+    sandboxSpy.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveSandbox = resolve;
+        })
+    );
+    await router.push('/iphone/apps');
+    await flushPromises();
+    expect(sandboxSpy).not.toHaveBeenCalled();
+
+    const filesTab = wrapper.findAll('button').find(b => b.text().includes('文件共享'));
+    expect(filesTab).toBeDefined();
+    await filesTab!.trigger('click');
+    await flushPromises();
+    expect(sandboxSpy).toHaveBeenCalledTimes(1);
+    expect(store.sandboxLoading).toBe(true);
+    expect(wrapper.text()).toContain('正在读取共享文件夹…');
+    expect(wrapper.text()).not.toContain('该应用共享目录为空');
+
+    resolveSandbox(await origSandbox(store.activeDevice!.udid, store.sandboxBundleId!, 'Documents'));
+    await flushPromises();
+    expect(store.sandboxLoading).toBe(false);
+    expect(store.sandboxFiles.length).toBeGreaterThan(0);
+    wrapper.unmount();
+  });
+
+  it('disables cleanup execution while scanning, awaits in-flight deep scan, and forces post-cleanup plan refresh', async () => {
+    const { wrapper, store, router } = await mountIphonePage('/iphone/overview');
+    const udid = store.activeDevice!.udid;
+    const origScan = commands.iphoneCleanupScan.bind(commands);
+    const origExec = commands.iphoneCleanupExecute.bind(commands);
+
+    let resolveFirstDeep!: (val: Awaited<ReturnType<typeof commands.iphoneCleanupScan>>) => void;
+    const scanCalls: Array<{ udid: string; deep: boolean }> = [];
+    const order: string[] = [];
+
+    const scanSpy = vi.spyOn(commands, 'iphoneCleanupScan').mockImplementation((u, deep) => {
+      scanCalls.push({ udid: u, deep });
+      if (deep && scanCalls.filter(c => c.deep).length === 1) {
+        order.push('deep-scan-1-start');
+        return new Promise(resolve => {
+          resolveFirstDeep = resolve;
+        });
+      }
+      order.push(`deep-scan-${scanCalls.filter(c => c.deep).length}`);
+      return origScan(u, deep);
+    });
+    const execSpy = vi.spyOn(commands, 'iphoneCleanupExecute').mockImplementation((u, ids) => {
+      order.push('execute');
+      return origExec(u, ids);
+    });
+
+    // Opening Cleanup triggers an automatic deep scan; Execute button in the action dock must be disabled during scan.
+    await router.push('/iphone/cleanup');
+    await flushPromises();
+    expect(store.cleanupScanning).toBe(true);
+    const executeBtn = wrapper.find('[role="region"] button');
+    expect(executeBtn.exists()).toBe(true);
+    expect((executeBtn.element as HTMLButtonElement).disabled).toBe(true);
+
+    // Calling runCleanup while deep scan 1 is still in flight must wait for it before executing,
+    // then force a fresh post-cleanup deep scan afterwards.
+    const cleanupPromise = store.runCleanup(['logs'], udid);
+    await flushPromises();
+    expect(execSpy).not.toHaveBeenCalled();
+
+    const firstPlanRes = await origScan(udid, true);
+    order.push('deep-scan-1-end');
+    resolveFirstDeep(firstPlanRes);
+    await cleanupPromise;
+    await flushPromises();
+
+    expect(order).toEqual(['deep-scan-1-start', 'deep-scan-1-end', 'execute', 'deep-scan-2']);
+    expect(scanCalls.filter(c => c.deep)).toHaveLength(2);
+    expect(store.cleanupScanning).toBe(false);
+    expect(store.cleanupDeepScanned).toBe(true);
+
+    scanSpy.mockRestore();
+    execSpy.mockRestore();
+    wrapper.unmount();
+  });
+
+  it('clears stale cleanupDeepInFlight on refreshDevices so Cleanup starts a fresh deep scan instead of reusing the cancelled promise', async () => {
+    const { wrapper, store, router } = await mountIphonePage('/iphone/overview');
+    const udid = store.activeDevice!.udid;
+    const origScan = commands.iphoneCleanupScan.bind(commands);
+
+    let deepCount = 0;
+    let resolveFirstDeep!: (val: Awaited<ReturnType<typeof commands.iphoneCleanupScan>>) => void;
+    let resolveSecondDeep!: (val: Awaited<ReturnType<typeof commands.iphoneCleanupScan>>) => void;
+
+    const scanSpy = vi.spyOn(commands, 'iphoneCleanupScan').mockImplementation((u, deep) => {
+      if (deep) {
+        deepCount += 1;
+        if (deepCount === 1) {
+          return new Promise(resolve => {
+            resolveFirstDeep = resolve;
+          });
+        }
+        if (deepCount === 2) {
+          return new Promise(resolve => {
+            resolveSecondDeep = resolve;
+          });
+        }
+      }
+      return origScan(u, deep);
+    });
+
+    // Enter Cleanup -> starts deep scan #1 (held pending).
+    await router.push('/iphone/cleanup');
+    await flushPromises();
+    expect(deepCount).toBe(1);
+    expect(store.cleanupScanning).toBe(true);
+
+    // Refresh devices on the same UDID while deep scan #1 is still in flight.
+    // loadDeviceData resets deepScanned & clears cleanupDeepInFlight, so Cleanup triggers deep scan #2.
+    await store.refreshDevices();
+    await flushPromises();
+    expect(deepCount).toBe(2);
+    expect(store.cleanupScanning).toBe(true);
+
+    // Stale deep scan #1 resolves after refresh -> must be ignored and must not end deep scan #2.
+    const freshPlan = await origScan(udid, true);
+    resolveFirstDeep(freshPlan);
+    await flushPromises();
+    expect(store.cleanupScanning).toBe(true);
+    expect(store.cleanupDeepScanned).toBe(false);
+
+    // Deep scan #2 resolves -> completes cleanly and marks cleanupDeepScanned = true.
+    resolveSecondDeep(freshPlan);
+    await flushPromises();
+    expect(store.cleanupScanning).toBe(false);
+    expect(store.cleanupDeepScanned).toBe(true);
+
+    scanSpy.mockRestore();
+    wrapper.unmount();
   });
 });

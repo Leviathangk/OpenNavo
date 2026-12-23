@@ -3022,7 +3022,7 @@ export interface components {
              * @example webpage
              * @enum {string}
              */
-            source: "github_release" | "sparkle" | "webpage" | "manual" | "homebrew" | "editorial";
+            source: "github_release" | "release_api" | "sparkle" | "webpage" | "manual" | "homebrew" | "editorial";
             /** @example https://code.visualstudio.com/updates/v1_140 */
             sourceUrl?: string | null;
             /** @example true */

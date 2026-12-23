@@ -21,7 +21,16 @@ x-backend-env: &backend-env
   S3_USE_SSL: ${S3_USE_SSL:-true}
   CDN_BASE_URL: ${CDN_BASE_URL:?Configure CDN_BASE_URL}
   JWT_SECRET: ${JWT_SECRET:?Configure JWT_SECRET}
-  CI_RELEASE_TOKEN: ${CI_RELEASE_TOKEN:?Configure CI_RELEASE_TOKEN}
+  # Optional legacy static CI bearer token; leave unset once GitHub Actions OIDC is enabled.
+  CI_RELEASE_TOKEN: ${CI_RELEASE_TOKEN:-}
+  CI_OIDC_ISSUER: ${CI_OIDC_ISSUER:-https://token.actions.githubusercontent.com}
+  CI_OIDC_AUDIENCE: ${CI_OIDC_AUDIENCE:-https://admin.opennavo.com}
+  CI_OIDC_REPOSITORY: ${CI_OIDC_REPOSITORY:-opennavo/OpenNavo}
+  CI_OIDC_ALLOWED_REFS: ${CI_OIDC_ALLOWED_REFS:-refs/heads/main,refs/tags/desktop-v*}
+  CI_OIDC_ENVIRONMENT: ${CI_OIDC_ENVIRONMENT:-production}
+  DESKTOP_UPDATER_PUBKEY: ${DESKTOP_UPDATER_PUBKEY:-dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDU1MjBGMTM4Q0Q5ODdDNkUKUldSdWZKak5PUEVnVmZnQ2lzN0ZKUXVpdThIWFlpUEdidmdxSC9vekNCOElpMElURmVZSEFFTDMK}
+  DESKTOP_RELEASE_REPOSITORY: ${DESKTOP_RELEASE_REPOSITORY:-opennavo/OpenNavo}
+  DESKTOP_VERIFY_ARTIFACTS: ${DESKTOP_VERIFY_ARTIFACTS:-true}
   GITHUB_SETTINGS_ENCRYPTION_KEY: ${GITHUB_SETTINGS_ENCRYPTION_KEY:-}
   SEO_SETTINGS_ENCRYPTION_KEY: ${SEO_SETTINGS_ENCRYPTION_KEY:-}
   # URL change feed: the worker refreshes web page caches through the web's internal port.
@@ -66,6 +75,7 @@ services:
         aliases: [api-ssr]
       agent:
         aliases: [api-agent]
+      monitoring:
     deploy:
       replicas: 2
       resources:
@@ -166,6 +176,7 @@ services:
       proxy:
         aliases: [web-proxy]
       ssr:
+      monitoring:
     image: ${WEB_IMAGE:?Build or pull frontend WEB_IMAGE}
     restart: unless-stopped
     environment:
@@ -190,6 +201,8 @@ services:
       NUXT_OG_IMAGE_SECRET: ${NUXT_OG_IMAGE_SECRET:?Set a stable OG image signing secret}
       # Internal port: crawler counters for Prometheus and page-cache invalidation for the worker.
       NUXT_METRICS_PORT: '9091'
+      NUXT_INTERNAL_HOST: 0.0.0.0
+      NUXT_METRICS_ALLOWLIST: ${PROMETHEUS_IP:-172.30.83.2}
       NUXT_INTERNAL_SECRET: ${WEB_INTERNAL_SECRET:-}
       # Ingest-only pvuv.ai token for server-side AI-crawler reporting; empty disables it.
       NUXT_PVUV_INGEST_TOKEN: ${PVUV_INGEST_TOKEN:-}
@@ -353,6 +366,9 @@ services:
   asynqmon:
     image: ${ASYNQMON_IMAGE:-opennavo-asynqmon:local}
     profiles: [monitoring]
+    networks:
+      default:
+      monitoring:
     command: ['--redis-addr=redis:6379', '--enable-metrics-exporter', '--read-only']
     ports: ['127.0.0.1:${ASYNQMON_PORT:-19881}:8080']
     depends_on:
@@ -360,6 +376,9 @@ services:
   prometheus:
     image: registry.hub.docker.com/prom/prometheus:v3.15.0
     profiles: [monitoring]
+    networks:
+      monitoring:
+        ipv4_address: ${PROMETHEUS_IP:-172.30.83.2}
     command: ['--config.file=/etc/prometheus/prometheus.yml', '--storage.tsdb.retention.time=30d']
     ports: ['127.0.0.1:${PROMETHEUS_PORT:-19091}:9090']
     volumes:
@@ -370,6 +389,8 @@ services:
   grafana:
     image: registry.hub.docker.com/grafana/grafana:13.2.3
     profiles: [monitoring]
+    networks:
+      monitoring:
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Configure Grafana admin password}
       GF_USERS_ALLOW_SIGN_UP: 'false'
@@ -394,6 +415,12 @@ networks:
         - subnet: ${CADDY_PROXY_SUBNET:-172.30.80.0/24}
           # Allocate dynamic containers only from the upper half, reserving space for Caddy's fixed address.
           ip_range: ${CADDY_PROXY_IP_RANGE:-172.30.80.128/25}
+  monitoring:
+    ipam:
+      config:
+        - subnet: ${MONITORING_SUBNET:-172.30.83.0/28}
+          # Reserve the lower addresses for Prometheus's fixed IP so web /metrics can allowlist it.
+          ip_range: ${MONITORING_IP_RANGE:-172.30.83.8/29}
 volumes:
   postgres-data:
   redis-data:

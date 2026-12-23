@@ -92,6 +92,8 @@ func (f *Fetcher) Fetch(ctx context.Context, p Candidate, source FetchSource) (F
 		return f.commits(ctx, p, source)
 	case "github_releases":
 		return f.releases(ctx, source)
+	case "release_api":
+		return f.releaseAPI(ctx, source)
 	default:
 		// sparkle and webpage remain schema values for manual sources, but no fetcher reads them yet:
 		// they stay unsupported until a dedicated PR implements and secures them. The typed error keeps

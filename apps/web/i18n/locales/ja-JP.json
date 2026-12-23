@@ -264,6 +264,7 @@
       "title": "{version}の更新内容",
       "source": {
         "github_release": "GitHub Releaseより",
+        "release_api": "公式リリース API より",
         "sparkle": "アプリ内更新フィードより",
         "webpage": "公式サイトの更新ページより",
         "manual": "手動で編集",
@@ -306,6 +307,10 @@
         "github_release": {
           "title": "GitHub Releases",
           "body": "GitHubで公開されたバージョン情報と公開日時"
+        },
+        "release_api": {
+          "title": "公式リリース API",
+          "body": "開発元の公式リリース API が公開するリリースノートと公開日時"
         },
         "sparkle": {
           "title": "アプリ内更新フィード",

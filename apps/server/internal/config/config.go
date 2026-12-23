@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -79,6 +80,14 @@ type Config struct {
 	HomebrewAPIBase             string        `env:"HOMEBREW_API_BASE" envDefault:"https://formulae.brew.sh/api"`
 	FetchUserAgent              string        `env:"FETCH_USER_AGENT" envDefault:"OpenNavoBot/1.0 (+https://opennavo.example/bot)"`
 	CIReleaseToken              string        `env:"CI_RELEASE_TOKEN"`
+	CIOIDCIssuer                string        `env:"CI_OIDC_ISSUER" envDefault:"https://token.actions.githubusercontent.com"`
+	CIOIDCAudience              string        `env:"CI_OIDC_AUDIENCE"`
+	CIOIDCRepository            string        `env:"CI_OIDC_REPOSITORY"`
+	CIOIDCAllowedRefs           []string      `env:"CI_OIDC_ALLOWED_REFS" envSeparator:","`
+	CIOIDCEnvironment           string        `env:"CI_OIDC_ENVIRONMENT"`
+	DesktopUpdaterPubkey        string        `env:"DESKTOP_UPDATER_PUBKEY"`
+	DesktopReleaseRepository    string        `env:"DESKTOP_RELEASE_REPOSITORY" envDefault:"opennavo/OpenNavo"`
+	DesktopVerifyArtifacts      string        `env:"DESKTOP_VERIFY_ARTIFACTS"`
 	AdminBootstrapUsername      string        `env:"ADMIN_BOOTSTRAP_USERNAME"`
 	AdminBootstrapPassword      string        `env:"ADMIN_BOOTSTRAP_PASSWORD"`
 	E2EAdminPassword            string        `env:"E2E_ADMIN_PASSWORD" envDefault:"opennavo-e2e-dev-only"`
@@ -155,7 +164,104 @@ var publicExampleSecrets = []string{
 	"local-development-only",
 }
 
+// ValidateTrustedProxies rejects invalid entries, wildcard/default routes (0.0.0.0/0, ::/0),
+// unspecified/multicast/broadcast addresses, and overly broad CIDRs so a misconfiguration cannot
+// silently open X-Forwarded-For spoofing for rate limits or IP allowlists.
+func ValidateTrustedProxies(name string, entries []string) error {
+	if len(entries) == 0 {
+		return nil
+	}
+	if len(entries) > 64 {
+		return fmt.Errorf("%s exceeds maximum of 64 entries", name)
+	}
+	for _, raw := range entries {
+		value := strings.TrimSpace(raw)
+		if value == "" {
+			return fmt.Errorf("invalid %s: empty entry", name)
+		}
+		var prefix netip.Prefix
+		if strings.Contains(value, "/") {
+			parsed, err := netip.ParsePrefix(value)
+			if err != nil {
+				return fmt.Errorf("invalid %s entry", name)
+			}
+			addr := parsed.Addr().Unmap()
+			bits := parsed.Bits()
+			if parsed.Addr().Is4In6() {
+				bits -= 96
+			}
+			prefix = netip.PrefixFrom(addr, bits)
+		} else {
+			addr, err := netip.ParseAddr(value)
+			if err != nil {
+				return fmt.Errorf("invalid %s entry", name)
+			}
+			addr = addr.Unmap()
+			prefix = netip.PrefixFrom(addr, addr.BitLen())
+		}
+		addr := prefix.Addr()
+		if !addr.IsValid() || addr.IsUnspecified() || addr.IsMulticast() {
+			return fmt.Errorf("unsafe %s address", name)
+		}
+		if addr.Is4() {
+			if addr == netip.AddrFrom4([4]byte{255, 255, 255, 255}) || prefix.Bits() < 16 {
+				return fmt.Errorf("%s CIDR prefix is too broad", name)
+			}
+		} else if prefix.Bits() < 48 {
+			return fmt.Errorf("%s CIDR prefix is too broad", name)
+		}
+	}
+	return nil
+}
+
+// CIOIDCEnabled reports whether short-lived GitHub Actions OIDC JWT authentication is configured.
+func (c Config) CIOIDCEnabled() bool {
+	return strings.TrimSpace(c.CIOIDCRepository) != "" && strings.TrimSpace(c.CIOIDCAudience) != ""
+}
+
+// ShouldVerifyDesktopArtifacts reports whether desktop release registration and publishing must
+// stream-verify remote artifact bytes, SHA-256 digests, and minisign signatures. Defaults to true
+// outside dev unless explicitly set to "false".
+func (c Config) ShouldVerifyDesktopArtifacts() bool {
+	switch strings.ToLower(strings.TrimSpace(c.DesktopVerifyArtifacts)) {
+	case "true":
+		return true
+	case "false":
+		return false
+	default:
+		return c.AppEnv != "dev"
+	}
+}
+
 func (c *Config) Validate() error {
+	if err := ValidateTrustedProxies("TRUSTED_PROXIES", c.TrustedProxies); err != nil {
+		return err
+	}
+	if err := ValidateTrustedProxies("USAGE_COUNTRY_TRUSTED_PROXIES", c.UsageCountryTrustedProxies); err != nil {
+		return err
+	}
+	if (strings.TrimSpace(c.CIOIDCRepository) != "") != (strings.TrimSpace(c.CIOIDCAudience) != "") {
+		return errors.New("CI_OIDC_REPOSITORY and CI_OIDC_AUDIENCE must be configured together")
+	}
+	if c.CIOIDCEnabled() {
+		u, err := url.Parse(strings.TrimSpace(c.CIOIDCIssuer))
+		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+			return errors.New("CI_OIDC_ISSUER must be a valid https URL")
+		}
+		parts := strings.Split(strings.TrimSpace(c.CIOIDCRepository), "/")
+		if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+			return errors.New("CI_OIDC_REPOSITORY must be in owner/repo format")
+		}
+	}
+	if repo := strings.TrimSpace(c.DesktopReleaseRepository); repo != "" {
+		parts := strings.Split(repo, "/")
+		if len(parts) != 2 || parts[0] == "" || parts[1] == "" || strings.ContainsAny(repo, " \t\r\n") {
+			return errors.New("DESKTOP_RELEASE_REPOSITORY must be in owner/repo format")
+		}
+	}
+	if mode := strings.ToLower(strings.TrimSpace(c.DesktopVerifyArtifacts)); mode != "" && mode != "true" && mode != "false" {
+		return errors.New("DESKTOP_VERIFY_ARTIFACTS must be empty, true, or false")
+	}
 	if c.IndexNowProbeMaxRetryAfter < 0 {
 		return errors.New("INDEXNOW_PROBE_MAX_RETRY_AFTER must not be negative")
 	}
@@ -232,14 +338,17 @@ func (c *Config) Validate() error {
 		if u, err := url.Parse(c.DatabaseURL); err == nil && u.User != nil {
 			databasePassword, _ = u.User.Password()
 		}
-		for name, value := range map[string]string{"JWT_SECRET": c.JWTSecret, "S3_ACCESS_KEY": c.S3AccessKey, "S3_SECRET_KEY": c.S3SecretKey, "ADMIN_BOOTSTRAP_PASSWORD": c.AdminBootstrapPassword, "DATABASE_URL": databasePassword} {
+		for name, value := range map[string]string{"JWT_SECRET": c.JWTSecret, "S3_ACCESS_KEY": c.S3AccessKey, "S3_SECRET_KEY": c.S3SecretKey, "ADMIN_BOOTSTRAP_PASSWORD": c.AdminBootstrapPassword, "DATABASE_URL": databasePassword, "CI_RELEASE_TOKEN": c.CIReleaseToken} {
 			if value != "" && slices.Contains(publicExampleSecrets, value) {
 				return fmt.Errorf("%s must not use the public example value outside dev", name)
 			}
 		}
+		if c.CIReleaseToken != "" && len(c.CIReleaseToken) < 32 {
+			return errors.New("CI_RELEASE_TOKEN must contain at least 32 bytes outside dev")
+		}
 	}
-	if c.AppEnv == "prod" && c.CIReleaseToken == "" {
-		return errors.New("CI_RELEASE_TOKEN is required in prod")
+	if c.AppEnv == "prod" && c.CIReleaseToken == "" && !c.CIOIDCEnabled() {
+		return errors.New("CI_RELEASE_TOKEN or CI_OIDC_REPOSITORY+CI_OIDC_AUDIENCE is required in prod")
 	}
 	if c.DBMaxOpenConns < 1 || c.JWTAccessTTL <= 0 || c.JWTRefreshTTL <= c.JWTAccessTTL {
 		return errors.New("invalid connection, duration or budget limits")

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
@@ -119,4 +120,103 @@ func TestAdminAuthContractsPermissionsRefreshAndStatusCodes(t *testing.T) {
 	call("POST", "/auth/login", `{"userName":"missing","password":"wrong"}`, "", "1005")
 	require.NoError(t, st.Redis.Del(ctx, "rate:admin:login:192.0.2.1").Err())
 	require.NotEmpty(t, strconv.FormatInt(id.ID, 10))
+
+	// HttpOnly cookie session flow: raw tokens stay out of JS responses, refresh cookie is
+	// path-isolated to /admin-api/auth, and mutating cookie requests require CSRF header.
+	cookieReq := func(method, path, body string, cookies []*http.Cookie, headers map[string]string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "/admin-api"+path, strings.NewReader(body))
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		for _, ck := range cookies {
+			req.AddCookie(ck)
+		}
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		server.Engine.ServeHTTP(w, req)
+		require.Equal(t, 200, w.Code)
+		return w
+	}
+	loginW := cookieReq("POST", "/auth/login", `{"userName":"tester","password":"another-test-password"}`, nil, map[string]string{
+		"X-Admin-Session":  "cookie",
+		"X-Requested-With": "fetch",
+	})
+	var cookieLogin struct {
+		Code string
+		Data adminapi.LoginToken
+	}
+	require.NoError(t, json.Unmarshal(loginW.Body.Bytes(), &cookieLogin))
+	require.Equal(t, "0000", cookieLogin.Code)
+	require.Empty(t, cookieLogin.Data.Token, "cookie session login must not expose access JWT in response body")
+	require.Empty(t, cookieLogin.Data.RefreshToken, "cookie session login must not expose refresh token in response body")
+
+	var accessCookie, refreshCookie *http.Cookie
+	for _, ck := range loginW.Result().Cookies() {
+		switch ck.Name {
+		case "opennavo_admin_access":
+			accessCookie = ck
+		case "opennavo_admin_refresh":
+			refreshCookie = ck
+		}
+	}
+	require.NotNil(t, accessCookie)
+	require.True(t, accessCookie.HttpOnly)
+	require.Equal(t, http.SameSiteStrictMode, accessCookie.SameSite)
+	require.Equal(t, "/", accessCookie.Path)
+	require.NotNil(t, refreshCookie)
+	require.True(t, refreshCookie.HttpOnly)
+	require.Equal(t, http.SameSiteStrictMode, refreshCookie.SameSite)
+	require.Equal(t, "/admin-api/auth", refreshCookie.Path)
+
+	// GET works with only the HttpOnly access cookie.
+	var infoResp struct{ Code string }
+	require.NoError(t, json.Unmarshal(cookieReq("GET", "/auth/getUserInfo", "", []*http.Cookie{accessCookie}, nil).Body.Bytes(), &infoResp))
+	require.Equal(t, "0000", infoResp.Code)
+
+	// Mutating request with cookie auth must fail without CSRF header, then succeed with it.
+	var csrfFail struct{ Code string }
+	require.NoError(t, json.Unmarshal(cookieReq("PUT", "/profile", `{"nickName":"NoCSRF"}`, []*http.Cookie{accessCookie}, nil).Body.Bytes(), &csrfFail))
+	require.Equal(t, "1004", csrfFail.Code)
+	var csrfOK struct{ Code string }
+	require.NoError(t, json.Unmarshal(cookieReq("PUT", "/profile", `{"nickName":"WithCSRF"}`, []*http.Cookie{accessCookie}, map[string]string{"X-Requested-With": "fetch"}).Body.Bytes(), &csrfOK))
+	require.Equal(t, "0000", csrfOK.Code)
+
+	// Cookie-only refresh requires CSRF header, rotates both HttpOnly cookies, and keeps body tokens empty.
+	var refreshNoCSRF struct{ Code string }
+	require.NoError(t, json.Unmarshal(cookieReq("POST", "/auth/refreshToken", `{"refreshToken":""}`, []*http.Cookie{refreshCookie}, nil).Body.Bytes(), &refreshNoCSRF))
+	require.Equal(t, "1004", refreshNoCSRF.Code)
+
+	refreshW := cookieReq("POST", "/auth/refreshToken", `{"refreshToken":""}`, []*http.Cookie{refreshCookie}, map[string]string{
+		"X-Requested-With": "fetch",
+		"X-Admin-Session":  "cookie",
+	})
+	var cookieRefresh struct {
+		Code string
+		Data adminapi.LoginToken
+	}
+	require.NoError(t, json.Unmarshal(refreshW.Body.Bytes(), &cookieRefresh))
+	require.Equal(t, "0000", cookieRefresh.Code)
+	require.Empty(t, cookieRefresh.Data.Token)
+	require.Empty(t, cookieRefresh.Data.RefreshToken)
+	var rotatedAccess *http.Cookie
+	for _, ck := range refreshW.Result().Cookies() {
+		if ck.Name == "opennavo_admin_access" {
+			rotatedAccess = ck
+		}
+	}
+	require.NotNil(t, rotatedAccess)
+
+	// Logout revokes session and expires both cookies.
+	logoutW := cookieReq("POST", "/auth/logout", "", []*http.Cookie{rotatedAccess}, map[string]string{"X-Requested-With": "fetch"})
+	var logoutResp struct{ Code string }
+	require.NoError(t, json.Unmarshal(logoutW.Body.Bytes(), &logoutResp))
+	require.Equal(t, "0000", logoutResp.Code)
+	cleared := map[string]int{}
+	for _, ck := range logoutW.Result().Cookies() {
+		cleared[ck.Name] = ck.MaxAge
+	}
+	require.Equal(t, -1, cleared["opennavo_admin_access"])
+	require.Equal(t, -1, cleared["opennavo_admin_refresh"])
 }

@@ -19,26 +19,54 @@ import (
 	"github.com/opennavo/opennavo/server/internal/store"
 )
 
-func validateArtifacts(version string, raw []byte) error {
+var sha256Hex = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
+
+func validateArtifacts(repo, version string, raw []byte, pubkey string) ([]desktop.Artifact, error) {
 	var artifacts []struct {
-		Target string `json:"target"`
-		URL    string `json:"url"`
+		Target    string  `json:"target"`
+		URL       string  `json:"url"`
+		Signature *string `json:"signature"`
+		Bytes     int64   `json:"bytes"`
+		SHA256    string  `json:"sha256"`
 	}
 	if err := json.Unmarshal(raw, &artifacts); err != nil {
-		return err
+		return nil, err
+	}
+	trimmedRepo := strings.TrimSpace(repo)
+	if trimmedRepo == "" {
+		trimmedRepo = "opennavo/OpenNavo"
 	}
 	expected := map[string]string{"darwin-aarch64": "OpenNavo_aarch64.app.tar.gz", "darwin-x86_64": "OpenNavo_x64.app.tar.gz", "dmg-universal": "OpenNavo_" + version + "_universal.dmg"}
 	if len(artifacts) != len(expected) {
-		return errors.New("release must contain all three artifacts")
+		return nil, errors.New("release must contain all three artifacts")
 	}
+	out := make([]desktop.Artifact, 0, len(artifacts))
 	for _, artifact := range artifacts {
 		name, ok := expected[artifact.Target]
-		if !ok || artifact.URL != "https://github.com/opennavo/OpenNavo/releases/download/desktop-v"+version+"/"+name {
-			return errors.New("release artifacts must belong to the selected GitHub version")
+		if !ok || artifact.URL != "https://github.com/"+trimmedRepo+"/releases/download/desktop-v"+version+"/"+name {
+			return nil, errors.New("release artifacts must belong to the selected GitHub version")
 		}
+		if artifact.Bytes <= 0 || !sha256Hex.MatchString(artifact.SHA256) {
+			return nil, errors.New("release artifacts must carry valid size and sha256")
+		}
+		if artifact.Target != "dmg-universal" {
+			if artifact.Signature == nil || strings.TrimSpace(*artifact.Signature) == "" {
+				return nil, errors.New("updater artifact is missing signature")
+			}
+			if err := desktop.VerifyMinisignSignature(pubkey, *artifact.Signature, name); err != nil {
+				return nil, fmt.Errorf("updater artifact signature invalid for %s: %w", artifact.Target, err)
+			}
+		}
+		out = append(out, desktop.Artifact{
+			Target:    artifact.Target,
+			URL:       artifact.URL,
+			Signature: artifact.Signature,
+			Bytes:     artifact.Bytes,
+			SHA256:    artifact.SHA256,
+		})
 		delete(expected, artifact.Target)
 	}
-	return nil
+	return out, nil
 }
 
 func run(ctx context.Context, version string, apply bool) error {
@@ -62,10 +90,30 @@ func run(ctx context.Context, version string, apply bool) error {
 	if err := st.DB.WithContext(ctx).Where("version = ? AND channel = ?", version, channel).First(&row).Error; err != nil {
 		return errors.New("release draft not found")
 	}
-	if err := validateArtifacts(version, row.Artifacts); err != nil {
+	pubkey := strings.TrimSpace(cfg.DesktopUpdaterPubkey)
+	if pubkey == "" {
+		pubkey = desktop.DefaultPinnedUpdaterPubkey
+	}
+	repo := strings.TrimSpace(cfg.DesktopReleaseRepository)
+	if repo == "" {
+		repo = "opennavo/OpenNavo"
+	}
+	artifacts, err := validateArtifacts(repo, version, row.Artifacts, pubkey)
+	if err != nil {
 		return err
 	}
+	var verifier func(context.Context, string, desktop.Artifact, string) error
+	if cfg.ShouldVerifyDesktopArtifacts() {
+		verifier = desktop.NewReleaseArtifactVerifier(repo, nil)
+	}
 	if !apply {
+		if verifier != nil {
+			for _, artifact := range artifacts {
+				if err := verifier(ctx, version, artifact, pubkey); err != nil {
+					return fmt.Errorf("artifact verification failed for %s: %w", artifact.Target, err)
+				}
+			}
+		}
 		fmt.Printf("Ready to publish %s (%s)\n", version, channel)
 		return nil
 	}
@@ -73,7 +121,12 @@ func run(ctx context.Context, version string, apply bool) error {
 	if err != nil {
 		return errors.New("cannot initialize manifest storage")
 	}
-	svc := &desktop.Service{Store: st, Objects: desktop.S3Objects{S3Objects: assets.S3Objects{Client: client}}}
+	svc := &desktop.Service{
+		Store:            st,
+		Objects:          desktop.S3Objects{S3Objects: assets.S3Objects{Client: client}},
+		UpdaterPublicKey: pubkey,
+		VerifyArtifact:   verifier,
+	}
 	if _, err := svc.Mutate(ctx, "PublishDesktopRelease", row.ID, nil, store.AuditActor{UserAgent: "OpenNavo GitHub release promotion"}); err != nil {
 		return errors.New("release promotion failed; inspect production audit privately")
 	}
@@ -85,7 +138,7 @@ func Main() {
 	version := flag.String("version", "", "Registered GitHub release version")
 	apply := flag.Bool("apply", false, "Publish the update manifest")
 	flag.Parse()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	err := run(ctx, *version, *apply)
 	cancel()
 	if err != nil {

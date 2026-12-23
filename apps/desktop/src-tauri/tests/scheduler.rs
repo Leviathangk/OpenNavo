@@ -587,8 +587,8 @@ fn compiled_capabilities_isolate_native_commands_between_windows() {
     assert!(
         authority
             .resolve_access("plugin:opener|open_path", "main", "main", &Origin::Local)
-            .is_some(),
-        "plugin:opener|open_path for main"
+            .is_none(),
+        "plugin:opener|open_path must remain disabled for main"
     );
     let reveal = "plugin:opener|reveal_item_in_dir";
     assert!(

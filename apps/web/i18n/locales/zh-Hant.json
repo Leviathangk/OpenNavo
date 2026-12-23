@@ -264,6 +264,7 @@
       "title": "{version} 更新內容",
       "source": {
         "github_release": "來自 GitHub Release",
+        "release_api": "來自官方釋出介面",
         "sparkle": "來自應用內更新源",
         "webpage": "來自官網更新頁",
         "manual": "人工整理",
@@ -306,6 +307,10 @@
         "github_release": {
           "title": "GitHub Releases",
           "body": "專案在 GitHub 釋出的版本說明與釋出時間"
+        },
+        "release_api": {
+          "title": "官方釋出介面",
+          "body": "開發者官方釋出介面提供的更新說明與釋出時間"
         },
         "sparkle": {
           "title": "應用內更新源",

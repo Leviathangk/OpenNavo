@@ -274,7 +274,16 @@ const sources = computed<Source[]>(() => {
     if (entry.brewCommittedAt) used.add('homebrew');
   }
   if (local.value?.size) used.add('local');
-  const order: Source[] = ['editorial', 'webpage', 'github_release', 'sparkle', 'manual', 'homebrew', 'local'];
+  const order: Source[] = [
+    'editorial',
+    'webpage',
+    'github_release',
+    'release_api',
+    'sparkle',
+    'manual',
+    'homebrew',
+    'local'
+  ];
   return order.filter(source => used.has(source));
 });
 const sourceTone = (source: Source) =>

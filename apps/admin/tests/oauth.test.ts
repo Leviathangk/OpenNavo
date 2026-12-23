@@ -4,7 +4,6 @@ import { authorizationParams, oauthRequest } from '../src/service/api/oauth';
 const refresh = vi.hoisted(() => vi.fn());
 vi.mock('@/service/request', () => ({ request: { state: {} } }));
 vi.mock('@/service/request/shared', () => ({
-  getAuthorization: () => 'Bearer isolated-test-token',
   handleExpiredRequest: refresh
 }));
 
@@ -29,9 +28,9 @@ describe('MCP OAuth client', () => {
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(fetcher.mock.calls[0][0]).toBe('/oauth/consent?client_id=example');
     expect(fetcher.mock.calls[0][1]).toMatchObject({
-      credentials: 'omit',
+      credentials: 'same-origin',
       cache: 'no-store',
-      headers: { Authorization: 'Bearer isolated-test-token' }
+      headers: { 'X-Requested-With': 'fetch' }
     });
   });
   it('does not loop when refreshed credentials are rejected', async () => {

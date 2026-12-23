@@ -223,6 +223,9 @@ func (s *Service) fetch(ctx context.Context, id int64, observed map[string]any) 
 	return map[string]any{"versions": len(result.Versions), "releases": len(result.Releases), "notModified": result.NotModified, "source": state.Type, "changed": changed, "autoDisabled": lifecycle.AutoDisabled, "reactivated": lifecycle.Reactivated, "missingVersionDate": lifecycle.MissingVersionDate}, nil
 }
 func (s *Service) Schedule(ctx context.Context) (map[string]any, error) {
+	if _, err := s.Store.PruneRemovedAutoReleaseAPISources(ctx); err != nil {
+		return nil, err
+	}
 	candidates, err := s.Store.UnresolvedHomebrewSources(ctx)
 	if err != nil {
 		return nil, err

@@ -23,11 +23,9 @@ export function fetchGetUserInfo() {
 }
 
 /**
- * Refresh token
- *
- * @param refreshToken Refresh token
+ * Refresh token via the HttpOnly refresh cookie (no secret is stored or sent from JS storage).
  */
-export function fetchRefreshToken(refreshToken: string) {
+export function fetchRefreshToken(refreshToken = '') {
   return request<Api.Auth.LoginToken>({
     url: '/auth/refreshToken',
     method: 'post',

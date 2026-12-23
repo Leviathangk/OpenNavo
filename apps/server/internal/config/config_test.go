@@ -63,6 +63,24 @@ func TestConfigurationValidation(t *testing.T) {
 		{"timezone", func(c *Config) { c.TZSchedule = "bad-zone" }}, {"log", func(c *Config) { c.LogLevel = "verbose" }},
 		{"traditional objects", func(c *Config) { c.TraditionalObjectsPerSecond = 0 }},
 		{"traditional writes", func(c *Config) { c.TraditionalWritesPerMinute = math.NaN() }},
+		{"trusted proxies wildcard v4", func(c *Config) { c.TrustedProxies = []string{"0.0.0.0/0"} }},
+		{"trusted proxies wildcard v6", func(c *Config) { c.TrustedProxies = []string{"::/0"} }},
+		{"trusted proxies too broad v4", func(c *Config) { c.TrustedProxies = []string{"10.0.0.0/8"} }},
+		{"trusted proxies too broad v6", func(c *Config) { c.TrustedProxies = []string{"fd00::/16"} }},
+		{"trusted proxies unspecified", func(c *Config) { c.TrustedProxies = []string{"0.0.0.0"} }},
+		{"usage country proxies wildcard", func(c *Config) { c.UsageCountryTrustedProxies = []string{"0.0.0.0/0"} }},
+		{"ci oidc half configured", func(c *Config) { c.CIOIDCRepository = "opennavo/OpenNavo" }},
+		{"ci oidc http issuer", func(c *Config) {
+			c.CIOIDCRepository = "opennavo/OpenNavo"
+			c.CIOIDCAudience = "https://admin.opennavo.com"
+			c.CIOIDCIssuer = "http://token.actions.githubusercontent.com"
+		}},
+		{"short prod ci token", func(c *Config) {
+			c.AppEnv = "prod"
+			c.CIReleaseToken = "too-short"
+		}},
+		{"invalid desktop verify mode", func(c *Config) { c.DesktopVerifyArtifacts = "maybe" }},
+		{"invalid desktop release repository", func(c *Config) { c.DesktopReleaseRepository = "not-a-repo" }},
 	}
 	cfg := validConfig()
 	if err := cfg.Validate(); err != nil {
@@ -85,9 +103,32 @@ func TestConfigurationValidation(t *testing.T) {
 func TestProductionAllowsGitHubPATToBeConfiguredAfterStartup(t *testing.T) {
 	cfg := validConfig()
 	cfg.AppEnv = "prod"
-	cfg.CIReleaseToken = "production-ci-fixture"
+	cfg.CIReleaseToken = strings.Repeat("c", 32)
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
+	}
+	oidcOnly := validConfig()
+	oidcOnly.AppEnv = "prod"
+	oidcOnly.CIOIDCIssuer = "https://token.actions.githubusercontent.com"
+	oidcOnly.CIOIDCAudience = "https://admin.opennavo.example"
+	oidcOnly.CIOIDCRepository = "opennavo/OpenNavo"
+	if err := oidcOnly.Validate(); err != nil {
+		t.Fatalf("OIDC-only prod config rejected: %v", err)
+	}
+	if !oidcOnly.ShouldVerifyDesktopArtifacts() {
+		t.Fatal("prod must verify desktop artifacts by default")
+	}
+	devCfg := validConfig()
+	if devCfg.ShouldVerifyDesktopArtifacts() {
+		t.Fatal("dev should not verify remote desktop artifacts by default")
+	}
+	devCfg.DesktopVerifyArtifacts = "true"
+	if !devCfg.ShouldVerifyDesktopArtifacts() {
+		t.Fatal("explicit DESKTOP_VERIFY_ARTIFACTS=true must enable verification")
+	}
+	oidcOnly.DesktopVerifyArtifacts = "false"
+	if oidcOnly.ShouldVerifyDesktopArtifacts() {
+		t.Fatal("explicit DESKTOP_VERIFY_ARTIFACTS=false must disable verification")
 	}
 }
 func TestNonDevelopmentRejectsPublicExampleSecrets(t *testing.T) {
@@ -123,7 +164,7 @@ func TestNonDevelopmentRejectsPublicExampleSecrets(t *testing.T) {
 		}
 		for _, appEnv := range []string{"staging", "prod"} {
 			c := validConfig()
-			c.AppEnv, c.CIReleaseToken = appEnv, "production-ci-fixture"
+			c.AppEnv, c.CIReleaseToken = appEnv, strings.Repeat("c", 32)
 			change(&c)
 			err := c.Validate()
 			if err == nil {

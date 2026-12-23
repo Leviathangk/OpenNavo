@@ -24,6 +24,7 @@ const props = defineProps<{
   apps: IphoneAppItem[];
   appsError?: string | null;
   sandboxFiles: IphoneSandboxFile[];
+  sandboxLoading?: boolean;
   sandboxError?: string | null;
   selectedSandboxBundle?: string | null;
   lastIpaPreflight: IphoneIpaPreflight | null;
@@ -126,18 +127,17 @@ watch(
 );
 
 watch(
-  sharedApps,
-  list => {
+  [subTab, sharedApps],
+  ([tab, list]) => {
     if (props.selectedSandboxBundle && list.some(a => a.bundleId === props.selectedSandboxBundle)) {
       selectedBundleId.value = props.selectedSandboxBundle;
-      return;
+    } else if (!list.some(a => a.bundleId === selectedBundleId.value)) {
+      selectedBundleId.value = list[0]?.bundleId ?? '';
     }
-    if (!list.some(a => a.bundleId === selectedBundleId.value)) {
-      const next = list[0]?.bundleId ?? '';
-      selectedBundleId.value = next;
-      if (next && next !== props.selectedSandboxBundle) {
-        emit('selectSandboxApp', next, props.deviceUdid ?? undefined);
-      }
+    if (tab !== 'files') return;
+    const target = selectedBundleId.value || list[0]?.bundleId || '';
+    if (target && target !== props.selectedSandboxBundle) {
+      emit('selectSandboxApp', target, props.deviceUdid ?? undefined);
     }
   },
   { immediate: true }
@@ -378,7 +378,10 @@ async function chooseAudioFile() {
           <div class="border-b border-b-solid border-line-subtle px-16px py-12px text-13.5px font-600 text-ink-primary">
             {{ t('iphone.apps.files.containerHeader') }}
           </div>
-          <ul v-if="sandboxFiles.length" class="m-0 list-none p-0">
+          <div v-if="sandboxLoading" class="flex items-center justify-center py-36px">
+            <OnChip tone="neutral">{{ t('iphone.apps.files.loading') }}</OnChip>
+          </div>
+          <ul v-else-if="sandboxFiles.length" class="m-0 list-none p-0">
             <li
               v-for="file in sandboxFiles"
               :key="file.relativePath"

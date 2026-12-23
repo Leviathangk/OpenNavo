@@ -8,6 +8,7 @@ on:
 permissions:
   contents: read
   actions: read
+  id-token: write
 concurrency:
   group: production-deployment
   cancel-in-progress: false
@@ -53,10 +54,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release download "desktop-v$VERSION" --dir release-assets --repo "$GITHUB_REPOSITORY"
-      - name: Build the registration payload and tap cask
+      - name: Build and verify the registration payload and tap cask
         run: >-
           node apps/desktop/scripts/release-body.mjs --dir release-assets --version "$VERSION"
           --repository "$GITHUB_REPOSITORY" --notes-dir apps/desktop/release-notes
+          --pubkey-config apps/desktop/src-tauri/tauri.conf.json
           --homepage "$WEB_HOMEPAGE" --out release-body.json --cask-out tap/Casks/opennavo.rb
       - name: Register draft release
         env:
@@ -64,6 +66,7 @@ jobs:
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          CI_OIDC_AUDIENCE: ${{ vars.CI_OIDC_AUDIENCE || 'https://admin.opennavo.com' }}
         run: python3 .github/scripts/send-deployment.py --desktop-register release-body.json
       - name: Activate update manifest
         env:

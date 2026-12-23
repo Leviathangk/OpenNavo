@@ -222,8 +222,12 @@
     "403": "Sem permissão",
     "404": "Página não encontrada",
     "500": "Erro no servidor",
+    "developer": "Desenvolvedores",
+    "developer_review": "Envios",
+    "developer_picks": "Seleção",
     "oauth-consent": "Conectar ao OpenNavo",
     "login": "Entrar",
+    "iframe-page": "Página iframe",
     "dashboard": "Painel",
     "catalog": "Catálogo",
     "catalog_package": "Pacotes",
@@ -244,7 +248,9 @@
     "ops": "Operações",
     "ops_job": "Tarefas",
     "ops_search": "Análises de pesquisa",
+    "ops_feedback": "Feedback",
     "ops_agent-log": "Logs do Agent e da IA",
+    "release": "Versões",
     "release_desktop": "Versões para desktop",
     "release_mirror": "Espelhos",
     "release_config": "Configuração remota",
@@ -255,13 +261,7 @@
     "system_seo": "Site e indexação",
     "system_agent": "Acesso do Agent",
     "system_audit": "Log de auditoria",
-    "user-center": "Central do usuário",
-    "developer": "Desenvolvedores",
-    "developer_review": "Envios",
-    "iframe-page": "Página iframe",
-    "ops_feedback": "Feedback",
-    "release": "Versões",
-    "developer_picks": "Seleção"
+    "user-center": "Central do usuário"
   },
   "page": {
     "shared": {
@@ -727,13 +727,13 @@
           "tagsHint": "Até 10 tags, com até 20 caracteres cada",
           "hidden": "Oculto",
           "hiddenHint": "Aplicativos ocultos continuam acessíveis por link direto e não são indexados pelos buscadores.",
-          "editorChoice": "Escolha do editor",
-          "notes": "Notas internas",
-          "save": "Salvar",
           "private": "Privado",
           "privateHint": "Aplicativos privados não estão disponíveis nas páginas nem nas APIs públicas.",
           "visibilityReason": "Motivo da visibilidade",
-          "visibilityReasonRequired": "Informe um motivo antes de ocultar um aplicativo ou torná-lo privado."
+          "visibilityReasonRequired": "Informe um motivo antes de ocultar um aplicativo ou torná-lo privado.",
+          "editorChoice": "Escolha do editor",
+          "notes": "Notas internas",
+          "save": "Salvar"
         },
         "i18n": {
           "hint": "Idioma de origem: {locale}. Quando o texto de origem mudar, a IA traduzirá novamente os outros idiomas; alterações em outro idioma são correções manuais e entram em vigor imediatamente.",
@@ -816,6 +816,7 @@
           },
           "types": {
             "github_releases": "Lançamentos do GitHub",
+            "release_api": "API oficial de lançamentos",
             "sparkle": "Sparkle",
             "webpage": "Página da web",
             "homebrew_commits": "Commits do Homebrew"
@@ -1886,6 +1887,7 @@
         "sources": {
           "editorial": "Conteúdo editorial da OpenNavo",
           "github_release": "Lançamento do GitHub",
+          "release_api": "API oficial de lançamentos",
           "sparkle": "Sparkle",
           "webpage": "Página de notas da versão",
           "manual": "Selecionado manualmente"

@@ -349,6 +349,7 @@ export default {
       title: '{version} 更新内容',
       source: {
         github_release: '来自 GitHub Release',
+        release_api: '来自官方发布接口',
         sparkle: '来自应用内更新源',
         webpage: '来自官网更新页',
         manual: '人工整理',
@@ -393,6 +394,10 @@ export default {
         github_release: {
           title: 'GitHub Releases',
           body: '项目在 GitHub 发布的版本说明与发布时间'
+        },
+        release_api: {
+          title: '官方发布接口',
+          body: '开发者官方发布接口提供的更新说明与发布时间'
         },
         sparkle: {
           title: '应用内更新源',
@@ -1046,7 +1051,7 @@ export default {
       saveAndUse: '保存并使用',
       nameRequired: '请填写名称。',
       nameInvalid: '名称最多 120 个字符，不能包含控制字符。',
-      urlInvalid: '请填写 HTTP 或 HTTPS 地址，不能包含登录凭据或片段。',
+      urlInvalid: '请填写 HTTPS 地址，不能包含登录凭据或片段。',
       apiQueryInvalid: 'API 地址不能包含查询参数，请填写不带 ? 的基址。',
       addressRequired: '请至少填写一个自定义地址。',
       deleteConfirm: '从这台 Mac 删除「{name}」？',
@@ -3917,6 +3922,7 @@ export default {
       },
       icloudOnlyTooltip: '该文件在手机本地仅存 0KB 缩略图，请先在 iPhone 相册下载原片后再归档。',
       zeroKbGuard: '0 KB（仅云端）',
+      loadingList: '正在扫描设备照片与视频…',
       loadingThumb: '加载预览中…',
       loadingPreview: '正在从设备加载高清原图 / 视频…',
       previewAction: '预览 {name}',
@@ -4038,6 +4044,7 @@ export default {
         appsHeader: '支持文件共享的应用',
         noSharedApps: '当前设备没有开启文件共享的应用',
         containerHeader: 'Documents 共享目录',
+        loading: '正在读取共享文件夹…',
         emptyContainer: '该应用共享目录为空',
         loadFailedTitle: '无法读取共享文件夹'
       },

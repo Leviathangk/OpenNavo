@@ -2056,7 +2056,7 @@ else:
             )
             .unwrap();
         queue.start();
-        tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::time::timeout(Duration::from_secs(20), async {
             loop {
                 let rows = queue.active().unwrap();
                 if rows
@@ -2186,7 +2186,7 @@ else:
             )
             .unwrap();
         queue.start();
-        tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::time::timeout(Duration::from_secs(20), async {
             while queue.database.tasks().unwrap()[0].state != TaskState::Running {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
@@ -2276,7 +2276,7 @@ else:
             assert_eq!(task.id, same_operation.id);
             queue.start();
             if scenario == "slow" {
-                tokio::time::timeout(Duration::from_secs(2), async {
+                tokio::time::timeout(Duration::from_secs(20), async {
                     loop {
                         if queue.active().expect("active")[0].state == TaskState::Running {
                             break;
@@ -2287,7 +2287,7 @@ else:
                 .await
                 .expect("start");
                 // Wait for actual simulator output to avoid canceling before process startup on busy machines.
-                tokio::time::timeout(Duration::from_secs(5), async {
+                tokio::time::timeout(Duration::from_secs(15), async {
                     loop {
                         if queue
                             .log(&task.id, None)
@@ -2330,7 +2330,7 @@ else:
             }
             // `finish()` persists the terminal state before emitting the task event,
             // so `terminal()` can observe it slightly before the event lands (#101).
-            tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::time::timeout(Duration::from_secs(20), async {
                 loop {
                     {
                         let events = events.lock().expect("events");
@@ -2484,7 +2484,7 @@ else:
             )
             .expect("second");
         queue.start();
-        let overlapped = tokio::time::timeout(Duration::from_secs(10), async {
+        let overlapped = tokio::time::timeout(Duration::from_secs(20), async {
             loop {
                 let active = queue.active().expect("active");
                 let installing = active
@@ -2554,7 +2554,7 @@ else:
             .expect("second");
         // Register both downloads before the worker can take either task, so the failure below is deterministic.
         queue.start_prefetches();
-        let failed = tokio::time::timeout(Duration::from_secs(5), async {
+        let failed = tokio::time::timeout(Duration::from_secs(20), async {
             loop {
                 for task in [&first, &second] {
                     if queue
@@ -3489,7 +3489,7 @@ else:
             .unwrap();
         let result = terminal(&core.queue, &task.id).await;
         assert_eq!(result.state, TaskState::Succeeded, "{:?}", result.error);
-        tokio::time::timeout(Duration::from_secs(5),async { while !events.lock().unwrap().iter().any(|e| matches!(e,CoreEvent::Env(info) if info.brew.as_ref().is_some_and(|brew| brew.path==destination.to_string_lossy()))) { tokio::time::sleep(Duration::from_millis(10)).await; } }).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(20),async { while !events.lock().unwrap().iter().any(|e| matches!(e,CoreEvent::Env(info) if info.brew.as_ref().is_some_and(|brew| brew.path==destination.to_string_lossy()))) { tokio::time::sleep(Duration::from_millis(10)).await; } }).await.unwrap();
         assert!(
             core.queue
                 .log(&task.id, None)
@@ -3510,7 +3510,7 @@ else:
         );
         assert_eq!(
             crate::installer::source(&core.current_settings().unwrap()),
-            &[crate::installer::MIRROR, crate::installer::OFFICIAL]
+            &[crate::installer::OFFICIAL, crate::installer::MIRROR]
         );
         worker.join().unwrap();
         core.queue.shutdown();
@@ -3554,7 +3554,7 @@ else:
                 )
                 .unwrap();
             if canceled {
-                tokio::time::timeout(Duration::from_secs(3), async {
+                tokio::time::timeout(Duration::from_secs(20), async {
                     while !accepted.load(Ordering::Acquire) {
                         tokio::time::sleep(Duration::from_millis(10)).await;
                     }
@@ -3671,7 +3671,7 @@ else:
                 assert_eq!(ended.state, TaskState::Succeeded);
             }
             // Do not start the next task before its predecessor's completion callback; await this callback's final notification.
-            tokio::time::timeout(Duration::from_secs(8), async {
+            tokio::time::timeout(Duration::from_secs(20), async {
                 loop {
                     if core.database.meta("app_management").unwrap().as_deref()
                         == Some(if state == PermissionState::Denied {

@@ -474,6 +474,7 @@ const pages = {
         },
         types: {
           github_releases: 'GitHub Releases',
+          release_api: '官方发布接口',
           sparkle: 'Sparkle',
           webpage: '网页',
           homebrew_commits: 'Homebrew 提交'
@@ -1479,6 +1480,7 @@ const pages = {
       sources: {
         editorial: 'OpenNavo 编辑',
         github_release: 'GitHub Release',
+        release_api: '官方发布接口',
         sparkle: 'Sparkle',
         webpage: '官网更新页',
         manual: '人工整理'

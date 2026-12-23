@@ -3,7 +3,7 @@ import { BACKEND_ERROR_CODE, createFlatRequest } from '@sa/axios';
 import { useAuthStore } from '@/store/modules/auth';
 import { getServiceBaseURL } from '@/utils/service';
 import { $t, getLocale } from '@/locales';
-import { getAuthorization, handleExpiredRequest, showErrorMsg } from './shared';
+import { handleExpiredRequest, showErrorMsg } from './shared';
 import type { RequestInstanceState } from './type';
 
 const isHttpProxy = import.meta.env.DEV && import.meta.env.VITE_HTTP_PROXY === 'Y';
@@ -11,7 +11,8 @@ const { baseURL } = getServiceBaseURL(import.meta.env, isHttpProxy);
 
 export const request = createFlatRequest(
   {
-    baseURL
+    baseURL,
+    withCredentials: true
   },
   {
     defaultState: {
@@ -22,8 +23,11 @@ export const request = createFlatRequest(
       return response.data.data;
     },
     async onRequest(config) {
-      const Authorization = getAuthorization();
-      Object.assign(config.headers, { Authorization, 'Accept-Language': getLocale() });
+      Object.assign(config.headers, {
+        'Accept-Language': getLocale(),
+        'X-Requested-With': 'fetch',
+        'X-Admin-Session': 'cookie'
+      });
 
       return config;
     },
@@ -85,9 +89,6 @@ export const request = createFlatRequest(
       if (expiredTokenCodes.includes(responseCode)) {
         const success = await handleExpiredRequest(request.state);
         if (success) {
-          const Authorization = getAuthorization();
-          Object.assign(response.config.headers, { Authorization });
-
           return instance.request(response.config) as Promise<AxiosResponse>;
         }
       }
@@ -115,6 +116,12 @@ export const request = createFlatRequest(
       // when the token is expired, refresh token and retry request, so no need to show error message
       const expiredTokenCodes = import.meta.env.VITE_SERVICE_EXPIRED_TOKEN_CODES?.split(',') || [];
       if (expiredTokenCodes.includes(backendErrorCode)) {
+        return;
+      }
+
+      // silent boot session probe on /auth/getUserInfo should not flash an error toast when unauthenticated
+      const logoutCodes = import.meta.env.VITE_SERVICE_LOGOUT_CODES?.split(',') || [];
+      if (logoutCodes.includes(backendErrorCode) && error.config?.url?.includes('/auth/getUserInfo')) {
         return;
       }
 

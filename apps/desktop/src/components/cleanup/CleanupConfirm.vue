@@ -65,6 +65,10 @@ const lines = computed(() => {
   <OnModal
     v-model:open="open"
     size="sm"
+    role="alertdialog"
+    :dismissible="store.stage !== 'submitting'"
+    :closable="store.stage !== 'submitting'"
+    initial-focus="[data-cleanup-cancel]"
     :title="t('cleanup.confirm.title', { size: format(totals.bytes) })"
     :description="t('cleanup.confirm.count', { count: totals.count }, { plural: totals.count })"
   >
@@ -80,10 +84,21 @@ const lines = computed(() => {
       </p>
     </div>
     <template #footer>
-      <OnButton variant="secondary" @click="open = false">{{ t('cleanup.confirm.cancel') }}</OnButton>
-      <OnButton variant="danger" icon="trash" :loading="store.stage === 'submitting'" @click="emit('confirm')">{{
-        t('cleanup.confirm.clean')
-      }}</OnButton>
+      <OnButton
+        variant="secondary"
+        data-cleanup-cancel
+        :disabled="store.stage === 'submitting'"
+        @click="open = false"
+        >{{ t('cleanup.confirm.cancel') }}</OnButton
+      >
+      <OnButton
+        variant="danger"
+        icon="trash"
+        data-cleanup-confirm
+        :loading="store.stage === 'submitting'"
+        @click="emit('confirm')"
+        >{{ t('cleanup.confirm.clean') }}</OnButton
+      >
     </template>
   </OnModal>
 </template>

@@ -4,6 +4,7 @@ import { invalidatePackageLookupCache } from '../../shared/utils/packageLookupCa
 import { purgeBoundedStorage } from '../utils/boundedCache';
 import { RequestCounter, countResponse } from '../utils/crawlerMetrics';
 import { InFlightCounter, localReadinessStatus, readCgroupMemoryLimit } from '../utils/internalHealth';
+import { metricsAuthorized } from '../utils/internalMetricsAuth';
 import { loadShedState } from '../utils/loadShed';
 import { renderMemoryMetrics } from '../utils/memoryMetrics';
 import { clearOgImageCache } from '../utils/ogCache';
@@ -45,10 +46,9 @@ function readJSON(request: IncomingMessage): Promise<unknown> {
 }
 
 // Internal port (NUXT_METRICS_PORT), reachable only inside the Docker network; Caddy never proxies
-// it. GET /metrics serves crawler counters (WP8); POST /cache/invalidate and /cache/probe let the Go
-// worker's URL change feed (WP4) drop cached pages and check them, and GET /cache/build tells it when
-// a new release is live so it purges the long edge-cached pages once. All but /metrics are
-// authenticated with NUXT_INTERNAL_SECRET.
+// it. GET /metrics serves crawler/memory counters only to loopback, authenticated internal callers,
+// or explicitly allowlisted scraper IPs (Prometheus); POST /cache/invalidate, /cache/probe and
+// GET /cache/build require Bearer NUXT_INTERNAL_SECRET (empty fails closed).
 export default defineNitroPlugin(nitroApp => {
   nitroApp.hooks.hook('close', () => loadShedState.stop());
   nitroApp.hooks.hook('afterResponse', event => {
@@ -106,6 +106,15 @@ export default defineNitroPlugin(nitroApp => {
       );
     }
     if (request.method === 'GET' && request.url === '/metrics') {
+      if (
+        !metricsAuthorized(request.socket.remoteAddress, request.headers.authorization, {
+          internalSecret: String(config.internalSecret ?? ''),
+          metricsSecret: String(config.metricsSecret ?? ''),
+          metricsAllowlist: String(config.metricsAllowlist ?? '')
+        })
+      ) {
+        return reply(401);
+      }
       response.writeHead(200, { 'Content-Type': 'text/plain; version=0.0.4; charset=utf-8' });
       response.end(
         counter.render() +
@@ -186,6 +195,7 @@ export default defineNitroPlugin(nitroApp => {
     reply(404);
   });
   server.on('error', error => console.error('[opennavo] internal server failed', error));
-  server.listen(port, '0.0.0.0');
+  const internalHost = String(config.internalHost || '127.0.0.1').trim() || '127.0.0.1';
+  server.listen(port, internalHost);
   nitroApp.hooks.hook('close', () => new Promise<void>(resolve => server.close(() => resolve())));
 });

@@ -46,10 +46,11 @@ func nextReleasePageSize(current int) (int, bool) {
 	return 0, false
 }
 
-// Release is one published GitHub release mapped to a package version.
+// Release is one published upstream release mapped to a package version.
 type Release struct {
 	Tag, Version, Title, SourceURL string
 	Body, BodyHash                 string
+	SourceLocale                   string
 	Prerelease                     bool
 	PublishedAt                    *time.Time
 }

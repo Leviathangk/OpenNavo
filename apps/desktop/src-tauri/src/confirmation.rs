@@ -672,10 +672,13 @@ impl ConfirmationService {
 
     /// Restart the arm delay after the window regains focus: an answer that arrives while the
     /// user is still re-orienting must not count, even if the prompt originally armed long ago.
+    /// Does nothing before `window_view()` has read the prompt, so showing a fallback window
+    /// before its page script paints never starts the arm delay on a blank window.
     fn rearm(&self, dialog_id: u64) {
         if let Ok(mut state) = self.state.lock()
             && let Some(prompt) = state.prompt.as_mut()
             && prompt.dialog_id == dialog_id
+            && prompt.shown_at.is_some()
         {
             prompt.shown_at = Some(Instant::now());
         }
@@ -943,6 +946,72 @@ mod confirm_window {
         }
     }
 
+    pub(super) fn centered_position(
+        area_origin: tauri::LogicalPosition<f64>,
+        area_size: tauri::LogicalSize<f64>,
+        window_size: tauri::LogicalSize<f64>,
+    ) -> tauri::LogicalPosition<f64> {
+        let x = area_origin.x + ((area_size.width - window_size.width) / 2.0).max(0.0);
+        let y = area_origin.y + ((area_size.height - window_size.height) / 2.0).max(0.0);
+        tauri::LogicalPosition::new(x.round(), y.round())
+    }
+
+    #[cfg(target_os = "macos")]
+    fn configure_macos_window<R: Runtime>(window: &tauri::WebviewWindow<R>) {
+        use objc2::MainThreadMarker;
+        use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
+        // Only the real Wry runtime creates an AppKit NSWindow; Tauri's MockRuntime returns a
+        // placeholder handle that must never be cast or dereferenced.
+        if std::any::TypeId::of::<R>() != std::any::TypeId::of::<tauri::Wry>() {
+            return;
+        }
+        if MainThreadMarker::new().is_none() {
+            return;
+        }
+        let Ok(pointer) = window.ns_window() else {
+            return;
+        };
+        // SAFETY: Tauri's Wry runtime supplies this window's live NSWindow pointer on the main thread.
+        let Some(ns_window) = (unsafe { pointer.cast::<NSWindow>().as_ref() }) else {
+            return;
+        };
+        // Allow the confirmation window to float and become key over a fullscreen main window
+        // instead of opening behind fullscreen on a regular Space or triggering a Space-switch
+        // focus loss that denies the prompt immediately. Set the exact compatible pair instead of
+        // OR-ing onto potentially conflicting AppKit flags (e.g. FullScreenPrimary/FullScreenNone).
+        ns_window.setCollectionBehavior(
+            NSWindowCollectionBehavior::CanJoinAllSpaces
+                | NSWindowCollectionBehavior::FullScreenAuxiliary,
+        );
+    }
+
+    fn center_on_main_monitor<R: Runtime>(
+        app: &tauri::AppHandle<R>,
+        window: &tauri::WebviewWindow<R>,
+    ) {
+        let Some(main) = app.get_webview_window("main") else {
+            return;
+        };
+        if !main.is_visible().unwrap_or(false) {
+            return;
+        }
+        let Ok(Some(monitor)) = main.current_monitor() else {
+            return;
+        };
+        let Ok(outer) = window.outer_size() else {
+            return;
+        };
+        let monitor_scale = monitor.scale_factor();
+        let window_scale = window.scale_factor().unwrap_or(monitor_scale);
+        let area = monitor.work_area();
+        let position = centered_position(
+            area.position.to_logical::<f64>(monitor_scale),
+            area.size.to_logical::<f64>(monitor_scale),
+            outer.to_logical::<f64>(window_scale),
+        );
+        let _ = window.set_position(position);
+    }
+
     pub(super) fn open<R: Runtime>(
         app: &tauri::AppHandle<R>,
         service: Arc<ConfirmationService>,
@@ -989,6 +1058,9 @@ mod confirm_window {
             .build();
             match built {
                 Ok(window) => {
+                    #[cfg(target_os = "macos")]
+                    configure_macos_window(&window);
+                    center_on_main_monitor(&handle, &window);
                     let events = Arc::clone(&service);
                     let focused_once = std::sync::atomic::AtomicBool::new(false);
                     window.on_window_event(move |event| {
@@ -1920,5 +1992,46 @@ mod tests {
         assert!(service.has_pending_activity());
         service.cancel_active();
         assert!(!service.has_pending_activity());
+    }
+
+    #[test]
+    fn rearm_does_not_start_allow_delay_before_prompt_is_read() {
+        let service = ConfirmationService::default();
+        let pending = service.begin(mcp_request()).expect("begin");
+        let _receiver = service.open_prompt(pending.id, view()).expect("prompt");
+        service.rearm(pending.id);
+        assert!(
+            service
+                .state
+                .lock()
+                .unwrap()
+                .prompt
+                .as_ref()
+                .unwrap()
+                .shown_at
+                .is_none(),
+            "focusing a fallback-shown blank window must not start ALLOW_ARM_DELAY before content loads"
+        );
+        let shown = service.window_view().expect("view");
+        assert!(shown.allow_after_ms > 0);
+        service.deny_window(pending.id);
+    }
+
+    #[test]
+    fn confirmation_centers_inside_monitor_work_area() {
+        let pos = confirm_window::centered_position(
+            tauri::LogicalPosition::new(1920.0, 25.0),
+            tauri::LogicalSize::new(1440.0, 875.0),
+            tauri::LogicalSize::new(480.0, 620.0),
+        );
+        assert_eq!(pos, tauri::LogicalPosition::new(2400.0, 153.0));
+
+        // Tiny work area clamps to the work area origin instead of placing the dialog off-screen.
+        let clamped = confirm_window::centered_position(
+            tauri::LogicalPosition::new(0.0, 25.0),
+            tauri::LogicalSize::new(400.0, 500.0),
+            tauri::LogicalSize::new(480.0, 620.0),
+        );
+        assert_eq!(clamped, tauri::LogicalPosition::new(0.0, 25.0));
     }
 }

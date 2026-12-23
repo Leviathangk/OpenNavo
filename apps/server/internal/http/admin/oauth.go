@@ -48,7 +48,10 @@ func (h *Handler) RegisterOAuth(engine *gin.Engine) {
 			c.Header("Access-Control-Allow-Origin", origin)
 			c.Header("Vary", "Origin")
 			c.Header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-			c.Header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+			c.Header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Requested-With")
+			if private {
+				c.Header("Access-Control-Allow-Credentials", "true")
+			}
 		}
 		if c.Request.Method == "OPTIONS" {
 			c.AbortWithStatus(204)
@@ -192,7 +195,12 @@ func (h *Handler) RegisterOAuth(engine *gin.Engine) {
 		c.JSON(200, gin.H{})
 	})
 	session := func(c *gin.Context) (auth.Identity, bool) {
-		id, err := h.Auth.Authenticate(c.Request.Context(), auth.Bearer(c.GetHeader("Authorization")))
+		token, fromCookie := accessTokenFromRequest(c)
+		if fromCookie && c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead && !hasAdminCSRFHeader(c) {
+			c.AbortWithStatusJSON(403, gin.H{"error": "access_denied"})
+			return auth.Identity{}, false
+		}
+		id, err := h.Auth.Authenticate(c.Request.Context(), token)
 		if err != nil {
 			c.AbortWithStatusJSON(401, gin.H{"error": "login_required"})
 			return id, false

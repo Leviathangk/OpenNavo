@@ -8051,12 +8051,12 @@ export interface components {
          * @example github_release
          * @enum {string}
          */
-        ReleaseSource: "github_release" | "sparkle" | "webpage" | "manual" | "editorial";
+        ReleaseSource: "github_release" | "release_api" | "sparkle" | "webpage" | "manual" | "editorial";
         /**
          * @example github_releases
          * @enum {string}
          */
-        ChangelogSourceType: "github_releases" | "sparkle" | "webpage" | "homebrew_commits";
+        ChangelogSourceType: "github_releases" | "release_api" | "sparkle" | "webpage" | "homebrew_commits";
         /**
          * @example home_hero
          * @enum {string}
