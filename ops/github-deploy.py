@@ -1431,6 +1431,19 @@ class Deployment:
                 web_env = service.setdefault('environment', {})
                 if web_env.get('NODE_OPTIONS') == '--max-old-space-size=448 --max-semi-space-size=8':
                     web_env['NODE_OPTIONS'] = '--max-old-space-size=640 --max-semi-space-size=16'
+                # Existing hosts may keep the pre-monitoring-network base Compose file. Carry the
+                # non-loopback internal listener and the running Prometheus addresses so cache
+                # invalidation and metrics scraping keep working without reopening /metrics.
+                web_env.setdefault('NUXT_INTERNAL_HOST', '0.0.0.0')
+                allowlist = self.prometheus_metric_allowlist()
+                entries = [item.strip() for item in str(web_env.get('NUXT_METRICS_ALLOWLIST', '')).split(',') if item.strip()]
+                for address in allowlist.split(','):
+                    if address and address not in entries:
+                        entries.append(address)
+                if entries:
+                    web_env['NUXT_METRICS_ALLOWLIST'] = ','.join(entries)
+                elif 'NUXT_METRICS_ALLOWLIST' not in web_env:
+                    web_env['NUXT_METRICS_ALLOWLIST'] = '${PROMETHEUS_IP:-172.30.83.2}'
                 service['stop_grace_period'] = '90s'
                 # Check both the internal listener and a cheap Nitro route; readiness must not flap
                 # when the API is briefly restarting during a rolling deployment.
@@ -1761,6 +1774,27 @@ class Deployment:
             time.sleep(1)
         print('WARNING: retired container drain timed out; applying the configured undrained policy.', flush=True)
         return False
+
+    def prometheus_metric_allowlist(self):
+        """Read the running Prometheus container's peer IPs for web /metrics authorization."""
+        try:
+            ids = command(['docker', 'ps', '-q', '--filter',
+                           'label=com.docker.compose.project=' + self.config['project'],
+                           '--filter', 'label=com.docker.compose.service=prometheus']).splitlines()
+            if len(ids) != 1:
+                return ''
+            containers = json.loads(command(['docker', 'inspect', ids[0]]))
+            if not isinstance(containers, list) or len(containers) != 1:
+                return ''
+            networks = (containers[0].get('NetworkSettings') or {}).get('Networks') or {}
+            addresses = []
+            for settings in networks.values():
+                address = str((settings or {}).get('IPAddress') or '').strip()
+                if address and address not in addresses:
+                    addresses.append(address)
+            return ','.join(sorted(addresses))
+        except (TypeError, ValueError, KeyError, RuntimeError):
+            return ''
 
     def update_monitoring(self, services):
         # Find the optional installed monitor by Compose labels, not a release-specific name.

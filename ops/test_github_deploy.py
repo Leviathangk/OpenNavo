@@ -78,7 +78,8 @@ class FakeCaddy:
         return ''
 
 
-def prepare_on_host(root, api_environment, include_public_mcp=False, api_proxy_alias=None, admin_static_alias=None):
+def prepare_on_host(root, api_environment, include_public_mcp=False, api_proxy_alias=None, admin_static_alias=None,
+                    web_environment=None):
     """Prepare a release on a minimal existing host and return the deployment and its candidate overlay."""
     directory = Path(root)
     # Pin host configuration so lint's isolated verification environment cannot change it.
@@ -92,6 +93,8 @@ def prepare_on_host(root, api_environment, include_public_mcp=False, api_proxy_a
     overlay = {'services': {name: {'environment': {}, 'networks': {}} for name in services.values()}}
     overlay['services'][services['api']]['environment'] = dict(api_environment)
     overlay['services'][services['web']]['volumes'] = [{'source': str(directory / 'assets'), 'target': '/app/.output/public/_nuxt'}]
+    if web_environment:
+        overlay['services'][services['web']]['environment'] = dict(web_environment)
     overlay['services'][services['admin']]['volumes'] = [
         {'source': str(directory / 'admin.caddy'), 'target': '/etc/caddy/Caddyfile'},
         {'source': str(directory / 'admin'), 'target': '/srv/admin'}]
@@ -307,6 +310,50 @@ class DeployTests(unittest.TestCase):
                 expected_web = json.loads(json.dumps(overlay['services'][services['web']]))
                 expected_web['volumes'] = [deploy.compose_volume_entry(entry) for entry in expected_web['volumes']]
                 self.assertEqual(candidate['services'][services['web']], expected_web)
+                candidate_web_env = candidate['services'][obj.services['web']]['environment']
+                self.assertEqual(candidate_web_env['NUXT_INTERNAL_HOST'], '0.0.0.0')
+                self.assertEqual(candidate_web_env['NUXT_METRICS_ALLOWLIST'], '${PROMETHEUS_IP:-172.30.83.2}')
+
+    def test_prepare_injects_web_internal_listener_and_running_prometheus_allowlist(self):
+        with tempfile.TemporaryDirectory() as root, \
+                patch.object(deploy.Deployment, 'prometheus_metric_allowlist',
+                             return_value='172.18.0.5,172.30.83.2'):
+            obj, candidate = prepare_on_host(root, {})
+            web_env = candidate['services'][obj.services['web']]['environment']
+            self.assertEqual(web_env['NUXT_INTERNAL_HOST'], '0.0.0.0')
+            self.assertEqual(web_env['NUXT_METRICS_ALLOWLIST'], '172.18.0.5,172.30.83.2')
+
+    def test_prepare_preserves_host_web_internal_settings_and_merges_prometheus_ips(self):
+        with tempfile.TemporaryDirectory() as root, \
+                patch.object(deploy.Deployment, 'prometheus_metric_allowlist', return_value='172.18.0.5'):
+            obj, candidate = prepare_on_host(root, {}, web_environment={
+                'NUXT_INTERNAL_HOST': '127.0.0.1',
+                'NUXT_METRICS_ALLOWLIST': '192.0.2.10',
+            })
+            web_env = candidate['services'][obj.services['web']]['environment']
+            self.assertEqual(web_env['NUXT_INTERNAL_HOST'], '127.0.0.1')
+            self.assertEqual(web_env['NUXT_METRICS_ALLOWLIST'], '192.0.2.10,172.18.0.5')
+
+    def test_prometheus_metric_allowlist_reads_running_container_network_ips(self):
+        obj = object.__new__(deploy.Deployment)
+        obj.config = {'project': 'fixture'}
+        inspected = {'NetworkSettings': {'Networks': {
+            'default': {'IPAddress': '172.18.0.5'},
+            'proxy': {'IPAddress': ''},
+            'monitoring': {'IPAddress': '172.30.83.2'},
+        }}}
+        def fake_command(args):
+            return 'prom-id' if args[1] == 'ps' else json.dumps([inspected])
+        with patch.object(deploy, 'command', side_effect=fake_command) as run:
+            self.assertEqual(obj.prometheus_metric_allowlist(), '172.18.0.5,172.30.83.2')
+            self.assertEqual(run.call_args_list[0].args[0][:2], ['docker', 'ps'])
+            self.assertEqual(run.call_args_list[1].args[0][:2], ['docker', 'inspect'])
+        with patch.object(deploy, 'command', side_effect=RuntimeError('docker unavailable')):
+            self.assertEqual(obj.prometheus_metric_allowlist(), '')
+        with patch.object(deploy, 'command', return_value='') as run:
+            self.assertEqual(obj.prometheus_metric_allowlist(), '')
+        with patch.object(deploy, 'command', side_effect=['prom-id', 'fixture-container']):
+            self.assertEqual(obj.prometheus_metric_allowlist(), '')
 
     def test_prepare_gives_an_old_api_service_the_usage_country_proxy_and_keeps_host_values(self):
         # A host provisioned before the setting gets the same value as a fresh install from the base compose.
