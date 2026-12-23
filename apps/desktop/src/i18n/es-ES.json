@@ -349,6 +349,7 @@
       "title": "Novedades de {version}",
       "source": {
         "github_release": "De GitHub Release",
+        "release_api": "De la API oficial de lanzamientos",
         "sparkle": "Del canal de actualización de la aplicación",
         "webpage": "De la página de actualizaciones oficial",
         "manual": "Editado manualmente",
@@ -393,6 +394,10 @@
         "github_release": {
           "title": "GitHub Releases",
           "body": "Notas de versión y fechas de publicación del proyecto en GitHub"
+        },
+        "release_api": {
+          "title": "API oficial de lanzamientos",
+          "body": "Notas de la versión y fechas publicadas por la API oficial del desarrollador"
         },
         "sparkle": {
           "title": "Canal de actualización de la aplicación",
@@ -1050,7 +1055,7 @@
       "saveAndUse": "Guardar y usar",
       "nameRequired": "Introduce un nombre.",
       "nameInvalid": "Usa un nombre de hasta 120 caracteres sin caracteres de control.",
-      "urlInvalid": "Introduce una URL HTTP o HTTPS sin credenciales ni fragmentos.",
+      "urlInvalid": "Introduce una URL HTTPS sin credenciales ni fragmentos.",
       "apiQueryInvalid": "La URL de la API no puede incluir parámetros de consulta. Introduce una URL base sin ?.",
       "addressRequired": "Introduce al menos una dirección personalizada.",
       "deleteConfirm": "¿Eliminar «{name}» de este Mac?",
@@ -3895,6 +3900,7 @@
       },
       "icloudOnlyTooltip": "En este iPhone solo existe un marcador de 0 KB en la nube. Descarga primero el original desde Fotos de iOS.",
       "zeroKbGuard": "0 KB (solo en iCloud)",
+      "loadingList": "Escaneando fotos y vídeos en el dispositivo…",
       "loadingThumb": "Cargando vista previa…",
       "loadingPreview": "Cargando foto HD / vídeo del dispositivo…",
       "previewAction": "Vista previa de {name}",
@@ -4014,6 +4020,7 @@
         "appsHeader": "Apps con Compartir archivos",
         "noSharedApps": "No hay apps con Compartir archivos en este dispositivo",
         "containerHeader": "Carpeta compartida Documents",
+        "loading": "Cargando carpeta compartida…",
         "emptyContainer": "La carpeta compartida de esta app está vacía",
         "loadFailedTitle": "No se pudo abrir la carpeta compartida"
       },

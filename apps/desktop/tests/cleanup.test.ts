@@ -1035,3 +1035,66 @@ describe('In-use accounting', () => {
     expect(inUseBytes(category([item('/c/Cache.db-wal', 64 * 1024)]))).toBe(64 * 1024);
   });
 });
+
+describe('Cleanup confirmation modal', () => {
+  it('Clicks through CleanupConfirm, locks dismissal while submitting, and runs cleanup', async () => {
+    const { pinia, router } = await context();
+    const store = await scanned();
+    const wrapper = mount(CleanupPage, {
+      global: { plugins: [pinia, router, i18n] },
+      attachTo: document.body
+    });
+    await flushPromises();
+
+    // Open CleanupConfirm from the review footer button.
+    const openButton = wrapper.findAll('button').find(button => button.text() === `清理 ${size(store.totals.bytes)}`)!;
+    expect(openButton).toBeDefined();
+    await openButton.trigger('click');
+    await flushPromises();
+
+    const confirmBtn = () => document.body.querySelector<HTMLButtonElement>('[data-cleanup-confirm]');
+    const cancelBtn = () => document.body.querySelector<HTMLButtonElement>('[data-cleanup-cancel]');
+    expect(confirmBtn()).not.toBeNull();
+    expect(cancelBtn()).not.toBeNull();
+    expect(document.activeElement).toBe(cancelBtn());
+    expect(confirmBtn()!.disabled).toBe(false);
+
+    // Hold cleanupExecute while submitting (simulating the native mcp-confirm window waiting for user input).
+    let settleFirst!: (value: Awaited<ReturnType<typeof commands.cleanupExecute>>) => void;
+    const executeSpy = vi
+      .spyOn(commands, 'cleanupExecute')
+      .mockImplementationOnce(() => new Promise(resolve => (settleFirst = resolve)));
+    confirmBtn()!.click();
+    await flushPromises();
+
+    expect(executeSpy).toHaveBeenCalledTimes(1);
+    expect(store.stage).toBe('submitting');
+    expect(confirmBtn()!.disabled).toBe(true);
+    expect(cancelBtn()!.disabled).toBe(true);
+
+    // Escape must not dismiss the modal while the native confirmation window is open.
+    document.body
+      .querySelector('.on-dialog')!
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await flushPromises();
+    expect(confirmBtn()).not.toBeNull();
+
+    // Refusing the native confirmation closes the modal cleanly and returns to review.
+    settleFirst({
+      status: 'error',
+      error: { code: 'E_CONFIRMATION_DENIED', message: 'confirmation_denied', detail: null }
+    });
+    await flushPromises();
+    expect(store.stage).toBe('review');
+    expect(confirmBtn()).toBeNull();
+
+    // Reopen and confirm all the way through actual mock execution.
+    await openButton.trigger('click');
+    await flushPromises();
+    expect(confirmBtn()!.disabled).toBe(false);
+    confirmBtn()!.click();
+    await vi.waitFor(() => expect(store.stage).toBe('done'), { timeout: 5000 });
+    expect(executeSpy).toHaveBeenCalledTimes(2);
+    wrapper.unmount();
+  });
+});

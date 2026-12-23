@@ -2786,7 +2786,7 @@ def desktop_api_endpoint(config):
     return address, port, token
 
 
-def desktop_api_request(url, token=None, body=None):
+def desktop_api_request(url, token=None, body=None, timeout=30):
     """Call the production api directly from the host, bypassing the public edge.
 
     Runners are challenged by Bot Fight Mode before they reach api.opennavo.com;
@@ -2806,7 +2806,7 @@ def desktop_api_request(url, token=None, body=None):
     # The receiver may inherit proxy variables; the compose network must be direct.
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with opener.open(request, timeout=30) as response:
+        with opener.open(request, timeout=timeout) as response:
             return json.loads(response.read(DESKTOP_REGISTRATION_LIMIT))
     except urllib.error.HTTPError as error:
         raise RuntimeError(f'desktop API request failed: HTTP {error.code}')
@@ -2837,11 +2837,18 @@ def register_desktop(config, payload):
     targets = {item.get('target') for item in artifacts if isinstance(item, dict)}
     if targets != set(DESKTOP_TARGETS):
         raise ValueError('desktop registration targets are invalid')
-    address, port, token = desktop_api_endpoint(config)
+    supplied_token = payload.get('ci_token')
+    if supplied_token is not None:
+        if (not isinstance(supplied_token, str) or not supplied_token
+                or len(supplied_token) > 16384
+                or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7f for ch in supplied_token)):
+            raise ValueError('invalid desktop CI token')
+    address, port, container_token = desktop_api_endpoint(config)
+    token = supplied_token or container_token
     if not token:
         raise RuntimeError('desktop API has no CI release token')
     result = desktop_api_request(f'http://{address}:{port}/admin-api/desktop-releases',
-                                 token=token, body=body)
+                                 token=token, body=body, timeout=180)
     if result.get('code') != '0000':
         raise RuntimeError('desktop registration failed: ' + str(result.get('code')))
     print('registered desktop ' + version + ' #' + str((result.get('data') or {}).get('id')), flush=True)

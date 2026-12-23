@@ -369,6 +369,14 @@ pub fn raise_open_file_limit() {
     }
 }
 
+const WINDOW_STATE_DENYLIST: &[&str] = &[
+    tray::LABEL,
+    monitor::POPOVER_LABEL,
+    firewall::ALERT_LABEL,
+    confirmation::MCP_CONFIRM_LABEL,
+    guide::LABEL,
+];
+
 fn cancel_webview_confirmations<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     if let Some(service) = app.try_state::<std::sync::Arc<confirmation::ConfirmationService>>() {
         service.cancel_active();
@@ -416,7 +424,7 @@ pub fn run() {
         .plugin(
             tauri_plugin_window_state::Builder::new()
                 .with_state_flags(lifecycle::window_state_flags(hidden))
-                .with_denylist(&[tray::LABEL, monitor::POPOVER_LABEL, firewall::ALERT_LABEL])
+                .with_denylist(WINDOW_STATE_DENYLIST)
                 .build(),
         )
         .plugin(tauri_plugin_store::Builder::new().build())
@@ -739,4 +747,21 @@ fn native_main_permission_manifest_includes_deeplink_confirmation() {
         .find(|entry| entry.contains("identifier = \"native-main\""))
         .expect("native-main permission");
     assert!(main.contains("\"deeplink_install_confirm\""));
+}
+
+#[cfg(test)]
+#[test]
+fn transient_auxiliary_windows_are_excluded_from_window_state_persistence() {
+    for label in [
+        tray::LABEL,
+        monitor::POPOVER_LABEL,
+        firewall::ALERT_LABEL,
+        confirmation::MCP_CONFIRM_LABEL,
+        guide::LABEL,
+    ] {
+        assert!(
+            WINDOW_STATE_DENYLIST.contains(&label),
+            "{label} must not have stale size or position restored by window-state"
+        );
+    }
 }

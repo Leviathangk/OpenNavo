@@ -149,10 +149,57 @@ pub fn load(path: &Path) -> Result<Settings, AppError> {
     load_with_locale(path, system_locale())
 }
 
+/// Strip legacy non-HTTPS mirror entries saved before HTTPS enforcement so upgrading users still
+/// boot cleanly instead of failing settings deserialization/validation.
+fn sanitize_legacy_insecure_mirrors(settings: &mut Settings) {
+    let custom_https_ok = |item: &crate::model::MirrorInput| {
+        [
+            Some(&item.probe_url),
+            item.api_domain.as_ref(),
+            item.bottle_domain.as_ref(),
+            item.brew_git_remote.as_ref(),
+            item.core_git_remote.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .all(|url| crate::mirror::validate_url(url).is_ok())
+    };
+    let before = settings.custom_mirrors.len();
+    settings.custom_mirrors.retain(custom_https_ok);
+    if settings.custom_mirrors.len() != before {
+        log::warn!(
+            "Dropped {} legacy non-HTTPS custom mirror(s) while loading settings",
+            before - settings.custom_mirrors.len()
+        );
+    }
+    let active_missing_custom = settings.mirror.key.starts_with("custom-")
+        && !settings
+            .custom_mirrors
+            .iter()
+            .any(|item| item.key == settings.mirror.key);
+    let active_non_https = settings.mirror.key != "official"
+        && [
+            &settings.mirror.api_domain,
+            &settings.mirror.bottle_domain,
+            &settings.mirror.brew_git_remote,
+            &settings.mirror.core_git_remote,
+        ]
+        .into_iter()
+        .flatten()
+        .any(|url| crate::mirror::validate_url(url).is_err());
+    if active_missing_custom || active_non_https {
+        log::warn!(
+            "Resetting legacy non-HTTPS active mirror '{}' to official",
+            settings.mirror.key
+        );
+        settings.mirror = crate::model::MirrorChoice::default();
+    }
+}
+
 /// `load` with the Mac's language passed in. Only Simplified Chinese Macs see Welcome (it offers the mirrors), so any
 /// other language counts onboarding as completed, for new and half-finished setups alike, before the window first shows.
 pub fn load_with_locale(path: &Path, locale: crate::model::Locale) -> Result<Settings, AppError> {
-    let settings = if path.is_file() {
+    let mut settings = if path.is_file() {
         if std::fs::metadata(path)?.len() > 64 * 1024 {
             return Err(AppError::new("E_INVALID_ARG", "settings_size"));
         }
@@ -163,6 +210,7 @@ pub fn load_with_locale(path: &Path, locale: crate::model::Locale) -> Result<Set
             ..Settings::default()
         }
     };
+    sanitize_legacy_insecure_mirrors(&mut settings);
     let mut settings = resolve(validate(settings)?, locale);
     if locale != crate::model::Locale::ZhCn {
         settings.onboarding_completed = true;
@@ -449,5 +497,42 @@ mod tests {
                 "color.surface.base.{key} is {token}; update the main window background to match"
             );
         }
+    }
+
+    #[test]
+    fn legacy_http_mirrors_migrate_safely_to_official_on_load() {
+        let dir = std::env::temp_dir().join(format!("legacy-http-mirror-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        std::fs::write(
+            &path,
+            r#"{
+              "mirror": {
+                "key": "custom-http",
+                "apiDomain": "http://insecure.example/api"
+              },
+              "customMirrors": [
+                {
+                  "key": "custom-http",
+                  "name": "Insecure HTTP",
+                  "probeUrl": "http://insecure.example/api/cask.jws.json",
+                  "apiDomain": "http://insecure.example/api"
+                },
+                {
+                  "key": "custom-https",
+                  "name": "Secure HTTPS",
+                  "probeUrl": "https://secure.example/api/cask.jws.json",
+                  "apiDomain": "https://secure.example/api"
+                }
+              ]
+            }"#,
+        )
+        .unwrap();
+        let loaded = super::load_with_locale(&path, crate::model::Locale::ZhCn).unwrap();
+        assert_eq!(loaded.mirror.key, "official");
+        assert!(loaded.mirror.api_domain.is_none());
+        assert_eq!(loaded.custom_mirrors.len(), 1);
+        assert_eq!(loaded.custom_mirrors[0].key, "custom-https");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

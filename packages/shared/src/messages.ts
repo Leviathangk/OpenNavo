@@ -170,6 +170,7 @@ const zhCN = {
       webpage: '官网更新页',
       sparkle: 'Sparkle 更新源',
       github_release: 'GitHub Release',
+      release_api: '官方发布接口',
       manual: '人工整理',
       editorial: 'OpenNavo 编辑',
       homebrew: 'Homebrew 收录'
@@ -353,6 +354,7 @@ const enUS: SharedMessages = {
       webpage: 'Release notes page',
       sparkle: 'Sparkle feed',
       github_release: 'GitHub Release',
+      release_api: 'Official release API',
       manual: 'Curated',
       editorial: 'OpenNavo editorial',
       homebrew: 'Added to Homebrew'

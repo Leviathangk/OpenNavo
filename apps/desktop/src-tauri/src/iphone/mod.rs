@@ -25,10 +25,11 @@ use rusqlite::params;
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
     fs,
+    hash::Hash,
     io::Read,
     net::TcpListener as StdTcpListener,
     path::{Component, Path, PathBuf},
-    sync::{Arc, Mutex, RwLock},
+    sync::{Arc, Condvar, Mutex, RwLock},
     time::{Duration, Instant},
 };
 
@@ -37,6 +38,11 @@ const MAX_BATTERY_HISTORY_PER_DEVICE: i64 = 500;
 const MAX_IPA_META_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_FORWARD_CONCURRENT_CONNS: usize = 64;
 const DEVICE_FACTS_CACHE_TTL: Duration = Duration::from_secs(10);
+const APPS_CACHE_TTL: Duration = Duration::from_secs(10);
+const DCIM_CACHE_TTL: Duration = Duration::from_secs(15);
+const MAX_NATIVE_EXPORT_FILE_BYTES: u64 = 64 * 1024 * 1024 * 1024;
+const MAX_CRASH_LOG_WALK_DEPTH: usize = 8;
+const MAX_CRASH_LOG_ENTRIES: usize = 5_000;
 const MAX_PHOTO_THUMB_BATCH: usize = 24;
 const MAX_USB_IMAGE_THUMB_SOURCE_BYTES: u64 = 25 * 1024 * 1024;
 const MAX_USB_VIDEO_THUMB_SOURCE_BYTES: u64 = 16 * 1024 * 1024;
@@ -102,6 +108,151 @@ impl Drop for BackupInFlightGuard<'_> {
     }
 }
 
+struct InFlightSlot<V> {
+    state: Mutex<Option<Result<V, AppError>>>,
+    ready: Condvar,
+}
+
+/// Coalesces concurrent identical device operations (e.g. overlapping `/DCIM` scans, parallel
+/// `ideviceinstaller` app listings, or duplicate device probes) so only one leader talks to USB
+/// while concurrent callers wait for and share its result.
+struct SingleFlight<K, V> {
+    inflight: Mutex<HashMap<K, Arc<InFlightSlot<V>>>>,
+}
+
+impl<K, V> Default for SingleFlight<K, V> {
+    fn default() -> Self {
+        Self {
+            inflight: Mutex::new(HashMap::new()),
+        }
+    }
+}
+
+struct SingleFlightLeaderGuard<'a, K: Eq + Hash + Clone, V> {
+    inflight: &'a Mutex<HashMap<K, Arc<InFlightSlot<V>>>>,
+    key: K,
+    slot: Arc<InFlightSlot<V>>,
+    completed: bool,
+}
+
+impl<K: Eq + Hash + Clone, V> Drop for SingleFlightLeaderGuard<'_, K, V> {
+    fn drop(&mut self) {
+        if self.completed {
+            return;
+        }
+        if let Ok(mut map) = self.inflight.lock() {
+            map.remove(&self.key);
+        }
+        if let Ok(mut state) = self.slot.state.lock() {
+            *state = Some(Err(AppError::new("E_UNKNOWN", "inflight_aborted")));
+            self.slot.ready.notify_all();
+        }
+    }
+}
+
+impl<K: Eq + Hash + Clone, V: Clone> SingleFlight<K, V> {
+    fn run(&self, key: K, f: impl FnOnce() -> Result<V, AppError>) -> Result<V, AppError> {
+        let existing = {
+            let mut map = self
+                .inflight
+                .lock()
+                .map_err(|_| AppError::new("E_UNKNOWN", "singleflight_lock_poisoned"))?;
+            if let Some(slot) = map.get(&key) {
+                Ok(Arc::clone(slot))
+            } else {
+                let slot = Arc::new(InFlightSlot {
+                    state: Mutex::new(None),
+                    ready: Condvar::new(),
+                });
+                map.insert(key.clone(), Arc::clone(&slot));
+                Err(slot)
+            }
+        };
+
+        match existing {
+            Ok(slot) => {
+                let mut guard = slot
+                    .state
+                    .lock()
+                    .map_err(|_| AppError::new("E_UNKNOWN", "singleflight_slot_poisoned"))?;
+                loop {
+                    if let Some(res) = guard.as_ref() {
+                        return res.clone();
+                    }
+                    guard = slot
+                        .ready
+                        .wait(guard)
+                        .map_err(|_| AppError::new("E_UNKNOWN", "singleflight_wait_poisoned"))?;
+                }
+            }
+            Err(slot) => {
+                let mut leader = SingleFlightLeaderGuard {
+                    inflight: &self.inflight,
+                    key: key.clone(),
+                    slot: Arc::clone(&slot),
+                    completed: false,
+                };
+                let res = f();
+                if let Ok(mut map) = self.inflight.lock() {
+                    map.remove(&key);
+                }
+                if let Ok(mut state) = slot.state.lock() {
+                    *state = Some(res.clone());
+                    slot.ready.notify_all();
+                }
+                leader.completed = true;
+                res
+            }
+        }
+    }
+}
+
+/// Ensures an `IphoneProgress` operation always terminates with `done: true` even on early return.
+struct ProgressGuard<'a> {
+    service: &'a Service,
+    op: &'static str,
+    protocol_cmd: &'static str,
+    finished: bool,
+}
+
+impl<'a> ProgressGuard<'a> {
+    fn new(service: &'a Service, op: &'static str, protocol_cmd: &'static str) -> Self {
+        Self {
+            service,
+            op,
+            protocol_cmd,
+            finished: false,
+        }
+    }
+
+    fn finish_ok(&mut self, detail: impl Into<String>) {
+        self.finished = true;
+        self.service
+            .emit_progress(self.op, "done", Some(100), detail, self.protocol_cmd, true);
+    }
+
+    fn finish_err(&mut self, err: &AppError) {
+        self.finished = true;
+        self.service.emit_progress(
+            self.op,
+            "failed",
+            None,
+            err.message.clone(),
+            self.protocol_cmd,
+            true,
+        );
+    }
+}
+
+impl Drop for ProgressGuard<'_> {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.service
+                .emit_progress(self.op, "failed", None, "aborted", self.protocol_cmd, true);
+        }
+    }
+}
+
 pub struct Service {
     db: Database,
     settings: Arc<RwLock<Settings>>,
@@ -120,6 +271,15 @@ pub struct Service {
     /// `cleanup_scan` reuse facts without spawning duplicate subprocess bursts, while never letting
     /// a Wi-Fi probe shadow USB-only Lockdown TLS / MCInstall probes.
     facts_cache: Mutex<HashMap<(String, bool), (Instant, ProbedDeviceFacts)>>,
+    facts_inflight: SingleFlight<(String, bool), ProbedDeviceFacts>,
+    /// Short-TTL per-UDID cache + single-flight for raw installed-app listings so parallel
+    /// `list_apps` and `cleanup_scan` share one `ideviceinstaller` call.
+    apps_cache: Mutex<HashMap<String, (Instant, Vec<IphoneAppItem>)>>,
+    apps_inflight: SingleFlight<String, Vec<IphoneAppItem>>,
+    /// Short-TTL per-UDID cache + single-flight for raw `/DCIM` media metadata so switching between
+    /// Cleanup and Photos (or clicking Refresh repeatedly) never spawns overlapping USB scans.
+    dcim_cache: Mutex<HashMap<String, (Instant, Vec<photos::PhotoExportSource>)>>,
+    dcim_inflight: SingleFlight<String, Vec<photos::PhotoExportSource>>,
 }
 
 impl Service {
@@ -139,6 +299,11 @@ impl Service {
             forwards_op_lock: Mutex::new(()),
             active_backups: Mutex::new(HashSet::new()),
             facts_cache: Mutex::new(HashMap::new()),
+            facts_inflight: SingleFlight::default(),
+            apps_cache: Mutex::new(HashMap::new()),
+            apps_inflight: SingleFlight::default(),
+            dcim_cache: Mutex::new(HashMap::new()),
+            dcim_inflight: SingleFlight::default(),
         })
     }
 
@@ -288,6 +453,14 @@ impl Service {
         fallback
     }
 
+    /// Returns `true` only when `/var/run/usbmuxd` answered `ListDevices` cleanly AND `udid` is
+    /// absent on both USB and Wi-Fi. Prevents spawning CLI helpers like `afcclient` (which can
+    /// block until their transfer timeout when given a disconnected UDID).
+    fn is_definitely_disconnected(&self, udid: &str) -> bool {
+        usbmux::list_usbmux_devices()
+            .is_ok_and(|devs| !devs.iter().any(|d| d.serial_number == udid))
+    }
+
     fn populate_app_icons(&self, udid: &str, apps: &mut [IphoneAppItem]) {
         if apps.is_empty() {
             return;
@@ -355,11 +528,22 @@ impl Service {
                 return cached.clone();
             }
         }
-        let fresh = probe_device_facts(udid, device_id, network);
-        if let Ok(mut cache) = self.facts_cache.lock() {
-            cache.insert(key, (Instant::now(), fresh.clone()));
-        }
-        fresh
+        self.facts_inflight
+            .run(key.clone(), || {
+                // Re-check cache after winning leader slot in case another thread just populated it.
+                if let Ok(cache) = self.facts_cache.lock()
+                    && let Some((ts, cached)) = cache.get(&key)
+                    && ts.elapsed() < DEVICE_FACTS_CACHE_TTL
+                {
+                    return Ok(cached.clone());
+                }
+                let fresh = probe_device_facts(udid, device_id, network);
+                if let Ok(mut cache) = self.facts_cache.lock() {
+                    cache.insert(key.clone(), (Instant::now(), fresh.clone()));
+                }
+                Ok(fresh)
+            })
+            .unwrap_or_default()
     }
 
     #[allow(dead_code)]
@@ -367,6 +551,27 @@ impl Service {
         if let Ok(mut cache) = self.facts_cache.lock() {
             cache.remove(&(udid.to_owned(), false));
             cache.remove(&(udid.to_owned(), true));
+        }
+    }
+
+    fn invalidate_apps_cache(&self, udid: &str) {
+        if let Ok(mut cache) = self.apps_cache.lock() {
+            cache.remove(udid);
+        }
+    }
+
+    fn invalidate_dcim_cache(&self, udid: &str) {
+        if let Ok(mut cache) = self.dcim_cache.lock() {
+            cache.remove(udid);
+        }
+    }
+
+    fn clear_refreshable_caches(&self) {
+        if let Ok(mut cache) = self.apps_cache.lock() {
+            cache.clear();
+        }
+        if let Ok(mut cache) = self.dcim_cache.lock() {
+            cache.clear();
         }
     }
 
@@ -455,6 +660,8 @@ impl Service {
 
     /// List currently attached USB / Wi-Fi devices from `/var/run/usbmuxd`.
     pub fn list_devices(&self) -> Result<Vec<IphoneDeviceSummary>, AppError> {
+        // An explicit device refresh clears short-TTL app/DCIM caches so subsequent tab loads read fresh state.
+        self.clear_refreshable_caches();
         Ok(self
             .list_devices_with_facts()?
             .into_iter()
@@ -916,12 +1123,14 @@ impl Service {
         usbmux::validate_udid(udid)?;
         let network = self.device_uses_network(udid);
         let recovery_dir = self.resolved_recovery_dir().display().to_string();
-        let apps = self.list_apps(udid).unwrap_or_default();
+        // Share the cached/single-flight raw app list (skipping SpringBoard icon fetches that
+        // cleanup never needs) so initial device load does not invoke `ideviceinstaller` twice.
+        let apps = self.list_apps_raw(udid).unwrap_or_default();
         let probed = self.probed_device_facts(udid, self.usb_device_id(udid), network);
-        // Only copy/probe crash logs & enumerate DCIM media when `deep == true` (entering Cleanup tab
-        // or explicit rescan); background startup/device-load shallow scans NEVER copy over USB.
+        // Only probe crash logs & enumerate DCIM media when `deep == true` (entering Cleanup tab
+        // or explicit rescan); background startup/device-load shallow scans NEVER touch USB AFC.
         let (crash_items, logs_unavailable_reason) = if deep {
-            probe_crash_log_items(udid, network)
+            self.probe_crash_log_items(udid, network)
         } else {
             (Vec::new(), Some("crash_logs_not_scanned".into()))
         };
@@ -949,6 +1158,37 @@ impl Service {
         ))
     }
 
+    fn probe_crash_log_items(
+        &self,
+        udid: &str,
+        network: bool,
+    ) -> (Vec<IphoneCleanupItem>, Option<String>) {
+        // Prefer read-only metadata walk over persistent native `com.apple.crashreportcopymobile`
+        // AFC (zero file bytes copied over USB just to measure sizes).
+        if let Some(device_id) = self.any_device_id(udid)
+            && let Some(mut session) = usbmux::LockdownTlsSession::connect(device_id, udid)
+            && let Some(mut afc) = session.connect_crash_reports(Duration::from_secs(6))
+        {
+            match walk_crash_logs_on_afc(&mut afc) {
+                Ok(items) => return (items, None),
+                Err(err) => {
+                    self.push_syslog(
+                        "afc",
+                        IphoneLogLevel::Warn,
+                        format!(
+                            "native crashreportcopymobile scan failed ({}), falling back to idevicecrashreport",
+                            err.message
+                        ),
+                    );
+                }
+            }
+        }
+        if self.is_definitely_disconnected(udid) {
+            return (Vec::new(), Some("iphone_device_not_found".into()));
+        }
+        probe_crash_log_items_cli(udid, network)
+    }
+
     fn probe_cleanup_media_items(
         &self,
         udid: &str,
@@ -957,31 +1197,12 @@ impl Service {
         let photo_root = self.resolved_photo_dir();
         let archived_records = photos::load_archived_records(&self.db, udid).unwrap_or_default();
         let canon_root = photos::canonical_archive_root(&photo_root);
-        let sources_res = if !network && usbmux::find_safe_tool("ifuse").is_some() {
-            match MountedAfcDir::mount_media(udid) {
-                Ok(mounted) => scan_dcim_dir(
-                    &mounted.path().join("DCIM"),
-                    &archived_records,
-                    canon_root.as_deref(),
-                ),
-                Err(err) => {
-                    if usbmux::find_safe_tool("afcclient").is_some() {
-                        list_dcim_via_afcclient(
-                            udid,
-                            network,
-                            &archived_records,
-                            canon_root.as_deref(),
-                        )
-                    } else {
-                        Err(err)
-                    }
-                }
-            }
-        } else if usbmux::find_safe_tool("afcclient").is_some() {
-            list_dcim_via_afcclient(udid, network, &archived_records, canon_root.as_deref())
-        } else {
-            return (Vec::new(), Some("tool_missing:afcclient_or_ifuse".into()));
-        };
+        let sources_res = self
+            .enumerate_dcim_sources_cached(udid, network, "cleanup_scan")
+            .map(|mut sources| {
+                apply_archive_flags(&mut sources, &archived_records, canon_root.as_deref());
+                sources
+            });
 
         match sources_res {
             Ok(sources) => {
@@ -1013,6 +1234,155 @@ impl Service {
         }
     }
 
+    /// Enumerate `/DCIM` media metadata with single-flight deduplication and a short-TTL raw cache.
+    /// Prefers a single persistent native `com.apple.afc` connection (zero subprocesses), falling
+    /// back to `ifuse` and then `afcclient` only when native pairing/AFC is unavailable.
+    fn enumerate_dcim_sources_cached(
+        &self,
+        udid: &str,
+        network: bool,
+        op: &'static str,
+    ) -> Result<Vec<photos::PhotoExportSource>, AppError> {
+        if let Ok(cache) = self.dcim_cache.lock()
+            && let Some((ts, cached)) = cache.get(udid)
+            && ts.elapsed() < DCIM_CACHE_TTL
+        {
+            return Ok(cached.clone());
+        }
+        self.dcim_inflight.run(udid.to_owned(), || {
+            if let Ok(cache) = self.dcim_cache.lock()
+                && let Some((ts, cached)) = cache.get(udid)
+                && ts.elapsed() < DCIM_CACHE_TTL
+            {
+                return Ok(cached.clone());
+            }
+            let sources = self.enumerate_dcim_sources_uncached(udid, network, op)?;
+            if let Ok(mut cache) = self.dcim_cache.lock() {
+                cache.insert(udid.to_owned(), (Instant::now(), sources.clone()));
+            }
+            Ok(sources)
+        })
+    }
+
+    fn enumerate_dcim_sources_uncached(
+        &self,
+        udid: &str,
+        network: bool,
+        op: &'static str,
+    ) -> Result<Vec<photos::PhotoExportSource>, AppError> {
+        let empty_records: HashMap<String, photos::ArchivedPhotoRecord> = HashMap::new();
+        let mut progress = ProgressGuard::new(self, op, "com.apple.afc /DCIM");
+
+        let mut native_err: Option<AppError> = None;
+        if let Some(device_id) = self.any_device_id(udid)
+            && let Some(mut session) = usbmux::LockdownTlsSession::connect(device_id, udid)
+            && let Some(stream) = session.connect_service("com.apple.afc", Duration::from_secs(10))
+        {
+            let mut afc = usbmux::AfcClient::new(stream);
+            match enumerate_dcim_on_afc(&mut afc, |done_b, total_b, count, path| {
+                let pct = if total_b == 0 {
+                    95
+                } else {
+                    ((done_b * 100) / total_b).min(99) as u8
+                };
+                self.emit_progress(
+                    op,
+                    "scan",
+                    Some(pct),
+                    format!("Scanning {path} ({done_b}/{total_b}, {count} items)"),
+                    "com.apple.afc /DCIM",
+                    false,
+                );
+            }) {
+                Ok(scanned) => {
+                    progress.finish_ok(format!("{} items", scanned.len()));
+                    return Ok(scanned);
+                }
+                Err(err) => {
+                    self.push_syslog(
+                        "afc",
+                        IphoneLogLevel::Warn,
+                        format!(
+                            "native AFC /DCIM scan failed ({}), falling back if available",
+                            err.message
+                        ),
+                    );
+                    native_err = Some(err);
+                }
+            }
+        }
+
+        let mut ifuse_err: Option<AppError> = None;
+        let has_ifuse = !network && usbmux::find_safe_tool("ifuse").is_some();
+        let has_afcclient = usbmux::find_safe_tool("afcclient").is_some();
+        if (has_ifuse || has_afcclient) && self.is_definitely_disconnected(udid) {
+            let err = AppError::new("E_NOT_FOUND", "iphone_device_not_found");
+            progress.finish_err(&err);
+            return Err(err);
+        }
+        if has_ifuse {
+            self.emit_progress(op, "scan", None, "Mounting /DCIM via ifuse", "ifuse", false);
+            match MountedAfcDir::mount_media(udid).and_then(|mounted| {
+                scan_dcim_dir(&mounted.path().join("DCIM"), &empty_records, None)
+            }) {
+                Ok(scanned) => {
+                    progress.finish_ok(format!("{} items", scanned.len()));
+                    return Ok(scanned);
+                }
+                Err(err) => {
+                    self.push_syslog(
+                        "ifuse",
+                        IphoneLogLevel::Warn,
+                        format!(
+                            "list_photos via ifuse failed ({}), falling back to afcclient if available",
+                            err.message
+                        ),
+                    );
+                    ifuse_err = Some(err);
+                }
+            }
+        }
+
+        if usbmux::find_safe_tool("afcclient").is_some() {
+            match list_dcim_via_afcclient_with_progress(
+                udid,
+                network,
+                &empty_records,
+                None,
+                |done_b, total_b, count, path| {
+                    let pct = if total_b == 0 {
+                        95
+                    } else {
+                        ((done_b * 100) / total_b).min(99) as u8
+                    };
+                    self.emit_progress(
+                        op,
+                        "scan",
+                        Some(pct),
+                        format!("Scanning {path} ({done_b}/{total_b}, {count} items)"),
+                        "afcclient info /DCIM",
+                        false,
+                    );
+                },
+            ) {
+                Ok(scanned) => {
+                    progress.finish_ok(format!("{} items", scanned.len()));
+                    return Ok(scanned);
+                }
+                Err(err) => {
+                    progress.finish_err(&err);
+                    return Err(err);
+                }
+            }
+        }
+
+        let err = ifuse_err
+            .or(native_err)
+            .unwrap_or_else(|| AppError::new("E_NOT_FOUND", "tool_missing:afcclient_or_ifuse"));
+        progress.finish_err(&err);
+        Err(err)
+    }
+
     pub fn execute_cleanup(
         &self,
         udid: &str,
@@ -1035,23 +1405,69 @@ impl Service {
                     let logs_dir = recovery_dir.join("crash-logs");
                     fs::create_dir_all(&logs_dir)?;
                     let before = dir_files_bytes(&logs_dir);
-                    let logs_str = logs_dir.display().to_string();
-                    // Copy crash logs to Mac (`-k` keeps device unmodified) and count copied bytes
-                    // strictly under `archived_bytes` rather than claiming device space freed.
                     let network = self.device_uses_network(udid);
-                    let crash_args = usbmux::device_helper_args(udid, network, &["-k", &logs_str]);
-                    match usbmux::run_helper_arg_array_with_timeout(
-                        "idevicecrashreport",
-                        &crash_args,
-                        usbmux::HELPER_TIMEOUT_TRANSFER,
-                    ) {
-                        Ok(_) => {
-                            let after = dir_files_bytes(&logs_dir);
-                            archived_bytes =
-                                archived_bytes.saturating_add(after.saturating_sub(before));
-                            cleared_ids.push(id.clone());
+                    // Copy crash logs to Mac without modifying the device and count copied bytes
+                    // strictly under `archived_bytes` rather than claiming device space freed.
+                    // Prefer persistent native `com.apple.crashreportcopymobile` AFC (matching
+                    // `probe_crash_log_items` so archiving works even without `idevicecrashreport`),
+                    // falling back to `idevicecrashreport -k` when native AFC is unavailable.
+                    let mut native_attempted = false;
+                    let mut native_err: Option<AppError> = None;
+                    if let Some(device_id) = self.any_device_id(udid)
+                        && let Some(mut session) =
+                            usbmux::LockdownTlsSession::connect(device_id, udid)
+                        && let Some(mut afc) =
+                            session.connect_crash_reports(Duration::from_secs(10))
+                    {
+                        native_attempted = true;
+                        match archive_crash_logs_on_afc(&mut afc, &logs_dir) {
+                            Ok(_) => {
+                                let after = dir_files_bytes(&logs_dir);
+                                archived_bytes =
+                                    archived_bytes.saturating_add(after.saturating_sub(before));
+                                cleared_ids.push(id.clone());
+                            }
+                            Err(err) => {
+                                self.push_syslog(
+                                    "afc",
+                                    IphoneLogLevel::Warn,
+                                    format!(
+                                        "native crashreportcopymobile archive failed ({}), falling back to idevicecrashreport",
+                                        err.message
+                                    ),
+                                );
+                                native_err = Some(err);
+                            }
                         }
-                        Err(err) => errors.push(err.message),
+                    }
+
+                    if !native_attempted || native_err.is_some() {
+                        if usbmux::find_safe_tool("idevicecrashreport").is_some() {
+                            if self.is_definitely_disconnected(udid) {
+                                errors.push("iphone_device_not_found".into());
+                            } else {
+                                let logs_str = logs_dir.display().to_string();
+                                let crash_args =
+                                    usbmux::device_helper_args(udid, network, &["-k", &logs_str]);
+                                match usbmux::run_helper_arg_array_with_timeout(
+                                    "idevicecrashreport",
+                                    &crash_args,
+                                    usbmux::HELPER_TIMEOUT_TRANSFER,
+                                ) {
+                                    Ok(_) => {
+                                        let after = dir_files_bytes(&logs_dir);
+                                        archived_bytes = archived_bytes
+                                            .saturating_add(after.saturating_sub(before));
+                                        cleared_ids.push(id.clone());
+                                    }
+                                    Err(err) => errors.push(err.message),
+                                }
+                            }
+                        } else if let Some(err) = native_err {
+                            errors.push(err.message);
+                        } else {
+                            errors.push("tool_missing:idevicecrashreport".into());
+                        }
                     }
                 }
                 "sandbox" => {
@@ -1098,6 +1514,7 @@ impl Service {
             }
         }
 
+        self.invalidate_dcim_cache(udid);
         Ok(IphoneCleanupResult {
             released_bytes,
             archived_bytes,
@@ -1117,42 +1534,17 @@ impl Service {
         let canon_root = photos::canonical_archive_root(&photo_root);
         let dest_dir = photo_root.display().to_string();
 
-        let mut ifuse_err: Option<AppError> = None;
-        if !network && usbmux::find_safe_tool("ifuse").is_some() {
-            match MountedAfcDir::mount_media(udid).and_then(|mounted| {
-                scan_dcim_dir(
-                    &mounted.path().join("DCIM"),
-                    &archived_records,
-                    canon_root.as_deref(),
-                )
-            }) {
-                Ok(scanned) => {
-                    let items: Vec<IphonePhotoItem> = scanned.into_iter().map(|s| s.item).collect();
-                    return Ok(summarize_photo_items(dest_dir, items));
-                }
-                Err(err) => {
-                    self.push_syslog(
-                        "ifuse",
-                        IphoneLogLevel::Warn,
-                        format!(
-                            "list_photos via ifuse failed ({}), falling back to afcclient if available",
-                            err.message
-                        ),
-                    );
-                    ifuse_err = Some(err);
-                }
-            }
-        }
-        if usbmux::find_safe_tool("afcclient").is_some() {
-            let scanned =
-                list_dcim_via_afcclient(udid, network, &archived_records, canon_root.as_deref())?;
-            let items: Vec<IphonePhotoItem> = scanned.into_iter().map(|s| s.item).collect();
-            return Ok(summarize_photo_items(dest_dir, items));
-        }
+        let mut scanned = self.enumerate_dcim_sources_cached(udid, network, "photos_list")?;
+        apply_archive_flags(&mut scanned, &archived_records, canon_root.as_deref());
+        let items: Vec<IphonePhotoItem> = scanned.into_iter().map(|s| s.item).collect();
+        Ok(summarize_photo_items(dest_dir, items))
+    }
 
-        // Never masquerade missing helpers or AFC errors as an empty 0-photo library!
-        Err(ifuse_err
-            .unwrap_or_else(|| AppError::new("E_NOT_FOUND", "tool_missing:afcclient_or_ifuse")))
+    fn connect_native_afc(&self, udid: &str, timeout: Duration) -> Option<usbmux::AfcClient> {
+        let device_id = self.any_device_id(udid)?;
+        let mut session = usbmux::LockdownTlsSession::connect(device_id, udid)?;
+        let stream = session.connect_service("com.apple.afc", timeout)?;
+        Some(usbmux::AfcClient::new(stream))
     }
 
     pub fn export_photos(
@@ -1172,8 +1564,125 @@ impl Service {
         let archived_records = photos::load_archived_records(&self.db, udid)?;
         let wanted: HashSet<&str> = photo_ids.iter().map(String::as_str).collect();
 
+        // Tier 1 (Preferred): single persistent native `com.apple.afc` connection for BOTH
+        // enumeration and streaming file transfers (zero subprocess spawns).
+        if let Some(mut afc) = self.connect_native_afc(udid, Duration::from_secs(30)) {
+            let mut session =
+                photos::PhotoArchiveSession::new(&self.db, udid, &target, mode, None)?;
+            let mut scanned = self.enumerate_dcim_sources_cached(udid, network, "photos_export")?;
+            apply_archive_flags(&mut scanned, &archived_records, Some(session.canon_root()));
+            let batch_stage =
+                PrivateTempDir::create_in(session.canon_root(), ".opennavo-afc-stage-")?;
+            let selected: Vec<photos::PhotoExportSource> = scanned
+                .into_iter()
+                .filter(|src| {
+                    wanted.is_empty()
+                        || wanted.contains(src.item.id.as_str())
+                        || wanted.contains(src.item.remote_path.as_str())
+                })
+                .collect();
+            let total = selected.len();
+            let mut progress = ProgressGuard::new(self, "photos_export", "com.apple.afc get");
+
+            for (idx, mut src) in selected.into_iter().enumerate() {
+                if total > 0 && (idx == 0 || (idx + 1) % 5 == 0 || idx + 1 == total) {
+                    let pct = (((idx + 1) * 100) / total).min(99) as u8;
+                    self.emit_progress(
+                        "photos_export",
+                        "export",
+                        Some(pct),
+                        format!("{} ({}/{total})", src.item.filename, idx + 1),
+                        "com.apple.afc get",
+                        false,
+                    );
+                }
+                if src.info_error.is_some()
+                    || src.item.icloud_only
+                    || src.item.size_bytes == 0
+                    || (mode == IphonePhotoExportMode::KeepOriginals
+                        && src.companions.iter().any(|c| c.info_error.is_some()))
+                {
+                    session.archive_group(&src);
+                    continue;
+                }
+                if wanted.is_empty() && session.is_group_already_archived(&src) {
+                    session.record_skipped_existing();
+                    continue;
+                }
+                if !afc.is_alive() {
+                    if let Some(reconnected) =
+                        self.connect_native_afc(udid, Duration::from_secs(30))
+                    {
+                        afc = reconnected;
+                    } else {
+                        session.record_group_failure(&src.item.remote_path, "afc_stream_closed");
+                        continue;
+                    }
+                }
+
+                let group_stage = match PrivateTempDir::create_in(batch_stage.path(), "grp-") {
+                    Ok(g) => g,
+                    Err(err) => {
+                        session.record_group_failure(&src.item.remote_path, &err.message);
+                        continue;
+                    }
+                };
+                match pull_native_afc_file_verified(
+                    &mut afc,
+                    &src.item.remote_path,
+                    &src.item.filename,
+                    Some(src.item.size_bytes),
+                    group_stage.path(),
+                ) {
+                    Ok(p) => src.local_path = Some(p),
+                    Err(err) => {
+                        session.record_group_failure(&src.item.remote_path, &err.message);
+                        continue;
+                    }
+                }
+                if mode == IphonePhotoExportMode::KeepOriginals {
+                    let mut comp_failed = false;
+                    for comp in &mut src.companions {
+                        if !afc.is_alive()
+                            && let Some(reconnected) =
+                                self.connect_native_afc(udid, Duration::from_secs(30))
+                        {
+                            afc = reconnected;
+                        }
+                        match pull_native_afc_file_verified(
+                            &mut afc,
+                            &comp.remote_path,
+                            &comp.filename,
+                            comp.expected_size,
+                            group_stage.path(),
+                        ) {
+                            Ok(p) => comp.local_path = Some(p),
+                            Err(err) => {
+                                session.record_group_failure(&comp.remote_path, &err.message);
+                                comp_failed = true;
+                                break;
+                            }
+                        }
+                    }
+                    if comp_failed {
+                        continue;
+                    }
+                }
+                session.archive_group(&src);
+            }
+            let result = session.finish();
+            self.invalidate_dcim_cache(udid);
+            progress.finish_ok(format!("{} exported", result.exported_count));
+            return Ok(result);
+        }
+
         let mut ifuse_err: Option<AppError> = None;
-        if !network && usbmux::find_safe_tool("ifuse").is_some() {
+        let has_ifuse = !network && usbmux::find_safe_tool("ifuse").is_some();
+        let has_afcclient = usbmux::find_safe_tool("afcclient").is_some();
+        if (has_ifuse || has_afcclient) && self.is_definitely_disconnected(udid) {
+            return Err(AppError::new("E_NOT_FOUND", "iphone_device_not_found"));
+        }
+        if has_ifuse {
             match MountedAfcDir::mount_media(udid) {
                 Ok(mounted) => {
                     let mut session =
@@ -1200,6 +1709,7 @@ impl Service {
                         }
                         session.archive_group(&src);
                     }
+                    self.invalidate_dcim_cache(udid);
                     return Ok(session.finish());
                 }
                 Err(err) => {
@@ -1307,6 +1817,7 @@ impl Service {
                 session.archive_group(&src);
                 // `group_stage` drops HERE at the end of the loop iteration, immediately freeing space.
             }
+            self.invalidate_dcim_cache(udid);
             return Ok(session.finish());
         }
 
@@ -1471,24 +1982,27 @@ impl Service {
         }
 
         // Fallback when direct lockdown/AFC pairing isn't available but `afcclient` CLI is installed.
-        if usbmux::find_safe_tool("afcclient").is_some()
+        if !self.is_definitely_disconnected(udid)
+            && usbmux::find_safe_tool("afcclient").is_some()
             && let Ok(stage) = PrivateTempDir::create("opennavo-thumb-cli-")
         {
             let network = self.device_uses_network(udid);
             for (item, dest) in &usb_misses {
-                if Instant::now() >= deadline {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
                     break;
                 }
                 if item.kind == IphonePhotoKind::Video || item.size_bytes > 15 * 1024 * 1024 {
                     continue;
                 }
-                if let Ok(tmp_src) = pull_afc_file_verified(
+                if let Ok(tmp_src) = pull_afc_file_verified_with_timeout(
                     udid,
                     network,
                     &item.remote_path,
                     &item.filename,
                     Some(item.size_bytes),
                     stage.path(),
+                    remaining,
                 ) {
                     if render_thumbnail_to_jpeg(&tmp_src, false, dest) {
                         out.insert(item.remote_path.clone(), dest.display().to_string());
@@ -1695,15 +2209,17 @@ impl Service {
             return publish_from_source(&tmp_src);
         }
 
-        if usbmux::find_safe_tool("afcclient").is_some() {
+        if !self.is_definitely_disconnected(udid) && usbmux::find_safe_tool("afcclient").is_some() {
             let network = self.device_uses_network(udid);
-            if let Ok(cli_path) = pull_afc_file_verified(
+            let cli_timeout = photo_preview_cli_timeout(item.size_bytes);
+            if let Ok(cli_path) = pull_afc_file_verified_with_timeout(
                 udid,
                 network,
                 &item.remote_path,
                 &item.filename,
                 Some(item.size_bytes),
                 stage.path(),
+                cli_timeout,
             ) {
                 return publish_from_source(&cli_path);
             }
@@ -1715,60 +2231,86 @@ impl Service {
         ))
     }
 
-    pub fn list_apps(&self, udid: &str) -> Result<Vec<IphoneAppItem>, AppError> {
+    fn list_apps_raw(&self, udid: &str) -> Result<Vec<IphoneAppItem>, AppError> {
         usbmux::validate_udid(udid)?;
-        let network = self.device_uses_network(udid);
-        let xml = run_ideviceinstaller_list(udid, network)?;
-        let val = plist::from_bytes::<plist::Value>(xml.as_bytes()).map_err(|e| {
-            AppError::new("E_IPHONE_PROTOCOL", "ideviceinstaller_invalid_xml")
-                .with_detail(e.to_string())
-        })?;
-        let entries = val.as_array().ok_or_else(|| {
-            AppError::new("E_IPHONE_PROTOCOL", "ideviceinstaller_unexpected_plist")
-        })?;
-        let mut apps = Vec::new();
-        for entry in entries {
-            let Some(dict) = entry.as_dictionary() else {
-                continue;
-            };
-            let Some(bundle_id) = dict.get("CFBundleIdentifier").and_then(|v| v.as_string()) else {
-                continue;
-            };
-            let name = dict
-                .get("CFBundleDisplayName")
-                .or_else(|| dict.get("CFBundleName"))
-                .and_then(|v| v.as_string())
-                .unwrap_or(bundle_id)
-                .to_owned();
-            let version = dict
-                .get("CFBundleShortVersionString")
-                .and_then(|v| v.as_string())
-                .unwrap_or("0.0")
-                .to_owned();
-            let binary_bytes = dict
-                .get("StaticDiskUsage")
-                .and_then(|v| v.as_unsigned_integer())
-                .unwrap_or(0);
-            let data_bytes = dict
-                .get("DynamicDiskUsage")
-                .and_then(|v| v.as_unsigned_integer())
-                .unwrap_or(0);
-            let file_sharing = dict
-                .get("UIFileSharingEnabled")
-                .and_then(|v| v.as_boolean())
-                .unwrap_or(false);
-            apps.push(IphoneAppItem {
-                bundle_id: bundle_id.to_owned(),
-                name,
-                version,
-                binary_bytes,
-                data_bytes,
-                file_sharing,
-                in_app_cache_hint: cleanup::in_app_cache_hint(bundle_id).map(str::to_owned),
-                icon_path: None,
-            });
+        if let Ok(cache) = self.apps_cache.lock()
+            && let Some((ts, cached)) = cache.get(udid)
+            && ts.elapsed() < APPS_CACHE_TTL
+        {
+            return Ok(cached.clone());
         }
-        apps.sort_by_key(|a| std::cmp::Reverse(a.data_bytes));
+        self.apps_inflight.run(udid.to_owned(), || {
+            if let Ok(cache) = self.apps_cache.lock()
+                && let Some((ts, cached)) = cache.get(udid)
+                && ts.elapsed() < APPS_CACHE_TTL
+            {
+                return Ok(cached.clone());
+            }
+            if self.is_definitely_disconnected(udid) {
+                return Err(AppError::new("E_NOT_FOUND", "iphone_device_not_found"));
+            }
+            let network = self.device_uses_network(udid);
+            let xml = run_ideviceinstaller_list(udid, network)?;
+            let val = plist::from_bytes::<plist::Value>(xml.as_bytes()).map_err(|e| {
+                AppError::new("E_IPHONE_PROTOCOL", "ideviceinstaller_invalid_xml")
+                    .with_detail(e.to_string())
+            })?;
+            let entries = val.as_array().ok_or_else(|| {
+                AppError::new("E_IPHONE_PROTOCOL", "ideviceinstaller_unexpected_plist")
+            })?;
+            let mut apps = Vec::new();
+            for entry in entries {
+                let Some(dict) = entry.as_dictionary() else {
+                    continue;
+                };
+                let Some(bundle_id) = dict.get("CFBundleIdentifier").and_then(|v| v.as_string())
+                else {
+                    continue;
+                };
+                let name = dict
+                    .get("CFBundleDisplayName")
+                    .or_else(|| dict.get("CFBundleName"))
+                    .and_then(|v| v.as_string())
+                    .unwrap_or(bundle_id)
+                    .to_owned();
+                let version = dict
+                    .get("CFBundleShortVersionString")
+                    .and_then(|v| v.as_string())
+                    .unwrap_or("0.0")
+                    .to_owned();
+                let binary_bytes = dict
+                    .get("StaticDiskUsage")
+                    .and_then(|v| v.as_unsigned_integer())
+                    .unwrap_or(0);
+                let data_bytes = dict
+                    .get("DynamicDiskUsage")
+                    .and_then(|v| v.as_unsigned_integer())
+                    .unwrap_or(0);
+                let file_sharing = dict
+                    .get("UIFileSharingEnabled")
+                    .and_then(|v| v.as_boolean())
+                    .unwrap_or(false);
+                apps.push(IphoneAppItem {
+                    bundle_id: bundle_id.to_owned(),
+                    name,
+                    version,
+                    binary_bytes,
+                    data_bytes,
+                    file_sharing,
+                    in_app_cache_hint: cleanup::in_app_cache_hint(bundle_id).map(str::to_owned),
+                    icon_path: None,
+                });
+            }
+            apps.sort_by_key(|a| std::cmp::Reverse(a.data_bytes));
+            if let Ok(mut cache) = self.apps_cache.lock() {
+                cache.insert(udid.to_owned(), (Instant::now(), apps.clone()));
+            }
+            Ok(apps)
+        })
+    }
+
+    pub fn list_apps(&self, udid: &str) -> Result<Vec<IphoneAppItem>, AppError> {
+        let mut apps = self.list_apps_raw(udid)?;
         self.populate_app_icons(udid, &mut apps);
         Ok(apps)
     }
@@ -1777,7 +2319,11 @@ impl Service {
         usbmux::validate_udid(udid)?;
         Self::validate_bundle_id(bundle_id)?;
         let network = self.device_uses_network(udid);
-        run_ideviceinstaller_uninstall(udid, bundle_id, network)
+        let res = run_ideviceinstaller_uninstall(udid, bundle_id, network);
+        if res.is_ok() {
+            self.invalidate_apps_cache(udid);
+        }
+        res
     }
 
     pub fn list_sandbox_files(
@@ -1797,8 +2343,43 @@ impl Service {
             return Err(AppError::new("E_INVALID_ARG", "invalid_relative_dir"));
         }
         let clean_rel = relative_dir.trim().trim_matches('/');
+
+        // Tier 1 (Preferred): single persistent native `com.apple.mobile.house_arrest`
+        // (`VendDocuments`) + AFC session — avoids spawning one `afcclient --documents` per file.
+        let mut native_err: Option<AppError> = None;
+        if let Some(device_id) = self.any_device_id(udid)
+            && let Some(mut session) = usbmux::LockdownTlsSession::connect(device_id, udid)
+        {
+            match session
+                .connect_house_arrest_documents(bundle_id, Duration::from_secs(6))
+                .and_then(|mut afc| list_sandbox_on_afc(&mut afc, clean_rel))
+            {
+                Ok(files) => return Ok(files),
+                Err(err) => {
+                    // Explicit iOS container/app lookup errors won't succeed via CLI either.
+                    if err.message == "house_arrest" {
+                        return Err(err);
+                    }
+                    self.push_syslog(
+                        "house_arrest",
+                        IphoneLogLevel::Warn,
+                        format!(
+                            "native house_arrest failed ({}), falling back if available",
+                            err.message
+                        ),
+                    );
+                    native_err = Some(err);
+                }
+            }
+        }
+
         let mut ifuse_err: Option<AppError> = None;
-        if !network && usbmux::find_safe_tool("ifuse").is_some() {
+        let has_ifuse = !network && usbmux::find_safe_tool("ifuse").is_some();
+        let has_afcclient = usbmux::find_safe_tool("afcclient").is_some();
+        if (has_ifuse || has_afcclient) && self.is_definitely_disconnected(udid) {
+            return Err(AppError::new("E_NOT_FOUND", "iphone_device_not_found"));
+        }
+        if has_ifuse {
             match MountedAfcDir::mount_documents(udid, bundle_id) {
                 Ok(mounted) => {
                     // `ifuse --documents <bundle>` mounts the app's `Documents` root directly.
@@ -1869,6 +2450,7 @@ impl Service {
             return Ok(out);
         }
         Err(ifuse_err
+            .or(native_err)
             .unwrap_or_else(|| AppError::new("E_NOT_FOUND", "tool_missing:afcclient_or_ifuse")))
     }
 
@@ -2423,6 +3005,14 @@ impl Drop for MountedAfcDir {
     }
 }
 
+/// Size-aware total transfer timeout for `photo_preview`'s `afcclient get` fallback: keeps a
+/// reasonable 60 s floor for small photos while scaling up to `HELPER_TIMEOUT_TRANSFER` (600 s)
+/// so 80 MiB photos and 500 MiB videos finish cleanly over Wi-Fi or USB 2.0.
+fn photo_preview_cli_timeout(size_bytes: u64) -> Duration {
+    let mib = size_bytes / (1024 * 1024);
+    Duration::from_secs(60u64.saturating_add(mib)).min(usbmux::HELPER_TIMEOUT_TRANSFER)
+}
+
 fn is_valid_dcim_remote_path(path: &str) -> bool {
     if !path.starts_with("/DCIM/")
         || path.len() > 512
@@ -2472,15 +3062,162 @@ fn write_bytes_atomically(dest: &Path, bytes: &[u8]) -> bool {
     true
 }
 
+const MAX_SIPS_SOURCE_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_QLMANAGE_SOURCE_BYTES: u64 = 512 * 1024 * 1024;
+
+/// Verify that `src` is a bounded, non-symlink regular file whose header magic bytes match an
+/// image format accepted by `/usr/bin/sips` (blocking disguised PDF/PS/SVG/HTML/script files).
+fn is_allowed_sips_image_source(src: &Path) -> bool {
+    use std::io::Read as _;
+    let Ok(meta) = fs::symlink_metadata(src) else {
+        return false;
+    };
+    if !meta.file_type().is_file() || meta.len() < 4 || meta.len() > MAX_SIPS_SOURCE_BYTES {
+        return false;
+    }
+    let Ok(mut file) = fs::File::open(src) else {
+        return false;
+    };
+    let mut header = [0u8; 16];
+    let Ok(n) = file.read(&mut header) else {
+        return false;
+    };
+    let h = &header[..n];
+    // JPEG, PNG, GIF, BMP, TIFF/DNG/CR2, WebP, or ISO-BMFF HEIC/HEIF/AVIF/CR3.
+    if h.starts_with(b"\xFF\xD8\xFF")
+        || h.starts_with(b"\x89PNG\r\n\x1A\n")
+        || h.starts_with(b"GIF87a")
+        || h.starts_with(b"GIF89a")
+        || h.starts_with(b"BM")
+        || h.starts_with(b"II*\0")
+        || h.starts_with(b"MM\0*")
+        || h.starts_with(b"II+\0")
+        || h.starts_with(b"MM\0+")
+    {
+        return true;
+    }
+    if h.len() >= 12 && &h[0..4] == b"RIFF" && &h[8..12] == b"WEBP" {
+        return true;
+    }
+    if h.len() >= 12 && &h[4..8] == b"ftyp" {
+        let brand = &h[8..12];
+        return matches!(
+            brand,
+            b"heic"
+                | b"heix"
+                | b"hevc"
+                | b"hevx"
+                | b"heim"
+                | b"heis"
+                | b"hevm"
+                | b"hevs"
+                | b"mif1"
+                | b"msf1"
+                | b"avif"
+                | b"avis"
+                | b"crx "
+        );
+    }
+    false
+}
+
+/// Verify that `src` is a bounded, non-symlink regular QuickTime/MP4 video file before invoking
+/// `/usr/bin/qlmanage`, preventing arbitrary QuickLook generator plugins (PDF/Office/HTML/SVG)
+/// from parsing disguised payloads.
+fn is_allowed_qlmanage_video_source(src: &Path) -> bool {
+    use std::io::Read as _;
+    let ext_ok = src
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .is_some_and(|e| matches!(e.as_str(), "mov" | "mp4" | "m4v" | "3gp"));
+    if !ext_ok {
+        return false;
+    }
+    let Ok(meta) = fs::symlink_metadata(src) else {
+        return false;
+    };
+    if !meta.file_type().is_file() || meta.len() < 12 || meta.len() > MAX_QLMANAGE_SOURCE_BYTES {
+        return false;
+    }
+    let Ok(mut file) = fs::File::open(src) else {
+        return false;
+    };
+    let mut header = [0u8; 16];
+    let Ok(n) = file.read(&mut header) else {
+        return false;
+    };
+    let h = &header[..n];
+    h.len() >= 8
+        && matches!(
+            &h[4..8],
+            b"ftyp" | b"moov" | b"mdat" | b"wide" | b"free" | b"skip" | b"pnot"
+        )
+}
+
+/// Build a hardened macOS command for media utilities (`sips` / `qlmanage`): clears inherited
+/// environment variables (blocking `DYLD_*` injection) and wraps execution in Seatbelt
+/// (`sandbox-exec`) denying network access and restricting filesystem writes to `writable_dir`
+/// plus system temp paths. Fails closed (`None`) on macOS if Seatbelt is unavailable or
+/// `writable_dir` cannot be safely represented in the profile.
+fn build_sandboxed_media_command(
+    bin: &Path,
+    writable_dir: Option<&Path>,
+) -> Option<std::process::Command> {
+    let safe_dir = match writable_dir {
+        None => None,
+        Some(dir) => {
+            let resolved = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+            let s = resolved.to_str()?.to_owned();
+            if !s.starts_with('/')
+                || s.contains('"')
+                || s.contains('\\')
+                || s.chars().any(char::is_control)
+            {
+                return None;
+            }
+            Some(s)
+        }
+    };
+    let mut cmd = if cfg!(target_os = "macos") {
+        let seatbelt = Path::new("/usr/bin/sandbox-exec");
+        if !seatbelt.is_file() {
+            return None;
+        }
+        let extra_write = safe_dir
+            .as_deref()
+            .map(|dir| format!(" (subpath \"{dir}\")"))
+            .unwrap_or_default();
+        let profile = format!(
+            "(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write* (literal \"/dev/null\") (subpath \"/private/var/folders\") (subpath \"/var/folders\"){extra_write})"
+        );
+        let mut wrapped = std::process::Command::new(seatbelt);
+        wrapped.args(["-p", &profile]).arg(bin);
+        wrapped
+    } else {
+        std::process::Command::new(bin)
+    };
+    cmd.env_clear().env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
+    if let Ok(tmpdir) = std::env::var("TMPDIR")
+        && tmpdir.starts_with('/')
+        && !tmpdir.chars().any(char::is_control)
+    {
+        cmd.env("TMPDIR", tmpdir);
+    }
+    Some(cmd)
+}
+
 /// Query an image's longest edge in pixels via macOS `/usr/bin/sips -g pixelWidth -g pixelHeight`
 /// so small images are never upscaled when generating thumbnails or previews.
 fn probe_image_max_dimension(src: &Path) -> Option<u32> {
     let sips = Path::new("/usr/bin/sips");
-    if !sips.is_file() {
+    if !sips.is_file() || !is_allowed_sips_image_source(src) {
         return None;
     }
-    let mut cmd = std::process::Command::new(sips);
-    cmd.args(["-g", "pixelWidth", "-g", "pixelHeight"]).arg(src);
+    let canon_src = fs::canonicalize(src).ok()?;
+    let mut cmd = build_sandboxed_media_command(sips, None)?;
+    cmd.args(["-g", "pixelWidth", "-g", "pixelHeight"])
+        .arg(&canon_src);
     let out = usbmux::run_command_with_timeout(cmd, "sips", Duration::from_secs(2)).ok()?;
     if !out.success {
         return None;
@@ -2508,22 +3245,27 @@ fn run_sips_jpeg_sized(
     timeout: Duration,
 ) -> bool {
     let sips = Path::new("/usr/bin/sips");
-    if !sips.is_file() {
+    if !sips.is_file() || !is_allowed_sips_image_source(src) {
         return false;
     }
+    let Ok(canon_src) = fs::canonicalize(src) else {
+        return false;
+    };
     let Some(parent) = dest.parent() else {
         return false;
     };
     let tmp = parent.join(format!(".thumb-{}.jpg", uuid::Uuid::new_v4()));
     let max_str = max_px.to_string();
     let qual_str = quality.to_string();
-    let should_downscale = probe_image_max_dimension(src).is_none_or(|dim| dim > max_px);
-    let mut cmd = std::process::Command::new(sips);
+    let should_downscale = probe_image_max_dimension(&canon_src).is_none_or(|dim| dim > max_px);
+    let Some(mut cmd) = build_sandboxed_media_command(sips, Some(parent)) else {
+        return false;
+    };
     if should_downscale {
         cmd.args(["-Z", &max_str]);
     }
     cmd.args(["-s", "format", "jpeg", "-s", "formatOptions", &qual_str])
-        .arg(src)
+        .arg(&canon_src)
         .arg("--out")
         .arg(&tmp);
     let ok = usbmux::run_command_with_timeout(cmd, "sips", timeout).is_ok_and(|out| out.success);
@@ -2611,22 +3353,27 @@ fn render_thumbnail_to_jpeg(src: &Path, is_video: bool, dest: &Path) -> bool {
         return run_sips_jpeg_thumb(src, dest);
     }
     let qlmanage = Path::new("/usr/bin/qlmanage");
-    if !qlmanage.is_file() {
+    if !qlmanage.is_file() || !is_allowed_qlmanage_video_source(src) {
         return false;
     }
+    let Ok(canon_src) = fs::canonicalize(src) else {
+        return false;
+    };
     let Ok(ql_dir) = PrivateTempDir::create("opennavo-ql-") else {
         return false;
     };
-    let mut cmd = std::process::Command::new(qlmanage);
+    let Some(mut cmd) = build_sandboxed_media_command(qlmanage, Some(ql_dir.path())) else {
+        return false;
+    };
     cmd.args(["-t", "-s", "480", "-o"])
         .arg(ql_dir.path())
-        .arg(src);
+        .arg(&canon_src);
     let ok = usbmux::run_command_with_timeout(cmd, "qlmanage", Duration::from_secs(4))
         .is_ok_and(|out| out.success);
     if !ok {
         return false;
     }
-    let Some(file_name) = src.file_name().and_then(|n| n.to_str()) else {
+    let Some(file_name) = canon_src.file_name().and_then(|n| n.to_str()) else {
         return false;
     };
     let generated = ql_dir.path().join(format!("{file_name}.png"));
@@ -2772,13 +3519,7 @@ fn run_ideviceinstaller_uninstall(
     Err(AppError::new("E_IPHONE_PROTOCOL", "ideviceinstaller").with_detail(detail))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct AfcFileInfo {
-    size_bytes: u64,
-    modified_at: i64,
-    is_dir: bool,
-    is_reg: bool,
-}
+use usbmux::{AfcFileInfo, normalize_afc_mtime};
 
 /// Detect upstream `afcclient` (including libimobiledevice 1.4.0 mixed-case `Error:`) failure lines
 /// even when command-mode returns exit code 0.
@@ -2829,14 +3570,6 @@ fn parse_afc_ls(raw: &str) -> Result<Vec<String>, AppError> {
         names.push(name.to_owned());
     }
     Ok(names)
-}
-
-fn normalize_afc_mtime(raw: i64) -> i64 {
-    if raw > 1_000_000_000_000 {
-        raw / 1_000_000_000
-    } else {
-        raw
-    }
 }
 
 fn json_u64(val: &serde_json::Value) -> Option<u64> {
@@ -2920,9 +3653,8 @@ fn parse_afc_info(raw: &str) -> Result<AfcFileInfo, AppError> {
     })
 }
 
-fn pull_afc_file_verified(
-    udid: &str,
-    network: bool,
+fn pull_native_afc_file_verified(
+    afc: &mut usbmux::AfcClient,
     remote_path: &str,
     filename: &str,
     expected_size: Option<u64>,
@@ -2931,11 +3663,82 @@ fn pull_afc_file_verified(
     let safe_name = Path::new(filename)
         .file_name()
         .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty() && *n != "." && *n != "..")
+        .unwrap_or("media.bin");
+    let local_tmp = staging_dir.join(format!("{}-{}", uuid::Uuid::new_v4(), safe_name));
+    let cap = expected_size
+        .filter(|&s| s > 0)
+        .unwrap_or(MAX_NATIVE_EXPORT_FILE_BYTES);
+    let written = (|| -> Result<Option<u64>, AppError> {
+        let mut out = fs::File::create(&local_tmp)?;
+        let res = afc.read_file_to_writer(remote_path, cap, &mut out)?;
+        if res.is_some() {
+            out.sync_all()?;
+        }
+        Ok(res)
+    })();
+    match written {
+        Ok(Some(n)) if n > 0 => {
+            if let Some(exp) = expected_size
+                && exp > 0
+                && n != exp
+            {
+                let _ = fs::remove_file(&local_tmp);
+                return Err(AppError::new("E_CHECKSUM", "afc_get_truncated"));
+            }
+            Ok(local_tmp)
+        }
+        Ok(Some(_)) => {
+            let _ = fs::remove_file(&local_tmp);
+            Err(AppError::new("E_CHECKSUM", "afc_get_empty"))
+        }
+        Ok(None) => {
+            let _ = fs::remove_file(&local_tmp);
+            Err(AppError::new(
+                "E_IPHONE_PROTOCOL",
+                "afc_get_missing_or_oversized",
+            ))
+        }
+        Err(err) => {
+            let _ = fs::remove_file(&local_tmp);
+            Err(err)
+        }
+    }
+}
+
+fn apply_archive_flags(
+    sources: &mut [photos::PhotoExportSource],
+    archived_records: &HashMap<String, photos::ArchivedPhotoRecord>,
+    canon_root: Option<&Path>,
+) {
+    for src in sources {
+        src.item.archived = photos::is_group_archived(
+            archived_records,
+            canon_root,
+            src,
+            IphonePhotoExportMode::KeepOriginals,
+            photos::ArchiveCheckMode::MetadataFast,
+        );
+    }
+}
+
+fn pull_afc_file_verified_with_timeout(
+    udid: &str,
+    network: bool,
+    remote_path: &str,
+    filename: &str,
+    expected_size: Option<u64>,
+    staging_dir: &Path,
+    timeout: Duration,
+) -> Result<PathBuf, AppError> {
+    let safe_name = Path::new(filename)
+        .file_name()
+        .and_then(|n| n.to_str())
         .unwrap_or("media.bin");
     let local_tmp = staging_dir.join(format!("{}-{}", uuid::Uuid::new_v4(), safe_name));
     let local_str = local_tmp.display().to_string();
     let get_args = usbmux::device_helper_args(udid, network, &["get", remote_path, &local_str]);
-    let res = run_afcclient_with_timeout(&get_args, usbmux::HELPER_TIMEOUT_TRANSFER);
+    let res = run_afcclient_with_timeout(&get_args, timeout);
     if let Err(err) = res {
         let _ = fs::remove_file(&local_tmp);
         return Err(err);
@@ -2953,6 +3756,25 @@ fn pull_afc_file_verified(
         return Err(AppError::new("E_CHECKSUM", "afcclient_get_truncated"));
     }
     Ok(local_tmp)
+}
+
+fn pull_afc_file_verified(
+    udid: &str,
+    network: bool,
+    remote_path: &str,
+    filename: &str,
+    expected_size: Option<u64>,
+    staging_dir: &Path,
+) -> Result<PathBuf, AppError> {
+    pull_afc_file_verified_with_timeout(
+        udid,
+        network,
+        remote_path,
+        filename,
+        expected_size,
+        staging_dir,
+        usbmux::HELPER_TIMEOUT_TRANSFER,
+    )
 }
 
 /// Enumerate media asset groups inside a mounted `/DCIM` directory tree, keeping Live Photo `.MOV`
@@ -3150,17 +3972,20 @@ fn scan_dcim_dir(
 }
 
 /// Assemble `PhotoExportSource` groups for a single AFC `/DCIM/<bucket>` listing using an
-/// injectable `info_lookup` closure (shared by real `afcclient` and unit tests).
-/// Crucial invariant: if a visible `.MOV` or `.AAE` (or primary media file) fails `info`, NEVER
-/// drop it silently — preserve an `info_error` on the companion/item so export reports a retryable
-/// error and refuses to emit an incomplete deletion checklist!
-fn build_afc_bucket_sources(
+/// injectable `info_lookup` closure (shared by native AFC, `afcclient`, and unit tests).
+/// Crucial invariant: if a visible `.MOV` or `.AAE` (or primary media file) fails `info` while the
+/// transport is still healthy, NEVER drop it silently — preserve an `info_error` on the
+/// companion/item so export reports a retryable error and refuses to emit an incomplete deletion
+/// checklist! When `is_transport_alive` reports a dead/disconnected transport, abort immediately
+/// instead of turning thousands of remaining entries into bogus `info_error` records.
+fn build_afc_bucket_sources_checked(
     bucket: &str,
     file_names: Vec<String>,
     mut info_lookup: impl FnMut(&str) -> Result<AfcFileInfo, AppError>,
+    mut is_transport_alive: impl FnMut() -> bool,
     archived_records: &HashMap<String, photos::ArchivedPhotoRecord>,
     canon_root: Option<&Path>,
-) -> Vec<photos::PhotoExportSource> {
+) -> Result<Vec<photos::PhotoExportSource>, AppError> {
     struct AfcScannedEntry {
         name: String,
         remote_path: String,
@@ -3206,6 +4031,9 @@ fn build_afc_bucket_sources(
                 }
             }
             Err(err) => {
+                if !is_transport_alive() {
+                    return Err(err);
+                }
                 let detail = err
                     .detail
                     .as_deref()
@@ -3334,29 +4162,101 @@ fn build_afc_bucket_sources(
         );
         sources.push(src);
     }
-    sources
+    Ok(sources)
 }
 
-fn list_dcim_via_afcclient(
+fn build_afc_bucket_sources(
+    bucket: &str,
+    file_names: Vec<String>,
+    info_lookup: impl FnMut(&str) -> Result<AfcFileInfo, AppError>,
+    archived_records: &HashMap<String, photos::ArchivedPhotoRecord>,
+    canon_root: Option<&Path>,
+) -> Vec<photos::PhotoExportSource> {
+    build_afc_bucket_sources_checked(
+        bucket,
+        file_names,
+        info_lookup,
+        || true,
+        archived_records,
+        canon_root,
+    )
+    .unwrap_or_default()
+}
+
+/// Enumerate `/DCIM` over a single persistent native [`usbmux::AfcClient`] connection (zero
+/// subprocesses, zero repeated TLS handshakes).
+fn enumerate_dcim_on_afc(
+    afc: &mut usbmux::AfcClient,
+    mut on_progress: impl FnMut(usize, usize, usize, &str),
+) -> Result<Vec<photos::PhotoExportSource>, AppError> {
+    let Some(raw_buckets) = afc.read_dir("/DCIM")? else {
+        return Err(AppError::new("E_IPHONE_PROTOCOL", "afc_dcim_unavailable"));
+    };
+    let mut buckets: Vec<String> = raw_buckets
+        .into_iter()
+        .filter(|b| !b.starts_with('.'))
+        .collect();
+    buckets.sort();
+    let total_buckets = buckets.len();
+    on_progress(0, total_buckets, 0, "/DCIM");
+
+    let empty_records: HashMap<String, photos::ArchivedPhotoRecord> = HashMap::new();
+    let mut sources = Vec::new();
+    for (idx, bucket) in buckets.into_iter().enumerate() {
+        let dir_path = format!("/DCIM/{bucket}");
+        let bucket_info = afc.get_file_info(&dir_path)?;
+        if !bucket_info.is_dir {
+            on_progress(idx + 1, total_buckets, sources.len(), &dir_path);
+            continue;
+        }
+        let Some(file_names) = afc.read_dir(&dir_path)? else {
+            // An empty directory returns `Ok(Some(vec![]))`; `Ok(None)` signals an AFC status
+            // error (e.g. permission denied or unreadable bucket). Never drop a bucket silently.
+            return Err(
+                AppError::new("E_IPHONE_PROTOCOL", "afc_dcim_bucket_unreadable")
+                    .with_detail(dir_path),
+            );
+        };
+        let afc_cell = std::cell::RefCell::new(&mut *afc);
+        let bucket_sources = build_afc_bucket_sources_checked(
+            &bucket,
+            file_names,
+            |remote_path| afc_cell.borrow_mut().get_file_info(remote_path),
+            || afc_cell.borrow().is_alive(),
+            &empty_records,
+            None,
+        )?;
+        sources.extend(bucket_sources);
+        on_progress(idx + 1, total_buckets, sources.len(), &dir_path);
+    }
+    sources.sort_by_key(|src| std::cmp::Reverse(src.item.captured_at));
+    Ok(sources)
+}
+
+fn list_dcim_via_afcclient_with_progress(
     udid: &str,
     network: bool,
     archived_records: &HashMap<String, photos::ArchivedPhotoRecord>,
     canon_root: Option<&Path>,
+    mut on_progress: impl FnMut(usize, usize, usize, &str),
 ) -> Result<Vec<photos::PhotoExportSource>, AppError> {
     let dcim_ls_args = usbmux::device_helper_args(udid, network, &["ls", "/DCIM"]);
     let buckets_raw = run_afcclient(&dcim_ls_args)?;
-    let buckets = parse_afc_ls(&buckets_raw)?;
+    let buckets: Vec<String> = parse_afc_ls(&buckets_raw)?
+        .into_iter()
+        .filter(|b| !b.starts_with('.'))
+        .collect();
+    let total_buckets = buckets.len();
+    on_progress(0, total_buckets, 0, "/DCIM");
     let mut sources = Vec::new();
-    for bucket in buckets {
-        if bucket.starts_with('.') {
-            continue;
-        }
+    for (idx, bucket) in buckets.into_iter().enumerate() {
         let dir_path = format!("/DCIM/{bucket}");
         // Verify whether the entry is a directory; propagate AFC errors instead of skipping silently!
         let bucket_info_args = usbmux::device_helper_args(udid, network, &["info", &dir_path]);
         let bucket_info_raw = run_afcclient(&bucket_info_args)?;
         let bucket_info = parse_afc_info(&bucket_info_raw)?;
         if !bucket_info.is_dir {
+            on_progress(idx + 1, total_buckets, sources.len(), &dir_path);
             continue;
         }
         let ls_args = usbmux::device_helper_args(udid, network, &["ls", &dir_path]);
@@ -3374,9 +4274,240 @@ fn list_dcim_via_afcclient(
             canon_root,
         );
         sources.extend(bucket_sources);
+        on_progress(idx + 1, total_buckets, sources.len(), &dir_path);
     }
     sources.sort_by_key(|src| std::cmp::Reverse(src.item.captured_at));
     Ok(sources)
+}
+
+fn list_dcim_via_afcclient(
+    udid: &str,
+    network: bool,
+    archived_records: &HashMap<String, photos::ArchivedPhotoRecord>,
+    canon_root: Option<&Path>,
+) -> Result<Vec<photos::PhotoExportSource>, AppError> {
+    list_dcim_via_afcclient_with_progress(
+        udid,
+        network,
+        archived_records,
+        canon_root,
+        |_, _, _, _| {},
+    )
+}
+
+/// List an app's file-sharing `Documents` directory over a single persistent `house_arrest` AFC
+/// session (zero per-file `afcclient` subprocess spawns).
+fn list_sandbox_on_afc(
+    afc: &mut usbmux::AfcClient,
+    clean_rel: &str,
+) -> Result<Vec<IphoneSandboxFile>, AppError> {
+    let remote = if clean_rel.is_empty() {
+        "/Documents".to_owned()
+    } else if clean_rel.starts_with("Documents") {
+        format!("/{clean_rel}")
+    } else {
+        format!("/Documents/{clean_rel}")
+    };
+    let Some(names) = afc.read_dir(&remote)? else {
+        return Err(AppError::new("E_NOT_FOUND", "sandbox_dir_unavailable"));
+    };
+    let mut out = Vec::new();
+    for name in names {
+        if name.starts_with('.') {
+            continue;
+        }
+        let rel = if clean_rel.is_empty() {
+            format!("Documents/{name}")
+        } else {
+            format!("{clean_rel}/{name}")
+        };
+        let remote_entry = format!("{}/{}", remote.trim_end_matches('/'), name);
+        let meta = match afc.get_file_info(&remote_entry) {
+            Ok(info) => Some(info),
+            Err(err) => {
+                if !afc.is_alive() {
+                    return Err(err);
+                }
+                None
+            }
+        };
+        out.push(IphoneSandboxFile {
+            name,
+            relative_path: rel,
+            is_dir: meta.as_ref().is_some_and(|m| m.is_dir),
+            size_bytes: meta.as_ref().map(|m| m.size_bytes).unwrap_or(0),
+            modified_at: meta.and_then(|m| (m.modified_at > 0).then_some(m.modified_at)),
+        });
+    }
+    out.sort_by_key(|f| std::cmp::Reverse(f.size_bytes));
+    Ok(out)
+}
+
+/// Walk `com.apple.crashreportcopymobile` over a single persistent AFC connection to measure
+/// diagnostic crash log sizes read-only (zero file bytes transferred over USB).
+/// Fails explicitly when root `/` or a discovered subdirectory returns `AFC_OP_STATUS` (`Ok(None)`)
+/// instead of silently reporting 0 logs, so callers fall back to `idevicecrashreport` or surface
+/// an honest unavailable reason.
+fn walk_crash_logs_on_afc(afc: &mut usbmux::AfcClient) -> Result<Vec<IphoneCleanupItem>, AppError> {
+    let mut items = Vec::new();
+    let mut stack: Vec<(String, usize)> = vec![(String::new(), 0)];
+    let mut visited = 0usize;
+    while let Some((rel_dir, depth)) = stack.pop() {
+        if depth > MAX_CRASH_LOG_WALK_DEPTH || visited >= MAX_CRASH_LOG_ENTRIES {
+            break;
+        }
+        let remote_dir = if rel_dir.is_empty() {
+            "/".to_owned()
+        } else {
+            format!("/{rel_dir}")
+        };
+        let Some(entries) = afc.read_dir(&remote_dir)? else {
+            // Empty directories return `Ok(Some(vec![]))`; `Ok(None)` means AFC returned an error status.
+            return if rel_dir.is_empty() {
+                Err(AppError::new(
+                    "E_IPHONE_PROTOCOL",
+                    "afc_crash_logs_unavailable",
+                ))
+            } else {
+                Err(
+                    AppError::new("E_IPHONE_PROTOCOL", "afc_crash_logs_dir_unreadable")
+                        .with_detail(remote_dir),
+                )
+            };
+        };
+        for name in entries {
+            if name.starts_with('.') {
+                continue;
+            }
+            visited += 1;
+            if visited > MAX_CRASH_LOG_ENTRIES {
+                break;
+            }
+            let rel = if rel_dir.is_empty() {
+                name.clone()
+            } else {
+                format!("{rel_dir}/{name}")
+            };
+            let remote_path = format!("/{rel}");
+            match afc.get_file_info(&remote_path) {
+                Ok(info) => {
+                    if info.is_dir {
+                        if depth < MAX_CRASH_LOG_WALK_DEPTH {
+                            stack.push((rel, depth + 1));
+                        }
+                    } else if info.is_reg {
+                        items.push(IphoneCleanupItem {
+                            id: format!("log:{rel}"),
+                            name,
+                            path: format!("/DiagnosticReports/{rel}"),
+                            size_bytes: info.size_bytes,
+                            hint: None,
+                        });
+                    }
+                }
+                Err(err) => {
+                    if !afc.is_alive() {
+                        return Err(err);
+                    }
+                }
+            }
+        }
+    }
+    items.sort_by_key(|i| std::cmp::Reverse(i.size_bytes));
+    Ok(items)
+}
+
+const MAX_CRASH_LOG_FILE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Copy diagnostic crash logs read-only from `com.apple.crashreportcopymobile` into `dest_dir`
+/// over a single persistent native AFC connection (without removing them from the iPhone).
+/// Refuses symlinks and path traversal, writes atomically via temp file + rename, and skips
+/// non-empty files already archived at the exact same size.
+fn archive_crash_logs_on_afc(
+    afc: &mut usbmux::AfcClient,
+    dest_dir: &Path,
+) -> Result<u64, AppError> {
+    let canon_root = backup::ensure_dir_chain_no_symlink(
+        dest_dir,
+        "crash_logs_symlink_blocked",
+        "crash_logs_not_dir",
+    )?;
+    let items = walk_crash_logs_on_afc(afc)?;
+    let mut copied_bytes = 0u64;
+    for item in items {
+        let Some(rel) = item.id.strip_prefix("log:") else {
+            continue;
+        };
+        if rel.is_empty()
+            || rel.chars().any(char::is_control)
+            || Path::new(rel)
+                .components()
+                .any(|c| !matches!(c, Component::Normal(_)))
+        {
+            continue;
+        }
+        let dest = backup::safe_join(&canon_root, rel)?;
+        if let Some(parent) = dest.parent()
+            && parent != canon_root
+        {
+            backup::ensure_dir_chain_no_symlink(
+                parent,
+                "crash_logs_symlink_blocked",
+                "crash_logs_not_dir",
+            )?;
+        }
+        if let Ok(meta) = fs::symlink_metadata(&dest) {
+            if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+                return Err(AppError::new("E_INVALID_ARG", "crash_logs_symlink_blocked"));
+            }
+            if item.size_bytes > 0 && meta.len() == item.size_bytes {
+                continue;
+            }
+        }
+        let remote_path = format!("/{rel}");
+        if item.size_bytes == 0 {
+            continue;
+        }
+        let cap = item.size_bytes.min(MAX_CRASH_LOG_FILE_BYTES);
+        if item.size_bytes > MAX_CRASH_LOG_FILE_BYTES {
+            continue;
+        }
+        let tmp_name = format!(".opennavo-crash-{}.tmp", uuid::Uuid::new_v4());
+        let tmp_path = dest.parent().unwrap_or(&canon_root).join(tmp_name);
+        let written = (|| -> Result<Option<u64>, AppError> {
+            let mut opts = fs::OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.custom_flags(libc::O_NOFOLLOW);
+            }
+            let mut file = opts.open(&tmp_path)?;
+            let res = afc.read_file_to_writer(&remote_path, cap, &mut file)?;
+            if res.is_some() {
+                file.sync_all()?;
+            }
+            Ok(res)
+        })();
+        match written {
+            Ok(Some(n)) if n == item.size_bytes => {
+                if let Err(err) = fs::rename(&tmp_path, &dest) {
+                    let _ = fs::remove_file(&tmp_path);
+                    return Err(err.into());
+                }
+                copied_bytes = copied_bytes.saturating_add(n);
+            }
+            Ok(_) => {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(AppError::new("E_CHECKSUM", "afc_crash_log_copy_incomplete"));
+            }
+            Err(err) => {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(err);
+            }
+        }
+    }
+    Ok(copied_bytes)
 }
 
 fn summarize_photo_items(
@@ -3745,9 +4876,9 @@ fn probe_via_lockdown_tls(
     device_id: u32,
     udid: &str,
     facts: &mut ProbedDeviceFacts,
-) -> StorageProbeValues {
+) -> (bool, StorageProbeValues) {
     let Some(mut session) = ProbeSession::connect(device_id, udid) else {
-        return StorageProbeValues::default();
+        return (false, StorageProbeValues::default());
     };
 
     let fast = Duration::from_secs(4);
@@ -3893,7 +5024,50 @@ fn probe_via_lockdown_tls(
         }
     }
 
-    storage
+    (true, storage)
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct MissingProbeFallbacks {
+    need_cap: bool,
+    need_avail: bool,
+    need_apps: bool,
+    need_photos: bool,
+    need_media: bool,
+    need_battery_basic: bool,
+    need_wifi: bool,
+    need_developer_mode: bool,
+    need_smart_battery: bool,
+}
+
+impl MissingProbeFallbacks {
+    fn any_ideviceinfo(&self) -> bool {
+        self.need_cap
+            || self.need_avail
+            || self.need_apps
+            || self.need_photos
+            || self.need_media
+            || self.need_battery_basic
+            || self.need_wifi
+            || self.need_developer_mode
+    }
+}
+
+fn missing_probe_fallbacks(
+    facts: &ProbedDeviceFacts,
+    storage: &StorageProbeValues,
+) -> MissingProbeFallbacks {
+    MissingProbeFallbacks {
+        need_cap: storage.total_disk.is_none() && storage.total_data.is_none(),
+        need_avail: storage.amount_data_avail.is_none() && storage.total_data_avail.is_none(),
+        need_apps: storage.apps_u.is_none(),
+        need_photos: storage.photos_u.is_none(),
+        need_media: storage.media_u.is_none(),
+        need_battery_basic: facts.battery_percent.is_none(),
+        need_wifi: facts.wifi_sync_enabled.is_none(),
+        need_developer_mode: facts.developer_mode.is_none(),
+        need_smart_battery: facts.battery.is_none(),
+    }
 }
 
 /// Apply parsed `AppleSmartBattery` readings and keep summary `battery_percent` / `is_charging`
@@ -3906,27 +5080,31 @@ fn apply_smart_battery_health(facts: &mut ProbedDeviceFacts, ioreg: &plist::Dict
     }
 }
 
-/// Probe real device properties via direct `usbmuxd` lockdown TLS (USB) with `ideviceinfo` /
-/// `idevicediagnostics` CLI fallbacks (Wi-Fi or fallback). Every missing/inaccessible field stays
-/// `None` so callers never fabricate constants.
+/// Probe real device properties via direct `usbmuxd` lockdown TLS (USB) with field-level
+/// `ideviceinfo` / `idevicediagnostics` CLI fallbacks for any category missing after native TLS
+/// (e.g. Wi-Fi, missing pair record, or partial domain timeout on USB). Every missing/inaccessible
+/// field stays `None` so callers never fabricate constants.
 fn probe_device_facts(udid: &str, device_id: Option<u32>, network: bool) -> ProbedDeviceFacts {
     let mut facts = ProbedDeviceFacts::default();
-    let mut storage = if let Some(id) = device_id
+    let (_native_connected, mut storage) = if let Some(id) = device_id
         && !network
     {
         probe_via_lockdown_tls(id, udid, &mut facts)
     } else {
-        StorageProbeValues::default()
+        (false, StorageProbeValues::default())
     };
 
-    if usbmux::find_safe_tool("ideviceinfo").is_some() {
+    let missing = missing_probe_fallbacks(&facts, &storage);
+
+    if missing.any_ideviceinfo() && usbmux::find_safe_tool("ideviceinfo").is_some() {
         let fast = Duration::from_secs(5);
-        let need_cap = storage.total_disk.is_none() && storage.total_data.is_none();
-        let need_avail = storage.amount_data_avail.is_none() && storage.total_data_avail.is_none();
-        let need_breakdown =
-            storage.apps_u.is_none() || storage.photos_u.is_none() || storage.media_u.is_none();
-        if need_cap || need_avail || need_breakdown {
-            if need_cap {
+        let need_storage = missing.need_cap
+            || missing.need_avail
+            || missing.need_apps
+            || missing.need_photos
+            || missing.need_media;
+        if need_storage {
+            if missing.need_cap {
                 storage.total_disk = query_ideviceinfo_key_u64(
                     udid,
                     network,
@@ -3944,7 +5122,7 @@ fn probe_device_facts(udid: &str, device_id: Option<u32>, network: bool) -> Prob
                     );
                 }
             }
-            if need_avail {
+            if missing.need_avail {
                 storage.amount_data_avail = query_ideviceinfo_key_u64(
                     udid,
                     network,
@@ -3962,7 +5140,7 @@ fn probe_device_facts(udid: &str, device_id: Option<u32>, network: bool) -> Prob
                     );
                 }
             }
-            if storage.apps_u.is_none() {
+            if missing.need_apps {
                 storage.apps_u = query_ideviceinfo_key_u64(
                     udid,
                     network,
@@ -3971,7 +5149,7 @@ fn probe_device_facts(udid: &str, device_id: Option<u32>, network: bool) -> Prob
                     fast,
                 );
             }
-            if storage.photos_u.is_none() {
+            if missing.need_photos {
                 storage.photos_u = query_ideviceinfo_key_u64(
                     udid,
                     network,
@@ -3980,7 +5158,7 @@ fn probe_device_facts(udid: &str, device_id: Option<u32>, network: bool) -> Prob
                     Duration::from_secs(8),
                 );
             }
-            if storage.media_u.is_none() {
+            if missing.need_media {
                 storage.media_u = query_ideviceinfo_key_u64(
                     udid,
                     network,
@@ -3992,7 +5170,7 @@ fn probe_device_facts(udid: &str, device_id: Option<u32>, network: bool) -> Prob
             populate_storage_facts(&mut facts, storage);
         }
 
-        if facts.battery_percent.is_none()
+        if missing.need_battery_basic
             && let Some(batt) = query_ideviceinfo_plist(udid, network, "com.apple.mobile.battery")
         {
             facts.battery_percent =
@@ -4000,7 +5178,7 @@ fn probe_device_facts(udid: &str, device_id: Option<u32>, network: bool) -> Prob
             facts.is_charging = batt.get("BatteryIsCharging").and_then(|v| v.as_boolean());
         }
 
-        if facts.wifi_sync_enabled.is_none()
+        if missing.need_wifi
             && let Some(wifi) =
                 query_ideviceinfo_plist(udid, network, "com.apple.mobile.wireless_lockdown")
         {
@@ -4009,7 +5187,7 @@ fn probe_device_facts(udid: &str, device_id: Option<u32>, network: bool) -> Prob
                 .and_then(|v| v.as_boolean());
         }
 
-        if facts.developer_mode.is_none() {
+        if missing.need_developer_mode {
             facts.developer_mode = query_ideviceinfo_key_bool(
                 udid,
                 network,
@@ -4019,7 +5197,7 @@ fn probe_device_facts(udid: &str, device_id: Option<u32>, network: bool) -> Prob
         }
     }
 
-    if facts.battery.is_none() && usbmux::find_safe_tool("idevicediagnostics").is_some() {
+    if missing.need_smart_battery && usbmux::find_safe_tool("idevicediagnostics").is_some() {
         let args = usbmux::device_helper_args(udid, network, &["ioregentry", "AppleSmartBattery"]);
         if let Ok(xml) = usbmux::run_helper_arg_array_with_timeout(
             "idevicediagnostics",
@@ -4038,9 +5216,12 @@ fn probe_device_facts(udid: &str, device_id: Option<u32>, network: bool) -> Prob
     facts
 }
 
-/// Probe diagnostic crash logs without modifying the device (`idevicecrashreport -k` into a private temp dir).
-/// When `idevicecrashreport` is missing or fails, returns an explicit `unavailable_reason` instead of 0 B.
-fn probe_crash_log_items(udid: &str, network: bool) -> (Vec<IphoneCleanupItem>, Option<String>) {
+/// CLI fallback: probe diagnostic crash logs without modifying the device (`idevicecrashreport -k`
+/// into a private temp dir) when native `com.apple.crashreportcopymobile` AFC is unavailable.
+fn probe_crash_log_items_cli(
+    udid: &str,
+    network: bool,
+) -> (Vec<IphoneCleanupItem>, Option<String>) {
     if usbmux::find_safe_tool("idevicecrashreport").is_none() {
         return (Vec::new(), Some("tool_missing:idevicecrashreport".into()));
     }
@@ -5348,5 +6529,604 @@ mod tests {
         assert!(safari_png_len.is_some_and(|n| n > 100));
         assert!(dcim_buckets.is_some_and(|n| n > 0));
         assert!(sample_thumb_ok);
+    }
+
+    #[test]
+    #[ignore = "requires a live USB-attached paired iOS device"]
+    fn live_usb_dcim_and_crash_logs_native_afc_smoke() {
+        let devs = usbmux::list_usbmux_devices().unwrap();
+        let usb = devs
+            .into_iter()
+            .find(|d| !d.connection_type.eq_ignore_ascii_case("Network"))
+            .expect("attach an iPhone over USB");
+        let mut session =
+            usbmux::LockdownTlsSession::connect(usb.device_id, &usb.serial_number).unwrap();
+
+        let dcim_start = Instant::now();
+        let afc_stream = session
+            .connect_service("com.apple.afc", Duration::from_secs(10))
+            .expect("connect com.apple.afc");
+        let mut afc = usbmux::AfcClient::new(afc_stream);
+        let sources = enumerate_dcim_on_afc(&mut afc, |_, _, _, _| {}).unwrap();
+        let dcim_elapsed = dcim_start.elapsed();
+        let info_errors = sources.iter().filter(|s| s.info_error.is_some()).count();
+
+        let crash_start = Instant::now();
+        let crash_count = session
+            .connect_crash_reports(Duration::from_secs(6))
+            .and_then(|mut crash_afc| walk_crash_logs_on_afc(&mut crash_afc).ok())
+            .map(|items| items.len());
+        let crash_elapsed = crash_start.elapsed();
+
+        eprintln!(
+            "live native AFC smoke: dcim_items={} info_errors={} in {:?}; crash_logs={:?} in {:?}",
+            sources.len(),
+            info_errors,
+            dcim_elapsed,
+            crash_count,
+            crash_elapsed
+        );
+        assert!(!sources.is_empty());
+        assert_eq!(info_errors, 0);
+    }
+
+    #[cfg(unix)]
+    fn spawn_mock_afc_server(
+        dirs: HashMap<String, Vec<String>>,
+        infos: HashMap<String, Result<Vec<u8>, u64>>,
+        files: HashMap<String, Vec<u8>>,
+        abort_after_packets: Option<usize>,
+    ) -> (
+        usbmux::AfcClient,
+        std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        std::thread::JoinHandle<()>,
+    ) {
+        use std::io::Write;
+        use std::os::unix::net::UnixStream;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        const MAGIC: &[u8; 8] = b"CFA6LPAA";
+        const HDR_LEN: usize = 40;
+        const OP_STATUS: u64 = 0x01;
+        const OP_DATA: u64 = 0x02;
+        const OP_READ_DIR: u64 = 0x03;
+        const OP_GET_FILE_INFO: u64 = 0x0A;
+        const OP_FILE_OPEN: u64 = 0x0D;
+        const OP_FILE_OPEN_RES: u64 = 0x0E;
+        const OP_FILE_READ: u64 = 0x0F;
+        const OP_FILE_CLOSE: u64 = 0x14;
+
+        fn send_pkt(stream: &mut UnixStream, num: u64, op: u64, hdr_payload: &[u8], data: &[u8]) {
+            let this_len = (HDR_LEN + hdr_payload.len()) as u64;
+            let entire_len = this_len + data.len() as u64;
+            let mut buf = Vec::with_capacity(entire_len as usize);
+            buf.extend_from_slice(MAGIC);
+            buf.extend_from_slice(&entire_len.to_le_bytes());
+            buf.extend_from_slice(&this_len.to_le_bytes());
+            buf.extend_from_slice(&num.to_le_bytes());
+            buf.extend_from_slice(&op.to_le_bytes());
+            buf.extend_from_slice(hdr_payload);
+            buf.extend_from_slice(data);
+            let _ = stream.write_all(&buf);
+            let _ = stream.flush();
+        }
+
+        let (client, mut server) = UnixStream::pair().unwrap();
+        let file_opens = Arc::new(AtomicUsize::new(0));
+        let opens_bg = Arc::clone(&file_opens);
+        let handle = std::thread::spawn(move || {
+            let mut open_handles: HashMap<u64, (Vec<u8>, usize)> = HashMap::new();
+            let mut next_handle: u64 = 1;
+            let mut count = 0usize;
+            loop {
+                let mut hdr = [0u8; HDR_LEN];
+                if server.read_exact(&mut hdr).is_err() {
+                    break;
+                }
+                let entire_len = u64::from_le_bytes(hdr[8..16].try_into().unwrap()) as usize;
+                let num = u64::from_le_bytes(hdr[24..32].try_into().unwrap());
+                let op = u64::from_le_bytes(hdr[32..40].try_into().unwrap());
+                let mut body = vec![0u8; entire_len.saturating_sub(HDR_LEN)];
+                if !body.is_empty() && server.read_exact(&mut body).is_err() {
+                    break;
+                }
+                count += 1;
+                if abort_after_packets.is_some_and(|limit| count > limit) {
+                    break;
+                }
+                match op {
+                    OP_READ_DIR => {
+                        let path = std::str::from_utf8(body.strip_suffix(&[0]).unwrap_or(&body))
+                            .unwrap_or("");
+                        if let Some(entries) = dirs.get(path) {
+                            let mut payload = Vec::new();
+                            payload.extend_from_slice(b".\0..\0");
+                            for entry in entries {
+                                payload.extend_from_slice(entry.as_bytes());
+                                payload.push(0);
+                            }
+                            send_pkt(&mut server, num, OP_DATA, &[], &payload);
+                        } else {
+                            send_pkt(&mut server, num, OP_STATUS, &8u64.to_le_bytes(), &[]);
+                        }
+                    }
+                    OP_GET_FILE_INFO => {
+                        let path = std::str::from_utf8(body.strip_suffix(&[0]).unwrap_or(&body))
+                            .unwrap_or("");
+                        match infos.get(path) {
+                            Some(Ok(kv)) => send_pkt(&mut server, num, OP_DATA, &[], kv),
+                            Some(Err(code)) => {
+                                send_pkt(&mut server, num, OP_STATUS, &code.to_le_bytes(), &[])
+                            }
+                            None => send_pkt(&mut server, num, OP_STATUS, &8u64.to_le_bytes(), &[]),
+                        }
+                    }
+                    OP_FILE_OPEN => {
+                        opens_bg.fetch_add(1, Ordering::SeqCst);
+                        let raw_path = body.get(8..).unwrap_or(&[]);
+                        let path =
+                            std::str::from_utf8(raw_path.strip_suffix(&[0]).unwrap_or(raw_path))
+                                .unwrap_or("");
+                        if let Some(content) = files.get(path) {
+                            let h = next_handle;
+                            next_handle += 1;
+                            open_handles.insert(h, (content.clone(), 0));
+                            send_pkt(&mut server, num, OP_FILE_OPEN_RES, &h.to_le_bytes(), &[]);
+                        } else {
+                            send_pkt(&mut server, num, OP_STATUS, &8u64.to_le_bytes(), &[]);
+                        }
+                    }
+                    OP_FILE_READ => {
+                        let h = u64::from_le_bytes(body[0..8].try_into().unwrap());
+                        let ask = u64::from_le_bytes(body[8..16].try_into().unwrap()) as usize;
+                        if let Some((content, pos)) = open_handles.get_mut(&h) {
+                            if *pos >= content.len() {
+                                send_pkt(&mut server, num, OP_DATA, &[], &[]);
+                            } else {
+                                let end = (*pos + ask).min(content.len());
+                                let chunk = content[*pos..end].to_vec();
+                                *pos = end;
+                                send_pkt(&mut server, num, OP_DATA, &[], &chunk);
+                            }
+                        } else {
+                            send_pkt(&mut server, num, OP_STATUS, &1u64.to_le_bytes(), &[]);
+                        }
+                    }
+                    OP_FILE_CLOSE => {
+                        let h = u64::from_le_bytes(body[0..8].try_into().unwrap());
+                        open_handles.remove(&h);
+                        send_pkt(&mut server, num, OP_STATUS, &0u64.to_le_bytes(), &[]);
+                    }
+                    _ => send_pkt(&mut server, num, OP_STATUS, &1u64.to_le_bytes(), &[]),
+                }
+            }
+        });
+        (
+            usbmux::AfcClient::new(usbmux::LockdownServiceStream::Plain(client)),
+            file_opens,
+            handle,
+        )
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn native_afc_dcim_enumeration_preserves_companions_and_aborts_on_transport_drop() {
+        let mut dirs = HashMap::new();
+        dirs.insert("/DCIM".into(), vec!["100APPLE".into(), "101APPLE".into()]);
+        dirs.insert(
+            "/DCIM/100APPLE".into(),
+            vec![
+                "IMG_0001.HEIC".into(),
+                "IMG_0001.MOV".into(),
+                "IMG_0001.AAE".into(),
+                "IMG_0002.HEIC".into(),
+            ],
+        );
+        dirs.insert("/DCIM/101APPLE".into(), vec!["IMG_0003.MOV".into()]);
+
+        let reg = |sz: u64, ts: i64| -> Result<Vec<u8>, u64> {
+            Ok(format!("st_size\0{sz}\0st_mtime\0{ts}000000000\0st_ifmt\0S_IFREG\0").into_bytes())
+        };
+        let dir = || -> Result<Vec<u8>, u64> { Ok(b"st_size\068\0st_ifmt\0S_IFDIR\0".to_vec()) };
+
+        let mut infos = HashMap::new();
+        infos.insert("/DCIM/100APPLE".into(), dir());
+        infos.insert("/DCIM/101APPLE".into(), dir());
+        infos.insert(
+            "/DCIM/100APPLE/IMG_0001.HEIC".into(),
+            reg(3_500_000, 1_734_000_100),
+        );
+        // Protocol-level AFC_OP_STATUS on a Live Photo MOV must preserve info_error without aborting.
+        infos.insert("/DCIM/100APPLE/IMG_0001.MOV".into(), Err(7));
+        infos.insert(
+            "/DCIM/100APPLE/IMG_0001.AAE".into(),
+            reg(1_200, 1_734_000_100),
+        );
+        infos.insert("/DCIM/100APPLE/IMG_0002.HEIC".into(), reg(0, 1_734_000_200));
+        infos.insert(
+            "/DCIM/101APPLE/IMG_0003.MOV".into(),
+            reg(42_000_000, 1_734_000_300),
+        );
+
+        let (mut afc, opens, handle) =
+            spawn_mock_afc_server(dirs.clone(), infos.clone(), HashMap::new(), None);
+        let mut progress_steps = Vec::new();
+        let sources = enumerate_dcim_on_afc(&mut afc, |done, total, count, path| {
+            progress_steps.push((done, total, count, path.to_owned()));
+        })
+        .unwrap();
+        drop(afc);
+        handle.join().unwrap();
+
+        assert_eq!(opens.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(sources.len(), 3);
+        assert_eq!(sources[0].item.filename, "IMG_0003.MOV"); // newest first
+        assert_eq!(sources[1].item.filename, "IMG_0002.HEIC");
+        assert!(sources[1].item.icloud_only);
+        assert_eq!(sources[2].item.filename, "IMG_0001.HEIC");
+        assert_eq!(sources[2].item.kind, IphonePhotoKind::LivePhoto);
+        assert!(sources[2].item.has_edit_pair);
+        let mov_comp = sources[2]
+            .companions
+            .iter()
+            .find(|c| c.filename == "IMG_0001.MOV")
+            .expect("unverified MOV companion must never be dropped");
+        assert!(
+            mov_comp
+                .info_error
+                .as_deref()
+                .is_some_and(|e| e.contains("afc_info_status"))
+        );
+        assert_eq!(progress_steps.first().unwrap().0, 0);
+        assert_eq!(progress_steps.last().unwrap().0, 2);
+        assert_eq!(progress_steps.last().unwrap().1, 2);
+
+        // Transport drop mid-bucket must abort immediately with Err instead of emitting bogus items.
+        let (mut afc_drop, _, handle_drop) =
+            spawn_mock_afc_server(dirs.clone(), infos.clone(), HashMap::new(), Some(3));
+        let err = enumerate_dcim_on_afc(&mut afc_drop, |_, _, _, _| {}).unwrap_err();
+        assert!(!afc_drop.is_alive());
+        assert!(!err.message.is_empty());
+        drop(afc_drop);
+        handle_drop.join().unwrap();
+
+        // An existing bucket whose read_dir returns AFC_OP_STATUS must error instead of being silently skipped.
+        let mut unreadable_dirs = dirs.clone();
+        unreadable_dirs.remove("/DCIM/101APPLE");
+        let (mut afc_unreadable, _, handle_unreadable) =
+            spawn_mock_afc_server(unreadable_dirs, infos.clone(), HashMap::new(), None);
+        let bucket_err = enumerate_dcim_on_afc(&mut afc_unreadable, |_, _, _, _| {}).unwrap_err();
+        assert_eq!(bucket_err.message, "afc_dcim_bucket_unreadable");
+        assert!(afc_unreadable.is_alive());
+        drop(afc_unreadable);
+        handle_unreadable.join().unwrap();
+
+        // By contrast, a genuinely empty bucket (AFC_OP_DATA with "." and "..") succeeds cleanly.
+        let mut empty_bucket_dirs = dirs;
+        empty_bucket_dirs.insert("/DCIM/101APPLE".into(), Vec::new());
+        let (mut afc_empty, _, handle_empty) =
+            spawn_mock_afc_server(empty_bucket_dirs, infos, HashMap::new(), None);
+        let with_empty = enumerate_dcim_on_afc(&mut afc_empty, |_, _, _, _| {}).unwrap();
+        assert_eq!(with_empty.len(), 2);
+        drop(afc_empty);
+        handle_empty.join().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn native_afc_sandbox_crash_logs_and_streaming_pull_avoid_unnecessary_reads() {
+        let mut dirs = HashMap::new();
+        dirs.insert(
+            "/Documents".into(),
+            vec!["BigMovie.mkv".into(), "Sub".into()],
+        );
+        dirs.insert("/".into(), vec!["app.ips".into(), "Retired".into()]);
+        dirs.insert("/Retired".into(), vec!["kernel.panic".into()]);
+
+        let reg = |sz: u64, ts: i64| -> Result<Vec<u8>, u64> {
+            Ok(format!("st_size\0{sz}\0st_mtime\0{ts}000000000\0st_ifmt\0S_IFREG\0").into_bytes())
+        };
+        let dir = || -> Result<Vec<u8>, u64> { Ok(b"st_size\068\0st_ifmt\0S_IFDIR\0".to_vec()) };
+
+        let mut infos = HashMap::new();
+        infos.insert(
+            "/Documents/BigMovie.mkv".into(),
+            reg(900_000_000, 1_734_000_000),
+        );
+        infos.insert("/Documents/Sub".into(), dir());
+        infos.insert("/app.ips".into(), reg(12_345, 1_734_000_000));
+        infos.insert("/Retired".into(), dir());
+        infos.insert("/Retired/kernel.panic".into(), reg(99_999, 1_734_000_000));
+
+        let mut files = HashMap::new();
+        files.insert(
+            "/DCIM/100APPLE/IMG_1.HEIC".into(),
+            b"native-afc-photo-bytes".to_vec(),
+        );
+
+        let (mut afc, opens, handle) = spawn_mock_afc_server(dirs, infos, files, None);
+
+        // 1) Sandbox listing over persistent house_arrest AFC opens 0 files
+        let sandbox = list_sandbox_on_afc(&mut afc, "Documents").unwrap();
+        assert_eq!(sandbox.len(), 2);
+        assert_eq!(sandbox[0].name, "BigMovie.mkv");
+        assert_eq!(sandbox[0].size_bytes, 900_000_000);
+        assert!(sandbox[1].is_dir);
+
+        // 2) Crash-log metadata walk measures nested logs with ZERO file reads over USB
+        let logs = walk_crash_logs_on_afc(&mut afc).unwrap();
+        assert_eq!(logs.len(), 2);
+        assert_eq!(logs[0].path, "/DiagnosticReports/Retired/kernel.panic");
+        assert_eq!(logs[0].size_bytes, 99_999);
+        assert_eq!(logs[1].path, "/DiagnosticReports/app.ips");
+        assert_eq!(opens.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        // 3) Streaming native AFC pull verifies exact size and rejects truncated reads
+        let tmp = tempfile::tempdir().unwrap();
+        let pulled = pull_native_afc_file_verified(
+            &mut afc,
+            "/DCIM/100APPLE/IMG_1.HEIC",
+            "IMG_1.HEIC",
+            Some(22),
+            tmp.path(),
+        )
+        .unwrap();
+        assert_eq!(fs::read(&pulled).unwrap(), b"native-afc-photo-bytes");
+
+        let trunc = pull_native_afc_file_verified(
+            &mut afc,
+            "/DCIM/100APPLE/IMG_1.HEIC",
+            "IMG_1.HEIC",
+            Some(999),
+            tmp.path(),
+        )
+        .unwrap_err();
+        assert_eq!(trunc.code, "E_CHECKSUM");
+        assert_eq!(trunc.message, "afc_get_truncated");
+        assert_eq!(opens.load(std::sync::atomic::Ordering::SeqCst), 2);
+
+        drop(afc);
+        handle.join().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn crash_log_walk_and_archive_propagate_unreadable_dirs_and_copy_without_cli() {
+        let reg = |sz: u64, ts: i64| -> Result<Vec<u8>, u64> {
+            Ok(format!("st_size\0{sz}\0st_mtime\0{ts}000000000\0st_ifmt\0S_IFREG\0").into_bytes())
+        };
+        let dir = || -> Result<Vec<u8>, u64> { Ok(b"st_size\068\0st_ifmt\0S_IFDIR\0".to_vec()) };
+
+        // 1) Root "/" returning AFC_OP_STATUS must error (never silently claim 0 crash logs).
+        let (mut afc_no_root, _, h_no_root) =
+            spawn_mock_afc_server(HashMap::new(), HashMap::new(), HashMap::new(), None);
+        let root_err = walk_crash_logs_on_afc(&mut afc_no_root).unwrap_err();
+        assert_eq!(root_err.message, "afc_crash_logs_unavailable");
+        drop(afc_no_root);
+        h_no_root.join().unwrap();
+
+        // 2) Empty root "/" returning AFC_OP_DATA succeeds with 0 items.
+        let mut empty_dirs = HashMap::new();
+        empty_dirs.insert("/".into(), Vec::new());
+        let (mut afc_empty, _, h_empty) =
+            spawn_mock_afc_server(empty_dirs, HashMap::new(), HashMap::new(), None);
+        assert!(walk_crash_logs_on_afc(&mut afc_empty).unwrap().is_empty());
+        drop(afc_empty);
+        h_empty.join().unwrap();
+
+        // 3) Nested unreadable directory returns explicit error instead of silently skipping.
+        let mut bad_nested_dirs = HashMap::new();
+        bad_nested_dirs.insert("/".into(), vec!["Retired".into()]);
+        let mut bad_nested_infos = HashMap::new();
+        bad_nested_infos.insert("/Retired".into(), dir());
+        let (mut afc_bad_nested, _, h_bad_nested) =
+            spawn_mock_afc_server(bad_nested_dirs, bad_nested_infos, HashMap::new(), None);
+        let nested_err = walk_crash_logs_on_afc(&mut afc_bad_nested).unwrap_err();
+        assert_eq!(nested_err.message, "afc_crash_logs_dir_unreadable");
+        drop(afc_bad_nested);
+        h_bad_nested.join().unwrap();
+
+        // 4) Native AFC archiving copies nested logs into recovery dir without `idevicecrashreport`
+        //    and skips unchanged files on a second run.
+        let mut dirs = HashMap::new();
+        dirs.insert("/".into(), vec!["app.ips".into(), "Retired".into()]);
+        dirs.insert("/Retired".into(), vec!["kernel.panic".into()]);
+        let mut infos = HashMap::new();
+        infos.insert("/app.ips".into(), reg(11, 1_734_000_000));
+        infos.insert("/Retired".into(), dir());
+        infos.insert("/Retired/kernel.panic".into(), reg(16, 1_734_000_000));
+        let mut files = HashMap::new();
+        files.insert("/app.ips".into(), b"crash-log-1".to_vec());
+        files.insert("/Retired/kernel.panic".into(), b"kernel-panic-log".to_vec());
+
+        let (mut afc_arch, opens, h_arch) = spawn_mock_afc_server(dirs, infos, files, None);
+        let tmp = tempfile::tempdir().unwrap();
+        let logs_dir = tmp.path().join("crash-logs");
+        let copied = archive_crash_logs_on_afc(&mut afc_arch, &logs_dir).unwrap();
+        assert_eq!(copied, 27);
+        assert_eq!(fs::read(logs_dir.join("app.ips")).unwrap(), b"crash-log-1");
+        assert_eq!(
+            fs::read(logs_dir.join("Retired/kernel.panic")).unwrap(),
+            b"kernel-panic-log"
+        );
+        assert_eq!(opens.load(std::sync::atomic::Ordering::SeqCst), 2);
+
+        // Second archive run sees matching sizes on disk and transfers 0 additional files.
+        let copied_again = archive_crash_logs_on_afc(&mut afc_arch, &logs_dir).unwrap();
+        assert_eq!(copied_again, 0);
+        assert_eq!(opens.load(std::sync::atomic::Ordering::SeqCst), 2);
+
+        drop(afc_arch);
+        h_arch.join().unwrap();
+    }
+
+    #[test]
+    fn single_flight_coalesces_concurrent_callers_into_one_execution() {
+        use std::sync::{
+            Barrier,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        let sf: Arc<SingleFlight<String, usize>> = Arc::new(SingleFlight::default());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let start = Arc::new(Barrier::new(4));
+        let mut handles = Vec::new();
+        for _ in 0..4 {
+            let sf = Arc::clone(&sf);
+            let calls = Arc::clone(&calls);
+            let start = Arc::clone(&start);
+            handles.push(std::thread::spawn(move || {
+                start.wait();
+                sf.run("udid-same".into(), || {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(40));
+                    Ok(42)
+                })
+                .unwrap()
+            }));
+        }
+        for h in handles {
+            assert_eq!(h.join().unwrap(), 42);
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn media_thumbnail_parsers_reject_disguised_files_and_sandbox_valid_images() {
+        use base64::Engine as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let fake_pdf_as_jpg = tmp.path().join("evil.jpg");
+        fs::write(
+            &fake_pdf_as_jpg,
+            b"%PDF-1.7\n1 0 obj << /S /JavaScript >>\n",
+        )
+        .unwrap();
+        assert!(!is_allowed_sips_image_source(&fake_pdf_as_jpg));
+        assert!(!run_sips_jpeg_thumb(
+            &fake_pdf_as_jpg,
+            &tmp.path().join("out-pdf.jpg")
+        ));
+
+        let fake_html_as_mov = tmp.path().join("evil.mov");
+        fs::write(&fake_html_as_mov, b"<html><script>alert(1)</script></html>").unwrap();
+        assert!(!is_allowed_qlmanage_video_source(&fake_html_as_mov));
+        assert!(!render_thumbnail_to_jpeg(
+            &fake_html_as_mov,
+            true,
+            &tmp.path().join("out-mov.jpg")
+        ));
+
+        // Symlink pointing to a valid image must still be refused by the source guard.
+        let valid_png = tmp.path().join("ok.png");
+        let png_bytes = base64::engine::general_purpose::STANDARD
+            .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+            .unwrap();
+        fs::write(&valid_png, &png_bytes).unwrap();
+        assert!(is_allowed_sips_image_source(&valid_png));
+        #[cfg(unix)]
+        {
+            let link = tmp.path().join("link.png");
+            std::os::unix::fs::symlink(&valid_png, &link).unwrap();
+            assert!(!is_allowed_sips_image_source(&link));
+        }
+
+        // Valid ISO-BMFF header passes video preflight only with an allowlisted video extension.
+        let valid_mov = tmp.path().join("clip.mov");
+        fs::write(&valid_mov, b"\x00\x00\x00\x14ftypqt  \x00\x00\x00\x00qt  ").unwrap();
+        assert!(is_allowed_qlmanage_video_source(&valid_mov));
+        let renamed_pdf = tmp.path().join("clip.pdf");
+        fs::write(
+            &renamed_pdf,
+            b"\x00\x00\x00\x14ftypqt  \x00\x00\x00\x00qt  ",
+        )
+        .unwrap();
+        assert!(!is_allowed_qlmanage_video_source(&renamed_pdf));
+
+        if cfg!(target_os = "macos") && Path::new("/usr/bin/sips").is_file() {
+            let rendered = tmp.path().join("rendered.jpg");
+            assert!(run_sips_jpeg_thumb(&valid_png, &rendered));
+            assert!(is_valid_jpeg_bytes(&fs::read(&rendered).unwrap()));
+        }
+
+        // Seatbelt command builder must fail closed for unsafe writable_dir values.
+        assert!(
+            build_sandboxed_media_command(
+                Path::new("/usr/bin/sips"),
+                Some(Path::new("/tmp/unsafe\"quote")),
+            )
+            .is_none()
+        );
+        assert!(
+            build_sandboxed_media_command(
+                Path::new("/usr/bin/sips"),
+                Some(Path::new("relative/dir")),
+            )
+            .is_none()
+        );
+        if cfg!(target_os = "macos") && Path::new("/usr/bin/sandbox-exec").is_file() {
+            let cmd = build_sandboxed_media_command(Path::new("/usr/bin/sips"), Some(tmp.path()))
+                .expect("valid dir should build Seatbelt command");
+            assert_eq!(cmd.get_program(), Path::new("/usr/bin/sandbox-exec"));
+        }
+    }
+
+    #[test]
+    fn photo_preview_cli_timeout_scales_for_large_media_up_to_transfer_limit() {
+        assert_eq!(photo_preview_cli_timeout(0), Duration::from_secs(60));
+        assert_eq!(
+            photo_preview_cli_timeout(80 * 1024 * 1024),
+            Duration::from_secs(140)
+        );
+        assert_eq!(
+            photo_preview_cli_timeout(MAX_VIDEO_PREVIEW_BYTES),
+            Duration::from_secs(560)
+        );
+        assert_eq!(
+            photo_preview_cli_timeout(2 * 1024 * 1024 * 1024),
+            usbmux::HELPER_TIMEOUT_TRANSFER
+        );
+    }
+
+    #[test]
+    fn partial_native_probe_preserves_field_level_cli_fallbacks() {
+        // Native TLS returned only battery & Wi-Fi, while disk_usage and diagnostics timed out.
+        let mut facts = ProbedDeviceFacts {
+            battery_percent: Some(85),
+            wifi_sync_enabled: Some(true),
+            ..ProbedDeviceFacts::default()
+        };
+        let mut storage = StorageProbeValues::default();
+        let partial = missing_probe_fallbacks(&facts, &storage);
+        assert!(partial.any_ideviceinfo());
+        assert!(partial.need_cap);
+        assert!(partial.need_avail);
+        assert!(partial.need_apps);
+        assert!(partial.need_photos);
+        assert!(partial.need_media);
+        assert!(!partial.need_battery_basic);
+        assert!(!partial.need_wifi);
+        assert!(partial.need_developer_mode);
+        assert!(partial.need_smart_battery);
+
+        // Once all fields are populated natively, zero CLI fallbacks are triggered.
+        storage.total_disk = Some(256_000_000_000);
+        storage.amount_data_avail = Some(64_000_000_000);
+        storage.apps_u = Some(10_000_000_000);
+        storage.photos_u = Some(20_000_000_000);
+        storage.media_u = Some(5_000_000_000);
+        facts.developer_mode = Some(false);
+        facts.battery = Some(IphoneBatteryHealth {
+            cycle_count: 100,
+            nominal_mah: 4224,
+            design_mah: 4400,
+            health_percent: 96.0,
+            current_percent: 85,
+            is_charging: false,
+            temperature_c: Some(29.0),
+            power_watts: None,
+        });
+        let complete = missing_probe_fallbacks(&facts, &storage);
+        assert!(!complete.any_ideviceinfo());
+        assert!(!complete.need_smart_battery);
     }
 }

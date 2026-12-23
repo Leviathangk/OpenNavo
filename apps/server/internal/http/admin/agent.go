@@ -77,6 +77,7 @@ func (w *agentWriter) Write(b []byte) (int, error) {
 
 var responseCode = regexp.MustCompile(`"code"\s*:\s*"([0-9]{4})"`)
 var agentToolPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,127}$`)
+var agentRequestIDPattern = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,128}$`)
 
 func (h *Handler) AgentMiddleware(policies map[string]AgentPolicy) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -96,7 +97,18 @@ func (h *Handler) AgentMiddleware(policies map[string]AgentPolicy) gin.HandlerFu
 			respond.Error(c, domain.Forbidden(http.StatusForbidden, "operation_not_exposed"), true)
 			return
 		}
-		op := &domain.Operation{RequestID: c.GetString("requestId"), Name: p.Operation, Tool: c.GetHeader("X-Agent-Tool"), ActorName: id.ClientName, ActorID: &id.UserID, AgentClientID: id.ClientID, AgentTokenID: id.ID, Permissions: id.Permissions, RequiredPermissions: p.Permissions, AllowDelete: id.AllowDelete, DryRun: c.Query("dryRun") == "true"}
+		clientRequestID := c.GetHeader("X-Request-ID")
+		if !agentRequestIDPattern.MatchString(clientRequestID) {
+			respond.Error(c, domain.Rejected("header_invalid:X-Request-ID"), true)
+			return
+		}
+		// Generate the canonical audit request_id server-side (matching agentUpload) so one client
+		// cannot squat another client's request_id in agent_call_logs or content_revision_requests.
+		// Same-client replay is still enforced via UNIQUE(client_id, client_request_id).
+		requestID := rand.Text()
+		c.Set("requestId", requestID)
+		c.Header("X-Request-ID", requestID)
+		op := &domain.Operation{RequestID: requestID, Name: p.Operation, Tool: c.GetHeader("X-Agent-Tool"), ActorName: id.ClientName, ActorID: &id.UserID, AgentClientID: id.ClientID, AgentTokenID: id.ID, Permissions: id.Permissions, RequiredPermissions: p.Permissions, AllowDelete: id.AllowDelete, DryRun: c.Query("dryRun") == "true"}
 		op.WebBaseURL = h.Management.Config.WebBaseURL
 		if c.Request.Method != http.MethodGet && !p.Introspection && !agentControlOperation(p.Operation) {
 			var err error
@@ -106,15 +118,17 @@ func (h *Handler) AgentMiddleware(policies map[string]AgentPolicy) gin.HandlerFu
 				return
 			}
 		}
-		if c.GetHeader("X-Request-ID") == "" || len(c.GetHeader("X-Request-ID")) > 128 {
-			respond.Error(c, domain.Rejected("header_invalid:X-Request-ID"), true)
-			return
-		}
 		if !p.Introspection && !agentToolPattern.MatchString(op.Tool) {
 			respond.Error(c, domain.Rejected("header_invalid:X-Agent-Tool"), true)
 			return
 		}
-		callID, finish, ok := beginAgentCall(c, svc, id, op, c.GetHeader("X-Agent-Client-IP"), c.Request.Method != "GET" && !p.Introspection)
+		// Enforce per-minute call quota before inserting into agent_call_logs so a misbehaving agent
+		// cannot bypass rate limits to flood audit tables or pre-allocate request slots.
+		if err := svc.ReserveCall(c.Request.Context(), id); err != nil {
+			respond.Error(c, err, true)
+			return
+		}
+		callID, finish, ok := beginAgentCall(c, svc, id, op, c.GetHeader("X-Agent-Client-IP"), c.Request.Method != "GET" && !p.Introspection, clientRequestID)
 		if !ok {
 			return
 		}
@@ -153,7 +167,7 @@ func (h *Handler) AgentMiddleware(policies map[string]AgentPolicy) gin.HandlerFu
 		if c.Request.Method != "GET" && !p.Introspection && !op.DryRun {
 			write = 1
 		}
-		if err := svc.Reserve(c.Request.Context(), id, write, 0); err != nil {
+		if err := svc.ReserveWrite(c.Request.Context(), id, write, 0); err != nil {
 			respond.Error(c, err, true)
 			return
 		}
@@ -161,7 +175,7 @@ func (h *Handler) AgentMiddleware(policies map[string]AgentPolicy) gin.HandlerFu
 		for k := range body {
 			fields = append(fields, k)
 		}
-		summary, _ := json.Marshal(map[string]any{"fields": fields})
+		summary, _ := json.Marshal(map[string]any{"fields": fields, "clientRequestId": clientRequestID})
 		if err := svc.Store.DB.WithContext(c.Request.Context()).Exec(`UPDATE agent_call_logs SET params_summary=?::jsonb,llm_operation=? WHERE id=?`, string(summary), false, callID).Error; err != nil {
 			respond.Error(c, err, true)
 			return
@@ -193,7 +207,7 @@ func (h *Handler) agentUpload(c *gin.Context) {
 	c.Header("X-Request-ID", requestID)
 	op := &domain.Operation{RequestID: requestID, Name: "uploadAssetWithTicket", Tool: grant.Tool, ActorName: id.ClientName, ActorID: &id.UserID, AgentClientID: id.ClientID, AgentTokenID: id.ID, Permissions: id.Permissions, RequiredPermissions: []string{"catalog:asset:upload"}, AllowDelete: id.AllowDelete, Execution: grant.Execution}
 	op.WebBaseURL = h.Management.Config.WebBaseURL
-	callID, finish, ok := beginAgentCall(c, svc, id, op, ip, true)
+	callID, finish, ok := beginAgentCall(c, svc, id, op, ip, true, "")
 	if !ok {
 		return
 	}
@@ -215,15 +229,19 @@ func (h *Handler) agentUpload(c *gin.Context) {
 	c.Next()
 }
 
-// beginAgentCall binds the identity to the request and reserves its request ID first, before business commits can
+// beginAgentCall binds the identity to the request and reserves its per-client request ID first, before business commits can
 // hide conflicts. finish records the outcome; summaries include field names only, never bodies or credentials.
-func beginAgentCall(c *gin.Context, svc *agent.Service, id agent.Identity, op *domain.Operation, ip string, write bool) (int64, func(), bool) {
+func beginAgentCall(c *gin.Context, svc *agent.Service, id agent.Identity, op *domain.Operation, ip string, write bool, clientRequestID string) (int64, func(), bool) {
 	c.Request = c.Request.WithContext(domain.WithOperation(c.Request.Context(), op))
 	c.Set("agentIdentity", id)
 	c.Set("adminActor", store.AuditActor{ID: &id.UserID, IP: ip, UserAgent: c.GetHeader("User-Agent")})
 	c.Set("userId", id.UserID)
+	var clientReqParam any
+	if clientRequestID != "" {
+		clientReqParam = clientRequestID
+	}
 	var callID int64
-	if err := svc.Store.DB.WithContext(c.Request.Context()).Raw(`INSERT INTO agent_call_logs(request_id,client_id,client_name,token_id,token_prefix,tool,operation_id,code,dry_run,is_write) VALUES(?,?,?,?,?,?,?,'5000',?,?) ON CONFLICT(request_id) DO NOTHING RETURNING id`, op.RequestID, id.ClientID, id.ClientName, id.ID, id.Prefix, op.Tool, op.Name, op.DryRun, write).Scan(&callID).Error; err != nil {
+	if err := svc.Store.DB.WithContext(c.Request.Context()).Raw(`INSERT INTO agent_call_logs(request_id,client_request_id,client_id,client_name,token_id,token_prefix,tool,operation_id,code,dry_run,is_write) VALUES(?,?,?,?,?,?,?,?,'5000',?,?) ON CONFLICT DO NOTHING RETURNING id`, op.RequestID, clientReqParam, id.ClientID, id.ClientName, id.ID, id.Prefix, op.Tool, op.Name, op.DryRun, write).Scan(&callID).Error; err != nil {
 		respond.Error(c, err, true)
 		return 0, nil, false
 	}

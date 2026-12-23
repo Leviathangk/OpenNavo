@@ -2,7 +2,6 @@ package admin
 
 import (
 	"context"
-	"crypto/subtle"
 	"errors"
 	"io"
 	"mime/multipart"
@@ -32,11 +31,19 @@ func (h *Handler) assetActor(ctx context.Context) (store.AuditActor, error) {
 			return actor, nil
 		}
 	}
-	token := strings.TrimPrefix(c.GetHeader("Authorization"), "Bearer ")
-	if h.CIToken == "" || subtle.ConstantTimeCompare([]byte(token), []byte(h.CIToken)) != 1 {
-		return store.AuditActor{}, &domain.AppError{Code: domain.CodeUnauthenticated, HTTPStatus: 401}
+	if isCI, ok := c.Get("adminCI"); ok && isCI == true {
+		if value, ok := c.Get("adminActor"); ok {
+			if actor, ok := value.(store.AuditActor); ok {
+				return actor, nil
+			}
+		}
+		return store.AuditActor{IP: c.ClientIP(), UserAgent: c.GetHeader("User-Agent")}, nil
 	}
-	return store.AuditActor{IP: c.ClientIP(), UserAgent: c.GetHeader("User-Agent")}, nil
+	token := strings.TrimPrefix(c.GetHeader("Authorization"), "Bearer ")
+	if h.authenticateCI(c.Request.Context(), token) {
+		return store.AuditActor{IP: c.ClientIP(), UserAgent: c.GetHeader("User-Agent")}, nil
+	}
+	return store.AuditActor{}, &domain.AppError{Code: domain.CodeUnauthenticated, HTTPStatus: 401}
 }
 func (h *Handler) UploadAsset(ctx context.Context, request adminapi.UploadAssetRequestObject) (adminapi.UploadAssetResponseObject, error) {
 	if h.Assets == nil {

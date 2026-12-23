@@ -9,6 +9,9 @@ import re
 import subprocess
 import sys
 import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
 
 
 DEFAULT_WARM_PATHS = [
@@ -20,6 +23,7 @@ PUBLIC_WARM_PATH_RE = re.compile(r'/[A-Za-z0-9/_@+.,~:-]*\Z')
 # The receiver reads at most MAX_ARCHIVE * 2 bytes from its standard input, so a payload
 # above that is rejected on the host with no context. Checking it here names the size.
 MAX_PAYLOAD = 80 * 1024 * 1024
+OIDC_FETCH_TIMEOUT = 15
 PRIVATE_WARM_PREFIXES = ('/api', '/admin', '/agent-api', '/auth', '/oauth', '/login', '/reset', '/callback',
                         '/.', '/_', '/assets', '/icons', '/screenshots', '/sitemap', '/robots')
 
@@ -39,6 +43,41 @@ def load_warm_paths(path=Path('deployment/warm-paths.json')):
     except Exception as error:
         print(f'Warning: warm-paths.json unavailable ({type(error).__name__}); using fixed public paths.', file=sys.stderr)
         return DEFAULT_WARM_PATHS
+
+
+def fetch_github_oidc_token(audience):
+    explicit = os.environ.get('CI_OIDC_TOKEN', '').strip()
+    if explicit:
+        if len(explicit) > 16384 or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7f for ch in explicit):
+            raise ValueError('invalid CI_OIDC_TOKEN')
+        return explicit
+    request_url = os.environ.get('ACTIONS_ID_TOKEN_REQUEST_URL', '').strip()
+    request_token = os.environ.get('ACTIONS_ID_TOKEN_REQUEST_TOKEN', '').strip()
+    if not request_url or not request_token:
+        return ''
+    parsed = urllib.parse.urlsplit(request_url)
+    if parsed.scheme != 'https' or not parsed.netloc:
+        raise ValueError('ACTIONS_ID_TOKEN_REQUEST_URL must use https')
+    separator = '&' if parsed.query else '?'
+    target = f'{request_url}{separator}audience={urllib.parse.quote(audience, safe="")}'
+    req = urllib.request.Request(
+        target,
+        headers={
+            'Authorization': 'Bearer ' + request_token,
+            'Accept': 'application/json; api-version=2.0',
+        },
+        method='GET',
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=OIDC_FETCH_TIMEOUT) as response:
+            data = json.loads(response.read(65536))
+    except (urllib.error.URLError, TimeoutError, ValueError) as error:
+        raise RuntimeError(f'failed to obtain GitHub Actions OIDC token ({type(error).__name__})') from None
+    token = data.get('value') if isinstance(data, dict) else None
+    if (not isinstance(token, str) or token.count('.') != 2 or len(token) > 16384
+            or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7f for ch in token)):
+        raise RuntimeError('GitHub Actions OIDC endpoint returned an invalid JWT')
+    return token
 
 
 def main():
@@ -64,6 +103,10 @@ def main():
         if len(json.dumps(body).encode()) > 1024 * 1024:
             raise ValueError('registration body is too large')
         payload = {'action': 'register-desktop', 'version': body['version'], 'body': body}
+        audience = os.environ.get('CI_OIDC_AUDIENCE', '').strip() or 'https://admin.opennavo.com'
+        ci_token = fetch_github_oidc_token(audience)
+        if ci_token:
+            payload['ci_token'] = ci_token
     elif args.desktop_info:
         payload = {'action': 'desktop-release-info', 'channel': args.desktop_info}
     elif args.desktop_version:

@@ -23,19 +23,20 @@
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options nosniff
 		Referrer-Policy strict-origin-when-cross-origin
-		?Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' {$PUBLIC_BASE_URL}; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+		?Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' {$PUBLIC_BASE_URL}; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
 		-Server
 	}
 }
 
-# Web pages allow GA4, which starts after the page is idle unless the visitor has opted out.
-# API and admin keep the policy above.
+# Web pages emit per-response hash-based CSP from Nitro (apps/web/server/plugins/csp.ts).
+# This fallback covers non-Nitro responses without script-src 'unsafe-inline', allowing only the
+# exact static themeBootScript SHA-256 hash plus consented analytics script origins.
 (security-web) {
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options nosniff
 		Referrer-Policy strict-origin-when-cross-origin
-		?Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' https://*.googletagmanager.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' {$PUBLIC_BASE_URL} https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+		?Content-Security-Policy "default-src 'self'; script-src 'self' 'sha256-CG2iXZ3zRoJeaPltRPqnIDj0An6X/vt7ATUcwlVU304=' https://*.googletagmanager.com https://www.pvuv.ai; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' {$PUBLIC_BASE_URL} https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com https://in.pvuv.ai; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
 		-Server
 	}
 }

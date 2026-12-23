@@ -87,8 +87,11 @@ func CORS(publicOrigins []string, adminOrigins ...string) gin.HandlerFunc {
 			return
 		}
 		c.Header("Access-Control-Allow-Origin", origin)
+		if admin {
+			c.Header("Access-Control-Allow-Credentials", "true")
+		}
 		c.Header("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS")
-		c.Header("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept-Language, X-Request-Id, X-Client-Platform, X-Client-Version, If-None-Match, X-OpenNavo-Caps, X-Expected-Revision, Idempotency-Key")
+		c.Header("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept-Language, X-Request-Id, X-Client-Platform, X-Client-Version, If-None-Match, X-OpenNavo-Caps, X-Expected-Revision, Idempotency-Key, X-Requested-With, X-Admin-Session")
 		c.Header("Access-Control-Expose-Headers", "X-Request-Id, ETag, Retry-After, X-RateLimit-Limit, X-RateLimit-Remaining, X-Usage-Day")
 		if c.Request.Method == http.MethodOptions {
 			// Browsers reuse an allowed preflight up to their own cap: a day in Firefox, 2 hours in Chromium,

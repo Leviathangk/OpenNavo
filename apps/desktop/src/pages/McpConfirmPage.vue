@@ -22,7 +22,10 @@ const answering = ref(false);
 const failure = ref<'expired' | 'failed' | null>(null);
 const denyButton = ref<{ $el?: HTMLElement } | null>(null);
 const allowButton = ref<{ $el?: HTMLElement } | null>(null);
+const REARM_DELAY_MS = 1000;
 let arming: ReturnType<typeof setTimeout> | undefined;
+let allowDelayMs = REARM_DELAY_MS;
+let armedDeadlineMs = 0;
 
 /** Rust creates this window hidden; showing it after the prompt is painted avoids a blank first frame. */
 async function revealWindow() {
@@ -40,7 +43,25 @@ async function revealWindow() {
 function arm(afterMs: number) {
   armed.value = false;
   clearTimeout(arming);
-  arming = setTimeout(() => (armed.value = true), afterMs);
+  const delay = Math.max(0, afterMs);
+  armedDeadlineMs = Date.now() + delay;
+  arming = setTimeout(() => {
+    armedDeadlineMs = 0;
+    armed.value = true;
+  }, delay);
+}
+
+function armAtLeast(afterMs: number) {
+  const remaining = armedDeadlineMs > 0 ? armedDeadlineMs - Date.now() : 0;
+  if (remaining > 0 && remaining >= afterMs) return;
+  arm(afterMs);
+}
+
+function onWindowFocus(event: FocusEvent) {
+  if (event.target !== event.currentTarget || !view.value || answering.value) return;
+  // Rust restarts the full ALLOW_ARM_DELAY (1000 ms) on WindowEvent::Focused(true); keep the UI
+  // button aligned even when the initial allowAfterMs snapshot was shorter.
+  arm(Math.max(REARM_DELAY_MS, allowDelayMs));
 }
 
 async function load() {
@@ -48,10 +69,18 @@ async function load() {
   view.value = result?.status === 'ok' ? result.data : null;
   if (!view.value) {
     failure.value = 'expired';
-  } else arm(view.value.allowAfterMs);
+  } else {
+    allowDelayMs = Math.max(0, view.value.allowAfterMs);
+  }
   await nextTick();
   await revealWindow();
-  if (view.value) denyButton.value?.$el?.focus();
+  if (view.value) {
+    // Start the UI arm delay only after revealWindow() has shown and focused the window, because
+    // show() triggers WindowEvent::Focused(true) and resets Rust's ALLOW_ARM_DELAY. Never shorten
+    // a full REARM_DELAY_MS timer that onWindowFocus already started while revealWindow() was awaiting.
+    armAtLeast(allowDelayMs);
+    denyButton.value?.$el?.focus();
+  }
 }
 
 async function answer(allow: boolean) {
@@ -61,8 +90,13 @@ async function answer(allow: boolean) {
   try {
     const result = await commands.mcpConfirmAnswer(view.value.id, allow);
     if (result.status === 'ok') return;
-    if (result.error.code === 'E_CONFIRMATION_TOO_EARLY') arm(300);
-    else failure.value = result.error.code === 'E_CONFIRMATION_EXPIRED' ? 'expired' : 'failed';
+    if (result.error.code === 'E_CONFIRMATION_TOO_EARLY') {
+      const refreshed = await commands.mcpConfirmGet().catch(() => null);
+      const remaining = refreshed?.status === 'ok' && refreshed.data ? refreshed.data.allowAfterMs : 300;
+      arm(Math.max(100, remaining));
+    } else {
+      failure.value = result.error.code === 'E_CONFIRMATION_EXPIRED' ? 'expired' : 'failed';
+    }
   } catch {
     failure.value = 'failed';
   } finally {
@@ -91,11 +125,13 @@ function onKey(event: KeyboardEvent) {
 onMounted(() => {
   window.addEventListener('keydown', onKey, true);
   window.addEventListener('keyup', onKey, true);
+  window.addEventListener('focus', onWindowFocus);
   void load();
 });
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey, true);
   window.removeEventListener('keyup', onKey, true);
+  window.removeEventListener('focus', onWindowFocus);
   clearTimeout(arming);
 });
 
@@ -168,7 +204,7 @@ const unlisted = computed(() =>
 <template>
   <main class="box-border flex h-screen flex-col bg-surface-canvas px-24px pb-20px pt-22px font-sans text-ink-primary">
     <template v-if="view">
-      <header class="flex items-center gap-12px">
+      <header class="flex shrink-0 items-center gap-12px">
         <OnLogo :size="30" />
         <div class="min-w-0">
           <h1 class="m-0 text-16px font-650 leading-[1.3]">
@@ -296,14 +332,18 @@ const unlisted = computed(() =>
         </template>
       </section>
 
-      <p v-if="footer" class="m-0 mt-14px text-12.5px font-600 text-ink-primary" data-test="mcp-confirm-footer">
+      <p
+        v-if="footer"
+        class="m-0 mt-14px shrink-0 text-12.5px font-600 text-ink-primary"
+        data-test="mcp-confirm-footer"
+      >
         {{ footer }}
       </p>
-      <p v-if="failure" role="alert" class="m-0 mt-8px text-12px text-status-danger">
+      <p v-if="failure" role="alert" class="m-0 mt-8px shrink-0 text-12px text-status-danger">
         {{ t(`mcpConfirm.${failure}`) }}
       </p>
 
-      <footer class="mt-auto flex justify-end gap-8px pt-16px">
+      <footer class="mt-auto flex shrink-0 justify-end gap-8px pt-16px">
         <OnButton
           ref="denyButton"
           variant="primary"

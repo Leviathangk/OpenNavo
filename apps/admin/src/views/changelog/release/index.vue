@@ -24,7 +24,7 @@ type TranslationStatus = Schemas['ReleaseTranslationStatus'];
 // No translation review (12): source, machine, manual, pending, failed, plus no-text/skipped states.
 const STATUSES: TranslationStatus[] = ['none', 'source', 'machine', 'manual', 'pending', 'failed', 'skipped'];
 // editorial means our authored release notes (11 §3.2), not a scraped upstream source.
-const SOURCES = ['editorial', 'github_release', 'sparkle', 'webpage', 'manual'] as const;
+const SOURCES = ['editorial', 'github_release', 'release_api', 'sparkle', 'webpage', 'manual'] as const;
 
 const appStore = useAppStore();
 const { hasAuth } = useAuth();

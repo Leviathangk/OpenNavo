@@ -27,7 +27,9 @@ pub fn source(settings: &Settings) -> &'static [&'static str] {
     if settings.mirror.key == "official" {
         &[OFFICIAL]
     } else {
-        &[MIRROR, OFFICIAL]
+        // Always try the official Homebrew installer first so a third-party mirror cannot
+        // silently preempt root-privileged bootstrap execution; fall back to USTC only on error.
+        &[OFFICIAL, MIRROR]
     }
 }
 pub async fn download_candidates(
@@ -109,6 +111,17 @@ fn reason(error: &AppError) -> &str {
         })
 }
 pub async fn download(root: &Path, url: &str) -> Result<Script, AppError> {
+    let parsed =
+        reqwest::Url::parse(url).map_err(|_| AppError::new("E_INVALID_ARG", "installer_url"))?;
+    let is_https = parsed.scheme() == "https";
+    let is_loopback_http = parsed.scheme() == "http"
+        && matches!(
+            parsed.host_str(),
+            Some("127.0.0.1" | "::1" | "[::1]" | "localhost")
+        );
+    if !is_https && !is_loopback_http {
+        return Err(AppError::new("E_INVALID_ARG", "installer_url"));
+    }
     let root = root.join(uuid::Uuid::now_v7().to_string());
     // Create and return the cleanup guard inside the thread; dropping the result cleans up even if the waiter cancels.
     let script = crate::blocking(move || {
@@ -126,7 +139,7 @@ pub async fn download(root: &Path, url: &str) -> Result<Script, AppError> {
     })
     .await?;
     let client = reqwest::Client::builder()
-        .https_only(url.starts_with("https://"))
+        .https_only(is_https)
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::limited(5))
@@ -167,7 +180,8 @@ pub async fn download(root: &Path, url: &str) -> Result<Script, AppError> {
         .split(|byte| *byte == b'\n')
         .next()
         .unwrap_or_default();
-    if !matches!(first, b"#!/bin/bash" | b"#!/usr/bin/env bash")
+    if content.contains(&0)
+        || !matches!(first, b"#!/bin/bash" | b"#!/usr/bin/env bash")
         || !content
             .windows(b"Homebrew".len())
             .any(|part| part == b"Homebrew")

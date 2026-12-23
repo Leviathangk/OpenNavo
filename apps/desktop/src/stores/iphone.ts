@@ -54,6 +54,8 @@ export const useIphoneStore = defineStore('iphone', () => {
   const overview = ref<IphoneOverview | null>(null);
   const cleanupPlan = ref<IphoneCleanupPlan | null>(null);
   const cleanupDeepScannedUdid = ref<string | null>(null);
+  const cleanupDeepAttemptedUdid = ref<string | null>(null);
+  const cleanupScanning = ref(false);
   const lastCleanupResult = ref<IphoneCleanupResult | null>(null);
 
   const repos = ref<IphoneBackupRepo[]>([]);
@@ -103,7 +105,14 @@ export const useIphoneStore = defineStore('iphone', () => {
   // Monotonic sequence counters to discard stale out-of-order async responses after target switches.
   let refreshSeq = 0;
   let deviceLoadSeq = 0;
+  let cleanupScanSeq = 0;
+  let cleanupDeepInFlight: {
+    udid: string;
+    seq: number;
+    promise: Promise<IphoneCleanupPlan | null>;
+  } | null = null;
   let photosLoadSeq = 0;
+  let photosLoadingUdid: string | null = null;
   let sandboxLoadSeq = 0;
   let sandboxLoadedUdid: string | null = null;
   let snapshotLoadSeq = 0;
@@ -122,6 +131,9 @@ export const useIphoneStore = defineStore('iphone', () => {
   const cleanupDeepScanned = computed(() =>
     Boolean(activeDevice.value && cleanupDeepScannedUdid.value === activeDevice.value.udid)
   );
+  const cleanupDeepAttempted = computed(() =>
+    Boolean(activeDevice.value && cleanupDeepAttemptedUdid.value === activeDevice.value.udid)
+  );
   // Sidebar badge falls back to 0 until the user triggers a deep cleanup scan on the Cleanup tab.
   const directReclaimableBytes = computed(() =>
     cleanupDeepScanned.value ? (cleanupPlan.value?.directReclaimableBytes ?? 0) : 0
@@ -131,9 +143,13 @@ export const useIphoneStore = defineStore('iphone', () => {
     overview.value = null;
     cleanupPlan.value = null;
     cleanupDeepScannedUdid.value = null;
+    cleanupDeepAttemptedUdid.value = null;
+    cleanupScanning.value = false;
+    cleanupDeepInFlight = null;
     lastCleanupResult.value = null;
     photos.value = null;
     photosLoading.value = false;
+    photosLoadingUdid = null;
     photosError.value = null;
     lastPhotoExport.value = null;
     apps.value = [];
@@ -324,6 +340,7 @@ export const useIphoneStore = defineStore('iphone', () => {
     selectedUdid.value = udid;
     // Immediately clear stale device data and invalidate any in-flight requests from the previous device.
     const seq = ++deviceLoadSeq;
+    cleanupScanSeq++;
     photosLoadSeq++;
     sandboxLoadSeq++;
     clearDeviceState();
@@ -339,6 +356,7 @@ export const useIphoneStore = defineStore('iphone', () => {
     error.value = null;
     mode.value = 'offline';
     deviceLoadSeq++;
+    cleanupScanSeq++;
     photosLoadSeq++;
     sandboxLoadSeq++;
     clearDeviceState();
@@ -351,22 +369,33 @@ export const useIphoneStore = defineStore('iphone', () => {
   }
 
   async function loadDeviceData(udid: string, seq = ++deviceLoadSeq) {
+    cleanupScanSeq++;
+    cleanupDeepInFlight = null;
     cleanupDeepScannedUdid.value = null;
+    cleanupDeepAttemptedUdid.value = null;
+    cleanupScanning.value = false;
+    photosLoadSeq++;
+    photosLoading.value = false;
+    photosLoadingUdid = null;
     photos.value = null;
     photosError.value = null;
     appsError.value = null;
+    sandboxLoadSeq++;
     sandboxBundleId.value = null;
     sandboxFiles.value = [];
     sandboxError.value = null;
     sandboxLoading.value = false;
     sandboxLoadedUdid = null;
 
-    // Initial load stays fast: shallow cleanup scan only, and photos are loaded lazily on demand
-    // (never blocks Overview/Backups/Messages waiting for `/DCIM` enumeration).
+    // Initial load stays fast: shallow cleanup scan only, photos and sandbox files are loaded
+    // lazily when visiting their tabs, and snapshot preloading runs in parallel with device IPC.
     const appsPromise = unwrap(commands.iphoneAppsList(udid)).then(
       list => ({ ok: true as const, list }),
       err => ({ ok: false as const, err })
     );
+    const snapshotPreload = selectedSnapshotId.value
+      ? preloadSnapshotSafe(selectedSnapshotId.value)
+      : Promise.resolve();
     let ov: IphoneOverview;
     let plan: IphoneCleanupPlan;
     let appResult: { ok: true; list: IphoneAppItem[] } | { ok: false; err: unknown };
@@ -381,6 +410,7 @@ export const useIphoneStore = defineStore('iphone', () => {
         unwrap(commands.iphoneSyslogList())
       ]);
     } catch (err) {
+      void snapshotPreload.catch(() => undefined);
       if (seq === deviceLoadSeq && isCurrentDevice(udid)) {
         error.value = err;
       }
@@ -402,25 +432,17 @@ export const useIphoneStore = defineStore('iphone', () => {
     portForwards.value = forwards;
     syslogs.value = logs;
 
-    const firstShared = apps.value.find(a => a.fileSharing);
-    if (firstShared) {
-      void loadSandbox(firstShared.bundleId, udid);
-    } else {
-      sandboxBundleId.value = null;
-      sandboxFiles.value = [];
-      sandboxError.value = null;
-    }
-    if (selectedSnapshotId.value) {
-      await preloadSnapshotSafe(selectedSnapshotId.value);
-    }
+    await snapshotPreload;
   }
 
-  async function loadPhotos(expectedUdid?: string) {
+  async function loadPhotos(expectedUdid?: string, options?: { force?: boolean }) {
     const udid = expectedUdid ?? activeDevice.value?.udid;
     if (!udid || !isCurrentDevice(udid)) return null;
+    if (!options?.force && photosLoading.value && photosLoadingUdid === udid) return null;
     const settingsStore = useSettingsStore();
     lastLoadedPhotoRoot.value = settingsStore.value?.iphonePhotoExportDir ?? null;
     const seq = ++photosLoadSeq;
+    photosLoadingUdid = udid;
     photosLoading.value = true;
     photosError.value = null;
     try {
@@ -436,7 +458,10 @@ export const useIphoneStore = defineStore('iphone', () => {
       }
       return null;
     } finally {
-      if (seq === photosLoadSeq) photosLoading.value = false;
+      if (seq === photosLoadSeq) {
+        photosLoading.value = false;
+        photosLoadingUdid = null;
+      }
     }
   }
 
@@ -450,27 +475,51 @@ export const useIphoneStore = defineStore('iphone', () => {
     return point;
   }
 
-  async function rescanCleanup(deep = true, expectedUdid?: string) {
+  async function rescanCleanup(deep = true, expectedUdid?: string, options?: { force?: boolean }) {
     const udid = expectedUdid ?? activeDevice.value?.udid;
     if (!udid || !isCurrentDevice(udid)) return null;
-    const plan = await unwrap(commands.iphoneCleanupScan(udid, deep));
-    if (!isCurrentDevice(udid)) return null;
-    cleanupPlan.value = plan;
-    if (deep) cleanupDeepScannedUdid.value = udid;
-    return plan;
+    if (deep && !options?.force && cleanupDeepInFlight?.udid === udid && cleanupDeepInFlight.seq === cleanupScanSeq) {
+      return cleanupDeepInFlight.promise;
+    }
+    const seq = ++cleanupScanSeq;
+    if (deep) {
+      cleanupDeepAttemptedUdid.value = udid;
+      cleanupScanning.value = true;
+    }
+    const task = (async () => {
+      try {
+        const plan = await unwrap(commands.iphoneCleanupScan(udid, deep));
+        if (seq !== cleanupScanSeq || !isCurrentDevice(udid)) return null;
+        cleanupPlan.value = plan;
+        if (deep) cleanupDeepScannedUdid.value = udid;
+        return plan;
+      } finally {
+        if (deep && seq === cleanupScanSeq) {
+          cleanupScanning.value = false;
+          if (cleanupDeepInFlight?.seq === seq) {
+            cleanupDeepInFlight = null;
+          }
+        }
+      }
+    })();
+    if (deep) {
+      cleanupDeepInFlight = { udid, seq, promise: task };
+    }
+    return task;
   }
 
   async function runCleanup(categoryIds: string[], expectedUdid?: string) {
     const udid = expectedUdid ?? activeDevice.value?.udid;
     if (!udid || !isCurrentDevice(udid)) return null;
-    if (cleanupDeepScannedUdid.value !== udid) {
+    const hasCurrentDeepInFlight = cleanupDeepInFlight?.udid === udid && cleanupDeepInFlight.seq === cleanupScanSeq;
+    if (cleanupDeepScannedUdid.value !== udid || hasCurrentDeepInFlight) {
       await rescanCleanup(true, udid);
       if (!isCurrentDevice(udid)) return null;
     }
     const res = await unwrap(commands.iphoneCleanupExecute(udid, categoryIds));
     if (!isCurrentDevice(udid)) return res;
     lastCleanupResult.value = res;
-    await rescanCleanup(true, udid);
+    await rescanCleanup(true, udid, { force: true });
     if (isCurrentDevice(udid)) {
       devices.value = await unwrap(commands.iphoneDevices());
     }
@@ -801,6 +850,8 @@ export const useIphoneStore = defineStore('iphone', () => {
     overview,
     cleanupPlan,
     cleanupDeepScanned,
+    cleanupDeepAttempted,
+    cleanupScanning,
     lastCleanupResult,
     repos,
     snapshots,

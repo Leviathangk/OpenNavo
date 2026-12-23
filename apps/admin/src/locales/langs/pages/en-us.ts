@@ -502,6 +502,7 @@ const pages: PageMessages = {
         },
         types: {
           github_releases: 'GitHub Releases',
+          release_api: 'Official release API',
           sparkle: 'Sparkle',
           webpage: 'Web page',
           homebrew_commits: 'Homebrew commits'
@@ -1546,6 +1547,7 @@ const pages: PageMessages = {
       sources: {
         editorial: 'OpenNavo editorial',
         github_release: 'GitHub Release',
+        release_api: 'Official release API',
         sparkle: 'Sparkle',
         webpage: 'Release notes page',
         manual: 'Curated'

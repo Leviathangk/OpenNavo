@@ -329,12 +329,14 @@ watch(
     () => store.loading,
     () => store.photos,
     () => store.photosError,
-    () => store.cleanupDeepScanned
+    () => store.cleanupDeepScanned,
+    () => store.cleanupDeepAttempted,
+    () => store.cleanupScanning
   ],
-  ([tab, mode, udid, state, isLoading, currentPhotos, currentPhotosErr, deepScanned]) => {
+  ([tab, mode, udid, state, isLoading, currentPhotos, currentPhotosErr, deepScanned, deepAttempted, scanning]) => {
     if (mode !== 'device' || !udid || state !== 'connected' || isLoading) return;
-    if (tab === 'cleanup' && !deepScanned) {
-      void runBusy(() => store.rescanCleanup(true, udid));
+    if (tab === 'cleanup' && !deepScanned && !deepAttempted && !scanning) {
+      void store.rescanCleanup(true, udid).catch(showFailure);
     } else if (tab === 'photos' && !currentPhotos && !store.photosLoading && !currentPhotosErr) {
       void store.loadPhotos(udid);
     }
@@ -618,8 +620,9 @@ onBeforeUnmount(() => {
         :plan="store.cleanupPlan"
         :apps="store.apps"
         :last-result="store.lastCleanupResult"
+        :scanning="store.cleanupScanning"
         :busy="busy"
-        @rescan="runBusy(() => store.rescanCleanup(true))"
+        @rescan="void store.rescanCleanup(true, undefined, { force: true }).catch(showFailure)"
         @execute="onExecuteCleanup"
         @start-encrypted-backup="onStartBackup(true, true)"
         @open-photos="activeTab = 'photos'"
@@ -723,6 +726,7 @@ onBeforeUnmount(() => {
         :apps="store.apps"
         :apps-error="store.appsError ? iphoneErrorText(store.appsError) : null"
         :sandbox-files="store.sandboxFiles"
+        :sandbox-loading="store.sandboxLoading"
         :sandbox-error="store.sandboxError ? iphoneErrorText(store.sandboxError) : null"
         :selected-sandbox-bundle="store.sandboxBundleId"
         :last-ipa-preflight="store.lastIpaPreflight"
@@ -751,7 +755,13 @@ onBeforeUnmount(() => {
         v-else-if="store.loading || (activeTab === 'photos' && store.photosLoading)"
         class="flex items-center justify-center py-40px"
       >
-        <OnChip tone="neutral">{{ t('iphone.common.loading') }}</OnChip>
+        <OnChip tone="neutral">
+          {{
+            activeTab === 'photos' && store.photosLoading && !store.loading
+              ? t('iphone.photos.loadingList')
+              : t('iphone.common.loading')
+          }}
+        </OnChip>
       </div>
 
       <OnCard v-else>

@@ -243,7 +243,7 @@ describe('Shared UI external links in the desktop app', () => {
     expect([...schemes].sort()).toEqual([...EXTERNAL_PROTOCOLS].sort());
   });
 
-  it('the main window can open user attachments from scoped locations', () => {
+  it('the main window does not expose broad open-path filesystem permissions', () => {
     type CapabilityPermission = { identifier: string; allow?: { url?: string; path?: string }[] };
     const capability = (file: string) =>
       JSON.parse(readFileSync(`src-tauri/capabilities/${file}`, 'utf8')) as {
@@ -255,9 +255,7 @@ describe('Shared UI external links in the desktop app', () => {
           typeof permission !== 'string' && permission.identifier === identifier
       );
 
-    expect(opener('main.json', 'opener:allow-open-path')?.allow).toEqual(
-      expect.arrayContaining([{ path: '$HOME/**' }, { path: '$TEMP/**' }])
-    );
+    expect(opener('main.json', 'opener:allow-open-path')).toBeUndefined();
   });
 
   it('respects an existing source-link handler without opening the URL twice', async () => {

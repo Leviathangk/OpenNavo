@@ -47,7 +47,7 @@ def environment():
         REDIS_URL='redis://redis:6379/0', S3_ENDPOINT='minio:9000', S3_USE_SSL='false',
         S3_ACCESS_KEY='verification-minio', S3_SECRET_KEY='verification-storage-password',
         S3_BUCKET='opennavo', S3_REGION='us-east-1', JWT_SECRET='verification-only-jwt-32-characters-minimum',
-        CI_RELEASE_TOKEN='verification-ci-only', LLM_ENABLED='false',
+        CI_RELEASE_TOKEN='verification-ci-token-32-characters-minimum', LLM_ENABLED='false',
         LLM_API_KEY='', LLM_BASE_URL='http://127.0.0.1:1/v1', LLM_CONCURRENCY='4', HOMEBREW_API_BASE='http://web:3000/api',
         ADMIN_BOOTSTRAP_USERNAME='verification-admin', ADMIN_BOOTSTRAP_PASSWORD='verification-admin-password',
         GRAFANA_ADMIN_PASSWORD='verification-grafana-password',

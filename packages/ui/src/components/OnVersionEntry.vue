@@ -107,7 +107,7 @@ const sources = computed(() => {
   const published = publishedAt.value;
   const brewed = brewCommittedAt.value;
   if (source !== 'homebrew') {
-    const at = source === 'github_release' && published ? published : null;
+    const at = (source === 'github_release' || source === 'release_api') && published ? published : null;
     items.push({ key: 'upstream', tone: 'upstream', label: text.value.sources[source], at, href: sourceUrl ?? null });
   }
   if (brewed) {

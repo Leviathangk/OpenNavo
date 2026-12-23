@@ -16,8 +16,19 @@ fn source_candidates_follow_the_selected_mirror() {
     settings.mirror.key = "tuna".into();
     assert_eq!(
         installer::source(&settings),
-        &[installer::MIRROR, installer::OFFICIAL]
+        &[installer::OFFICIAL, installer::MIRROR]
     );
+}
+
+#[tokio::test]
+async fn download_rejects_remote_plaintext_http_urls() {
+    let tmp = tempfile::tempdir().unwrap();
+    let err = installer::download(tmp.path(), "http://mirrors.example.test/install.sh")
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(err.code, "E_INVALID_ARG");
+    assert_eq!(err.message, "installer_url");
 }
 
 #[tokio::test]

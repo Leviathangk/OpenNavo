@@ -128,7 +128,7 @@ const sources = computed(() => {
     used.add(entry.source);
     if (entry.brewCommittedAt) used.add('homebrew');
   }
-  const order: Source[] = ['editorial', 'webpage', 'github_release', 'sparkle', 'manual', 'homebrew'];
+  const order: Source[] = ['editorial', 'webpage', 'github_release', 'release_api', 'sparkle', 'manual', 'homebrew'];
   return order.filter(source => used.has(source));
 });
 

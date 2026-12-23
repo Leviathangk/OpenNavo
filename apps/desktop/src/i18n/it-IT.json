@@ -349,6 +349,7 @@
       "title": "Novità della versione {version}",
       "source": {
         "github_release": "Da GitHub Releases",
+        "release_api": "Dall’API ufficiale delle versioni",
         "sparkle": "Dal feed di aggiornamento dell’app",
         "webpage": "Dalla pagina delle note di rilascio",
         "manual": "A cura della redazione",
@@ -393,6 +394,10 @@
         "github_release": {
           "title": "GitHub Releases",
           "body": "Note e date di rilascio pubblicate su GitHub"
+        },
+        "release_api": {
+          "title": "API ufficiale delle versioni",
+          "body": "Note di rilascio e date pubblicate dall’API ufficiale dello sviluppatore"
         },
         "sparkle": {
           "title": "Feed di aggiornamento nell’app",
@@ -1050,7 +1055,7 @@
       "saveAndUse": "Salva e usa",
       "nameRequired": "Inserisci un nome.",
       "nameInvalid": "Il nome può contenere al massimo 120 caratteri, senza caratteri di controllo.",
-      "urlInvalid": "Inserisci un indirizzo HTTP o HTTPS senza credenziali di accesso o frammenti.",
+      "urlInvalid": "Inserisci un indirizzo HTTPS senza credenziali di accesso o frammenti.",
       "apiQueryInvalid": "L’indirizzo API non può contenere parametri di query. Inserisci un URL di base senza ?.",
       "addressRequired": "Inserisci almeno un indirizzo personalizzato.",
       "deleteConfirm": "Eliminare “{name}” da questo Mac?",
@@ -3895,6 +3900,7 @@
       },
       "icloudOnlyTooltip": "Su questo iPhone è presente solo un segnaposto cloud da 0 KB. Scarica prima l’originale nell’app Foto su iOS.",
       "zeroKbGuard": "0 KB (solo iCloud)",
+      "loadingList": "Scansione di foto e video sul dispositivo…",
       "loadingThumb": "Caricamento anteprima…",
       "loadingPreview": "Caricamento foto HD / video dal dispositivo…",
       "previewAction": "Anteprima di {name}",
@@ -4014,6 +4020,7 @@
         "appsHeader": "App con Condivisione file",
         "noSharedApps": "Nessuna app con Condivisione file trovata su questo dispositivo",
         "containerHeader": "Cartella condivisa Documents",
+        "loading": "Caricamento cartella condivisa…",
         "emptyContainer": "La cartella condivisa di questa app è vuota",
         "loadFailedTitle": "Impossibile caricare la cartella condivisa"
       },

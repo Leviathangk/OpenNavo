@@ -623,12 +623,12 @@ class ReleaseTranslationStatus(RootModel[Literal['none', 'source', 'machine', 'm
     root: Annotated[Literal['none', 'source', 'machine', 'manual', 'pending', 'failed', 'skipped'], Field(description='none means no record; skipped supports legacy upstream jobs with no translatable body; other values are content translation states.', examples=['manual'])]
 
 
-class ReleaseSource(RootModel[Literal['github_release', 'sparkle', 'webpage', 'manual', 'editorial']]):
-    root: Annotated[Literal['github_release', 'sparkle', 'webpage', 'manual', 'editorial'], Field(examples=['github_release'])]
+class ReleaseSource(RootModel[Literal['github_release', 'release_api', 'sparkle', 'webpage', 'manual', 'editorial']]):
+    root: Annotated[Literal['github_release', 'release_api', 'sparkle', 'webpage', 'manual', 'editorial'], Field(examples=['github_release'])]
 
 
-class ChangelogSourceType(RootModel[Literal['github_releases', 'sparkle', 'webpage', 'homebrew_commits']]):
-    root: Annotated[Literal['github_releases', 'sparkle', 'webpage', 'homebrew_commits'], Field(examples=['github_releases'])]
+class ChangelogSourceType(RootModel[Literal['github_releases', 'release_api', 'sparkle', 'webpage', 'homebrew_commits']]):
+    root: Annotated[Literal['github_releases', 'release_api', 'sparkle', 'webpage', 'homebrew_commits'], Field(examples=['github_releases'])]
 
 
 class FeaturePlacement(RootModel[Literal['home_hero', 'home_secondary', 'category_top']]):

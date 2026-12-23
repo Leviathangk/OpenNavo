@@ -15,7 +15,7 @@ pub fn validate_url(value: &str) -> Result<(), AppError> {
     }
     let url =
         reqwest::Url::parse(value).map_err(|_| AppError::new("E_INVALID_ARG", "mirror_url"))?;
-    if !matches!(url.scheme(), "http" | "https")
+    if url.scheme() != "https"
         || url.host_str().is_none()
         || !url.username().is_empty()
         || url.password().is_some()
@@ -179,6 +179,14 @@ pub async fn probe_with_timeout(
     mirrors: Vec<MirrorInput>,
     timeout: Duration,
 ) -> Result<Vec<MirrorProbe>, AppError> {
+    probe_with_options(mirrors, timeout, false).await
+}
+
+pub(crate) async fn probe_with_options(
+    mirrors: Vec<MirrorInput>,
+    timeout: Duration,
+    allow_loopback_http_test: bool,
+) -> Result<Vec<MirrorProbe>, AppError> {
     if mirrors.len() > 32 {
         return Err(AppError::new("E_INVALID_ARG", "mirror_count"));
     }
@@ -188,9 +196,19 @@ pub async fn probe_with_timeout(
         if !identities.insert(&input.key) {
             return Err(AppError::new("E_INVALID_ARG", "mirror_duplicate"));
         }
-        validate_url(&input.probe_url)?;
+        if allow_loopback_http_test {
+            let url = reqwest::Url::parse(&input.probe_url)
+                .map_err(|_| AppError::new("E_INVALID_ARG", "mirror_url"))?;
+            let loopback = matches!(url.host_str(), Some("127.0.0.1" | "::1" | "[::1]"));
+            if !(url.scheme() == "http" && loopback) {
+                validate_url(&input.probe_url)?;
+            }
+        } else {
+            validate_url(&input.probe_url)?;
+        }
     }
     let client = reqwest::Client::builder()
+        .https_only(!allow_loopback_http_test)
         .timeout(timeout)
         .connect_timeout(timeout)
         .redirect(reqwest::redirect::Policy::limited(5))
@@ -246,4 +264,121 @@ fn launch(
         };
         (index, result)
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
+    fn input(key: &str, url: String) -> MirrorInput {
+        MirrorInput {
+            key: key.into(),
+            name: key.into(),
+            probe_url: url,
+            api_domain: None,
+            bottle_domain: None,
+            brew_git_remote: None,
+            core_git_remote: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn four_head_results_status_timeout_and_concurrency_limit() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let active = Arc::new(AtomicUsize::new(0));
+        let max = Arc::new(AtomicUsize::new(0));
+        let saw_head = Arc::new(AtomicUsize::new(0));
+        let count = saw_head.clone();
+        let maximum = max.clone();
+        let server = tokio::spawn(async move {
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let active = active.clone();
+                let maximum = maximum.clone();
+                let count = count.clone();
+                tokio::spawn(async move {
+                    let now = active.fetch_add(1, Ordering::SeqCst) + 1;
+                    maximum.fetch_max(now, Ordering::SeqCst);
+                    let mut bytes = [0u8; 4096];
+                    let size = stream.read(&mut bytes).await.unwrap_or(0);
+                    let request = String::from_utf8_lossy(&bytes[..size]);
+                    if request.starts_with("HEAD ") {
+                        count.fetch_add(1, Ordering::SeqCst);
+                    }
+                    let timeout = request.contains("/slow ");
+                    let bad = request.contains("/bad ");
+                    tokio::time::sleep(Duration::from_millis(if timeout { 300 } else { 10 })).await;
+                    let code = if bad { 404 } else { 200 };
+                    let _ = stream
+                        .write_all(
+                            format!(
+                                "HTTP/1.1 {code} Test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            )
+                            .as_bytes(),
+                        )
+                        .await;
+                    active.fetch_sub(1, Ordering::SeqCst);
+                });
+            }
+        });
+        let results = probe_with_options(
+            vec![
+                input("official", format!("{base}/ok")),
+                input("tuna", format!("{base}/ok")),
+                input("ustc", format!("{base}/bad")),
+                input("aliyun", format!("{base}/slow")),
+            ],
+            Duration::from_millis(100),
+            true,
+        )
+        .await
+        .unwrap();
+        assert_eq!(results.len(), 4);
+        assert_eq!(
+            results.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(),
+            ["official", "tuna", "ustc", "aliyun"]
+        );
+        assert!(results[0].ok && results[1].ok);
+        assert_eq!(results[2].status, Some(404));
+        assert_eq!(results[2].error.as_deref(), Some("http_404"));
+        assert_eq!(results[3].error.as_deref(), Some("timeout"));
+        assert!(results[3].latency_ms.is_none());
+        tokio::time::sleep(Duration::from_millis(220)).await;
+        max.store(0, Ordering::SeqCst);
+        let values = (0..12)
+            .map(|n| input(&format!("mirror{n}"), format!("{base}/ok")))
+            .collect();
+        assert!(
+            probe_with_options(values, Duration::from_secs(5), true)
+                .await
+                .unwrap()
+                .iter()
+                .all(|i| i.ok)
+        );
+        assert_eq!(max.load(Ordering::SeqCst), 4);
+        assert_eq!(saw_head.load(Ordering::SeqCst), 16);
+        assert!(
+            probe_with_options(
+                vec![
+                    input("duplicate", format!("{base}/ok")),
+                    input("duplicate", format!("{base}/ok"))
+                ],
+                Duration::from_secs(5),
+                true,
+            )
+            .await
+            .is_err()
+        );
+        server.abort();
+        let _ = server.await;
+    }
 }

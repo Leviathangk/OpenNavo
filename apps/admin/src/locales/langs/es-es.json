@@ -222,8 +222,12 @@
     "403": "Sin permisos",
     "404": "Página no encontrada",
     "500": "Error del servidor",
+    "developer": "Desarrolladores",
+    "developer_review": "Envíos",
+    "developer_picks": "Selección",
     "oauth-consent": "Conectar con OpenNavo",
     "login": "Iniciar sesión",
+    "iframe-page": "Página iframe",
     "dashboard": "Panel de control",
     "catalog": "Catálogo",
     "catalog_package": "Paquetes",
@@ -257,11 +261,7 @@
     "system_seo": "Sitio e indexación",
     "system_agent": "Acceso de Agent",
     "system_audit": "Registro de auditoría",
-    "user-center": "Centro de usuario",
-    "developer": "Desarrolladores",
-    "developer_review": "Envíos",
-    "iframe-page": "Página iframe",
-    "developer_picks": "Selección"
+    "user-center": "Centro de usuario"
   },
   "page": {
     "shared": {
@@ -727,13 +727,13 @@
           "tagsHint": "Hasta 10 etiquetas, de 20 caracteres cada una",
           "hidden": "Oculto",
           "hiddenHint": "Las aplicaciones ocultas siguen accesibles por enlace directo y no se indexan en buscadores.",
-          "editorChoice": "Recomendación del editor",
-          "notes": "Notas internas",
-          "save": "Guardar",
           "private": "Privada",
           "privateHint": "Las aplicaciones privadas no están disponibles en las páginas ni en las API públicas.",
           "visibilityReason": "Motivo de visibilidad",
-          "visibilityReasonRequired": "Introduce un motivo antes de ocultar una aplicación o hacerla privada."
+          "visibilityReasonRequired": "Introduce un motivo antes de ocultar una aplicación o hacerla privada.",
+          "editorChoice": "Recomendación del editor",
+          "notes": "Notas internas",
+          "save": "Guardar"
         },
         "i18n": {
           "hint": "Idioma de origen: {locale}. Cuando cambie el texto de origen, la IA volverá a traducir los demás idiomas; las modificaciones en otro idioma son correcciones manuales y se aplican de inmediato.",
@@ -816,6 +816,7 @@
           },
           "types": {
             "github_releases": "GitHub Releases",
+            "release_api": "API oficial de lanzamientos",
             "sparkle": "Sparkle",
             "webpage": "Página web",
             "homebrew_commits": "Commits de Homebrew"
@@ -1886,6 +1887,7 @@
         "sources": {
           "editorial": "Edición de OpenNavo",
           "github_release": "Lanzamiento de GitHub",
+          "release_api": "API oficial de lanzamientos",
           "sparkle": "Sparkle",
           "webpage": "Página de notas de la versión",
           "manual": "Seleccionado manualmente"

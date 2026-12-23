@@ -111,4 +111,15 @@ func TestAgentRefusalsNameTheirReason(t *testing.T) {
 	result := call("PUT", "/glossary", map[string]any{"term": "Reasons", "translations": map[string]any{}, "doNotTranslate": true, "bogus": 1}, "", map[string]string{"Accept-Language": "zh-CN"})
 	require.Equal(t, domain.CodeValidation, result["code"])
 	require.Equal(t, domain.Message(domain.CodeValidation, "zh-CN")+" (unknown_field:bogus)", result["msg"])
+
+	// Cross-client X-Request-ID isolation: one client cannot squat another client's request ID,
+	// while replaying the exact same X-Request-ID from the same client is still rejected.
+	sharedReqID := "shared-request-id-squat-test"
+	first := call("GET", "/packages", nil, viewer, map[string]string{"X-Request-ID": sharedReqID})
+	require.Equal(t, domain.CodeOK, first["code"], first)
+	replaySameClient := call("GET", "/packages", nil, viewer, map[string]string{"X-Request-ID": sharedReqID})
+	require.Equal(t, domain.CodeConflict, replaySameClient["code"], replaySameClient)
+	require.Equal(t, "rejected: request_id_reused", replaySameClient["msg"])
+	secondClient := call("POST", "/introspect", nil, editor, map[string]string{"X-Request-ID": sharedReqID})
+	require.Equal(t, domain.CodeOK, secondClient["code"], secondClient)
 }

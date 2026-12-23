@@ -355,6 +355,7 @@ const messages: MessageSchema = {
       title: 'What’s new in {version}',
       source: {
         github_release: 'From GitHub Releases',
+        release_api: 'From the official release API',
         sparkle: 'From the app’s update feed',
         webpage: 'From the release notes page',
         manual: 'Curated',
@@ -399,6 +400,10 @@ const messages: MessageSchema = {
         github_release: {
           title: 'GitHub Releases',
           body: 'Release notes and dates published on GitHub'
+        },
+        release_api: {
+          title: 'Official release API',
+          body: 'Release notes and dates published by the developer’s official release API'
         },
         sparkle: {
           title: 'In-app update feed',
@@ -1071,7 +1076,7 @@ const messages: MessageSchema = {
       saveAndUse: 'Save and use',
       nameRequired: 'Enter a name.',
       nameInvalid: 'Use a name of up to 120 characters without control characters.',
-      urlInvalid: 'Enter an HTTP or HTTPS URL without login credentials or a fragment.',
+      urlInvalid: 'Enter an HTTPS URL without login credentials or a fragment.',
       apiQueryInvalid: 'API URLs cannot contain query parameters. Enter a base URL without ?.',
       addressRequired: 'Enter at least one custom address.',
       deleteConfirm: 'Delete “{name}” from this Mac?',
@@ -4048,6 +4053,7 @@ const messages: MessageSchema = {
       icloudOnlyTooltip:
         'Only a 0KB cloud placeholder exists on this iPhone. Download the original in iOS Photos first.',
       zeroKbGuard: '0 KB (iCloud only)',
+      loadingList: 'Scanning photos & videos on device…',
       loadingThumb: 'Loading preview…',
       loadingPreview: 'Loading HD photo / video from device…',
       previewAction: 'Preview {name}',
@@ -4174,6 +4180,7 @@ const messages: MessageSchema = {
         appsHeader: 'File Sharing Apps',
         noSharedApps: 'No File Sharing apps found on this device',
         containerHeader: 'Documents Shared Folder',
+        loading: 'Loading shared folder…',
         emptyContainer: 'This app’s shared folder is empty',
         loadFailedTitle: 'Couldn’t load shared folder'
       },

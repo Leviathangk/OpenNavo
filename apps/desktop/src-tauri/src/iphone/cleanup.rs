@@ -79,10 +79,12 @@ pub fn build_cleanup_plan(
         IphoneCleanupCategory {
             id: "logs".into(),
             risk: IphoneCleanupRisk::SafeDirect,
-            // `idevicecrashreport -k` copies/archives diagnostic logs to Mac without claiming device space freed.
+            // Copies/archives diagnostic logs to Mac over native `crashreportcopymobile` AFC (or
+            // `idevicecrashreport -k` fallback) without claiming device space freed.
             kind: IphoneCleanupKind::Archive,
-            mechanism: "idevicecrashreport -k -> copy & archive .ips logs to Mac recovery folder"
-                .into(),
+            mechanism:
+                "crashreportcopymobile AFC -> copy & archive .ips logs to Mac recovery folder"
+                    .into(),
             size_bytes: logs_bytes,
             // ONLY diagnostic logs are checked by default, and only when available & non-empty!
             default_checked: logs_unavailable_reason.is_none() && logs_bytes > 0,

@@ -57,13 +57,18 @@ async function setup(previousUser: string | undefined, redirect: string | string
 }
 
 it.each([undefined, 'other-user', 'current-user'])(
-  'resumes OAuth after login with previous user %s',
+  'resumes OAuth after login with previous user %s without storing tokens in localStorage',
   async previousUser => {
+    localStg.set('token', 'legacy-token');
+    localStg.set('refreshToken', 'legacy-refresh');
     const auth = await setup(previousUser);
     await auth.login('test', 'test-password');
     expect(router.currentRoute.value.fullPath).toBe(pendingOAuth);
     expect(mocks.clearTabs).toHaveBeenCalledTimes(previousUser === 'current-user' ? 0 : 1);
     expect(localStg.get('lastLoginUserId')).toBeNull();
+    expect(localStg.get('token')).toBeNull();
+    expect(localStg.get('refreshToken')).toBeNull();
+    expect(auth.isLogin).toBe(true);
   }
 );
 

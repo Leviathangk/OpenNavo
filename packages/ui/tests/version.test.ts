@@ -109,6 +109,27 @@ describe('OnVersionEntry', () => {
     expect(wrapper.find('a').attributes('href')).toBe('https://code.visualstudio.com/updates/v1.140.0');
   });
 
+  it('Displays the official release API label and upstream timestamp when source is release_api', () => {
+    const wrapper = mount(OnVersionEntry, {
+      props: {
+        entry: entry('2.0.20', {
+          source: 'release_api',
+          sourceUrl: 'https://secure-pipes.app/',
+          sections: [],
+          bodyMarkdown: '- Added optional reconnection.'
+        })
+      },
+      global: withLocale('en-US')
+    });
+    expect(wrapper.text()).toContain('Official release API');
+    expect(wrapper.find('a').attributes('href')).toBe('https://secure-pipes.app/');
+    expect(wrapper.findAll('time').map(time => time.attributes('datetime'))).toEqual([
+      '2026-09-30T08:00:00Z',
+      '2026-09-30T08:00:00Z',
+      '2026-09-30T14:53:00Z'
+    ]);
+  });
+
   it('Keeps the upstream source link when body content is missing', async () => {
     const wrapper = mount(OnVersionEntry, {
       props: {

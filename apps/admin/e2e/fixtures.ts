@@ -7,14 +7,19 @@ export type Role = 'R_SUPER' | 'R_ADMIN' | 'R_EDITOR' | 'R_REVIEWER' | 'R_OPS';
  * Menu/route permissions depend only on getUserInfo roles, without a real backend.
  */
 export async function loginAs(page: Page, role: Role, buttons: string[] = []) {
+  let loggedIn = false;
   await page.route('**/proxy-default/**', async route => {
     const url = route.request().url();
     if (url.includes('/auth/login')) {
+      loggedIn = true;
       return route.fulfill({
-        json: { code: '0000', msg: 'ok', data: { token: `token-${role}`, refreshToken: 'refresh' } }
+        json: { code: '0000', msg: 'ok', data: { token: '', refreshToken: '' } }
       });
     }
     if (url.includes('/auth/getUserInfo')) {
+      if (!loggedIn) {
+        return route.fulfill({ json: { code: '8888', msg: 'unauthenticated', data: null } });
+      }
       return route.fulfill({
         json: { code: '0000', msg: 'ok', data: { userId: '1', userName: role.toLowerCase(), roles: [role], buttons } }
       });

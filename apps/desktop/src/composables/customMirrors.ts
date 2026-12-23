@@ -27,7 +27,7 @@ export function validateMirrorDraft(draft: CustomMirrorDraft): MirrorErrors {
       if (
         value.length > 4096 ||
         hasControls(draft[field]) ||
-        !['http:', 'https:'].includes(url.protocol) ||
+        url.protocol !== 'https:' ||
         !url.hostname ||
         url.username ||
         url.password ||

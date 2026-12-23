@@ -349,6 +349,7 @@
       "title": "{version} 更新內容",
       "source": {
         "github_release": "來自 GitHub Release",
+        "release_api": "來自官方釋出介面",
         "sparkle": "來自應用內更新源",
         "webpage": "來自官網更新頁",
         "manual": "人工整理",
@@ -393,6 +394,10 @@
         "github_release": {
           "title": "GitHub Releases",
           "body": "專案在 GitHub 釋出的版本說明與釋出時間"
+        },
+        "release_api": {
+          "title": "官方釋出介面",
+          "body": "開發者官方釋出介面提供的更新說明與釋出時間"
         },
         "sparkle": {
           "title": "應用內更新源",
@@ -1050,7 +1055,7 @@
       "saveAndUse": "儲存並使用",
       "nameRequired": "請填寫名稱。",
       "nameInvalid": "名稱最多 120 個字元，不能包含控制字元。",
-      "urlInvalid": "請填寫 HTTP 或 HTTPS 網址，不能包含登入憑據或片段。",
+      "urlInvalid": "請填寫 HTTPS 網址，不能包含登入憑據或片段。",
       "apiQueryInvalid": "API 網址不能包含查詢引數，請填寫不帶 ? 的基址。",
       "addressRequired": "請至少填寫一個自定義網址。",
       "deleteConfirm": "從這台 Mac 刪除「{name}」？",
@@ -3895,6 +3900,7 @@
       },
       "icloudOnlyTooltip": "該檔案在手機本地僅存 0KB 縮圖，請先在 iPhone 相簿下載原片後再歸檔。",
       "zeroKbGuard": "0 KB（僅雲端）",
+      "loadingList": "正在掃描裝置照片與影片…",
       "loadingThumb": "載入預覽中…",
       "loadingPreview": "正在從裝置載入高畫質原圖 / 影片…",
       "previewAction": "預覽 {name}",
@@ -4014,6 +4020,7 @@
         "appsHeader": "支援檔案共享的應用",
         "noSharedApps": "當前裝置沒有開啟檔案共享的應用",
         "containerHeader": "Documents 共享目錄",
+        "loading": "正在讀取共享資料夾…",
         "emptyContainer": "該應用共享目錄為空",
         "loadFailedTitle": "無法讀取共享資料夾"
       },

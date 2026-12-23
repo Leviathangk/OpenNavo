@@ -353,8 +353,18 @@ func TestClientIPOnlyTrustsConfiguredProxy(t *testing.T) {
 			}
 		})
 	}
-	_, err := httpserver.New(config.Config{TrustedProxies: []string{"invalid"}}, slog.New(slog.NewTextHandler(io.Discard, nil)), readiness{})
-	if err == nil {
-		t.Fatal("invalid proxy configuration must fail startup")
+	for _, bad := range [][]string{
+		{"invalid"},
+		{"0.0.0.0/0"},
+		{"::/0"},
+		{"10.0.0.0/8"},
+		{"0.0.0.0"},
+		{"::"},
+		{"224.0.0.1"},
+	} {
+		_, err := httpserver.New(config.Config{TrustedProxies: bad}, slog.New(slog.NewTextHandler(io.Discard, nil)), readiness{})
+		if err == nil {
+			t.Fatalf("unsafe proxy configuration %v must fail startup", bad)
+		}
 	}
 }

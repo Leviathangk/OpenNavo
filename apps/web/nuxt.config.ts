@@ -100,6 +100,12 @@ export default defineNuxtConfig({
     llmsEnabled: true,
     // Internal port (NUXT_METRICS_PORT) for crawler counters and page-cache invalidation; empty disables it.
     metricsPort: '',
+    // Bind host for the internal port (NUXT_INTERNAL_HOST); default loopback outside container deploys.
+    internalHost: '127.0.0.1',
+    // Optional dedicated Bearer token for GET /metrics (NUXT_METRICS_SECRET); when set, enforces auth even on loopback.
+    metricsSecret: '',
+    // Comma-separated explicit peer IPs allowed to scrape GET /metrics without Bearer (e.g. Prometheus fixed IP).
+    metricsAllowlist: '',
     // Shared with the Go worker (WEB_INTERNAL_SECRET) to authenticate cache invalidation; empty refuses all.
     internalSecret: '',
     // Ingest-only pvuv.ai token for server-side crawler reporting (NUXT_PVUV_INGEST_TOKEN). It can

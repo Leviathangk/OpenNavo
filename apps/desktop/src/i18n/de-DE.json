@@ -349,6 +349,7 @@
       "title": "Neu in {version}",
       "source": {
         "github_release": "Aus GitHub Releases",
+        "release_api": "Aus der offiziellen Release-API",
         "sparkle": "Aus dem Update-Feed der App",
         "webpage": "Von der offiziellen Update-Seite",
         "manual": "Manuell zusammengestellt",
@@ -393,6 +394,10 @@
         "github_release": {
           "title": "GitHub Releases",
           "body": "Versionshinweise und Veröffentlichungsdaten auf GitHub"
+        },
+        "release_api": {
+          "title": "Offizielle Release-API",
+          "body": "Versionshinweise und Veröffentlichungsdaten aus der offiziellen Release-API des Entwicklers"
         },
         "sparkle": {
           "title": "Update-Feed der App",
@@ -1050,7 +1055,7 @@
       "saveAndUse": "Speichern und verwenden",
       "nameRequired": "Geben Sie einen Namen ein.",
       "nameInvalid": "Der Name darf höchstens 120 Zeichen und keine Steuerzeichen enthalten.",
-      "urlInvalid": "Geben Sie eine HTTP- oder HTTPS-Adresse ohne Zugangsdaten oder Fragment ein.",
+      "urlInvalid": "Geben Sie eine HTTPS-Adresse ohne Zugangsdaten oder Fragment ein.",
       "apiQueryInvalid": "API-Adressen dürfen keine Abfrageparameter enthalten. Geben Sie eine Basisadresse ohne ? ein.",
       "addressRequired": "Geben Sie mindestens eine eigene Adresse ein.",
       "deleteConfirm": "„{name}“ von diesem Mac löschen?",
@@ -3895,6 +3900,7 @@
       },
       "icloudOnlyTooltip": "Auf diesem iPhone ist nur ein 0-KB-Cloud-Platzhalter vorhanden. Laden Sie das Original zuerst in der iOS-App „Fotos“.",
       "zeroKbGuard": "0 KB (nur in iCloud)",
+      "loadingList": "Fotos & Videos auf dem Gerät werden gescannt…",
       "loadingThumb": "Vorschau wird geladen…",
       "loadingPreview": "HD-Foto / Video wird vom Gerät geladen…",
       "previewAction": "Vorschau für {name}",
@@ -4014,6 +4020,7 @@
         "appsHeader": "Apps mit Dateifreigabe",
         "noSharedApps": "Keine Apps mit Dateifreigabe auf diesem Gerät gefunden",
         "containerHeader": "Freigegebener Ordner „Documents“",
+        "loading": "Freigegebener Ordner wird geladen…",
         "emptyContainer": "Der freigegebene Ordner dieser App ist leer",
         "loadFailedTitle": "Freigegebener Ordner konnte nicht geladen werden"
       },

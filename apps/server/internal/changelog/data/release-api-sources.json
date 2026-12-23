@@ -1,0 +1,19 @@
+[
+  {
+    "kind": "cask",
+    "token": "secure-pipes",
+    "config": {
+      "url": "https://secure-pipes.app/api/v1/releases/latest",
+      "versionPath": "release.version",
+      "notesPath": "release.releaseNotes",
+      "publishedAtPath": "release.publishedAt",
+      "sourceUrlPath": "release.releaseNotesUrl",
+      "sourceUrl": "https://secure-pipes.app/",
+      "publishedPath": "release.published",
+      "match": {
+        "release.platform": "macos",
+        "release.channel": "stable"
+      }
+    }
+  }
+]

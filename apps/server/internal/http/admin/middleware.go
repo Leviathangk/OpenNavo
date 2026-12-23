@@ -1,7 +1,7 @@
 package admin
 
 import (
-	"crypto/subtle"
+	"net/http"
 	"slices"
 	"strconv"
 	"time"
@@ -13,6 +13,23 @@ import (
 	"github.com/opennavo/opennavo/server/internal/service/auth"
 	"github.com/opennavo/opennavo/server/internal/store"
 )
+
+func (h *Handler) allowCIRateLimit(c *gin.Context, limiter *middleware.RateLimiter) bool {
+	if limiter == nil {
+		return true
+	}
+	allowed, retry, err := limiter.Allow(c.Request.Context(), "admin:ci:"+c.ClientIP(), 120, time.Minute)
+	if err != nil {
+		respond.Error(c, err, true)
+		return false
+	}
+	if !allowed {
+		c.Header("Retry-After", strconv.Itoa(max(1, retry)))
+		respond.Error(c, &domain.AppError{Code: domain.CodeRateLimited, HTTPStatus: 429}, true)
+		return false
+	}
+	return true
+}
 
 func (h *Handler) Middleware(limiter *middleware.RateLimiter) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -44,15 +61,45 @@ func (h *Handler) Middleware(limiter *middleware.RateLimiter) gin.HandlerFunc {
 			c.Next()
 			return
 		}
-		token := auth.Bearer(c.GetHeader("Authorization"))
-		if h.CIToken != "" && subtle.ConstantTimeCompare([]byte(token), []byte(h.CIToken)) == 1 {
-			if key == "POST /admin-api/assets" || key == "POST /admin-api/desktop-releases" {
+		isCIRoute := key == "POST /admin-api/assets" || key == "POST /admin-api/desktop-releases"
+		bearer := auth.Bearer(c.GetHeader("Authorization"))
+		if h.authenticateStaticCI(bearer) {
+			if !isCIRoute {
+				respond.Error(c, domain.Forbidden(403, "operation_not_exposed"), true)
+				return
+			}
+			if !h.allowCIRateLimit(c, limiter) {
+				return
+			}
+			if key == "POST /admin-api/desktop-releases" {
+				_ = http.NewResponseController(c.Writer).SetWriteDeadline(time.Now().Add(4 * time.Minute))
+			}
+			c.Set("adminActor", store.AuditActor{IP: c.ClientIP(), UserAgent: c.GetHeader("User-Agent")})
+			c.Set("adminCI", true)
+			c.Next()
+			return
+		}
+		// Attempt CI OIDC only on CI-allowed routes, only for RSA OIDC JWT headers (never HS256 admin JWTs),
+		// and strictly after per-IP rate limiting so unauthenticated requests cannot amplify JWKS fetches.
+		if isCIRoute && h.CIOIDC != nil && h.CIOIDC.Enabled() && auth.LooksLikeCIOIDCToken(bearer) {
+			if !h.allowCIRateLimit(c, limiter) {
+				return
+			}
+			if h.authenticateCIOIDC(c.Request.Context(), bearer) {
+				if key == "POST /admin-api/desktop-releases" {
+					_ = http.NewResponseController(c.Writer).SetWriteDeadline(time.Now().Add(4 * time.Minute))
+				}
 				c.Set("adminActor", store.AuditActor{IP: c.ClientIP(), UserAgent: c.GetHeader("User-Agent")})
 				c.Set("adminCI", true)
 				c.Next()
 				return
 			}
-			respond.Error(c, domain.Forbidden(403, "operation_not_exposed"), true)
+			respond.Error(c, &domain.AppError{Code: domain.CodeUnauthenticated, HTTPStatus: 401}, true)
+			return
+		}
+		token, fromCookie := accessTokenFromRequest(c)
+		if fromCookie && c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead && c.Request.Method != http.MethodOptions && !hasAdminCSRFHeader(c) {
+			respond.Error(c, domain.Forbidden(403, "csrf_header_required"), true)
 			return
 		}
 		i, err := h.Auth.Authenticate(c.Request.Context(), token)
@@ -94,6 +141,9 @@ func (h *Handler) Middleware(limiter *middleware.RateLimiter) gin.HandlerFunc {
 		c.Set("adminIdentity", i)
 		c.Set("adminActor", store.AuditActor{ID: &i.ID, IP: c.ClientIP(), UserAgent: c.GetHeader("User-Agent")})
 		c.Set("userId", i.ID)
+		if key == "POST /admin-api/desktop-releases" || key == "POST /admin-api/desktop-releases/:id/publish" {
+			_ = http.NewResponseController(c.Writer).SetWriteDeadline(time.Now().Add(4 * time.Minute))
+		}
 		c.Next()
 	}
 }

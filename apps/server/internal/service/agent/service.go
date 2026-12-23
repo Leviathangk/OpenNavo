@@ -245,10 +245,11 @@ var quotaScript = redis.NewScript(`
 local c=tonumber(redis.call('GET',KEYS[1]) or '0')
 local w=tonumber(redis.call('GET',KEYS[2]) or '0')
 local l=tonumber(redis.call('GET',KEYS[3]) or '0')
-if c+1>tonumber(ARGV[1]) or w+tonumber(ARGV[4])>tonumber(ARGV[2]) or l+tonumber(ARGV[5])>tonumber(ARGV[3]) then return 0 end
-redis.call('INCR',KEYS[1]);redis.call('EXPIRE',KEYS[1],tonumber(ARGV[6]))
-redis.call('INCRBY',KEYS[2],ARGV[4]);redis.call('EXPIRE',KEYS[2],tonumber(ARGV[7]))
-redis.call('INCRBY',KEYS[3],ARGV[5]);redis.call('EXPIRE',KEYS[3],tonumber(ARGV[7]));return 1`)
+if c+tonumber(ARGV[8])>tonumber(ARGV[1]) or w+tonumber(ARGV[4])>tonumber(ARGV[2]) or l+tonumber(ARGV[5])>tonumber(ARGV[3]) then return 0 end
+if tonumber(ARGV[8])>0 then redis.call('INCRBY',KEYS[1],ARGV[8]);redis.call('EXPIRE',KEYS[1],tonumber(ARGV[6])) end
+if tonumber(ARGV[4])>0 then redis.call('INCRBY',KEYS[2],ARGV[4]);redis.call('EXPIRE',KEYS[2],tonumber(ARGV[7])) end
+if tonumber(ARGV[5])>0 then redis.call('INCRBY',KEYS[3],ARGV[5]);redis.call('EXPIRE',KEYS[3],tonumber(ARGV[7])) end
+return 1`)
 
 func (s *Service) quotaKeys(id Identity) ([]string, time.Time, time.Time) {
 	now := s.now()
@@ -262,12 +263,12 @@ func (s *Service) quotaKeys(id Identity) ([]string, time.Time, time.Time) {
 	}
 	return []string{"agent:quota:" + base + ":minute:" + now.Format("200601021504"), "agent:quota:" + base + ":write:" + now.Format("20060102"), "agent:quota:" + base + ":llm:" + now.Format("20060102")}, minute, day
 }
-func (s *Service) Reserve(ctx context.Context, id Identity, write, llm int) error {
+func (s *Service) reserveUnits(ctx context.Context, id Identity, calls, write, llm int) error {
 	if s.Store.Redis == nil {
 		return errors.New("agent quota store unavailable")
 	}
 	keys, minute, day := s.quotaKeys(id)
-	n, err := quotaScript.Run(ctx, s.Store.Redis, keys, id.Limits.CallsPerMinute, id.Limits.WritesPerDay, id.Limits.LLMOpsPerDay, write, llm, int(time.Until(minute).Seconds())+120, int(time.Until(day).Seconds())+120).Int()
+	n, err := quotaScript.Run(ctx, s.Store.Redis, keys, id.Limits.CallsPerMinute, id.Limits.WritesPerDay, id.Limits.LLMOpsPerDay, write, llm, int(time.Until(minute).Seconds())+120, int(time.Until(day).Seconds())+120, calls).Int()
 	if err != nil {
 		return err
 	}
@@ -275,6 +276,18 @@ func (s *Service) Reserve(ctx context.Context, id Identity, write, llm int) erro
 		return &domain.AppError{Code: domain.CodeRateLimited, HTTPStatus: 403, Msg: "rejected: quota_exceeded"}
 	}
 	return nil
+}
+func (s *Service) Reserve(ctx context.Context, id Identity, write, llm int) error {
+	return s.reserveUnits(ctx, id, 1, write, llm)
+}
+func (s *Service) ReserveCall(ctx context.Context, id Identity) error {
+	return s.reserveUnits(ctx, id, 1, 0, 0)
+}
+func (s *Service) ReserveWrite(ctx context.Context, id Identity, write, llm int) error {
+	if write == 0 && llm == 0 {
+		return nil
+	}
+	return s.reserveUnits(ctx, id, 0, write, llm)
 }
 func (s *Service) Introspect(ctx context.Context, id Identity) (any, error) {
 	keys, minute, day := s.quotaKeys(id)

@@ -16,6 +16,7 @@ type Handler struct {
 	Auth       *auth.Service
 	Assets     *assets.Service
 	CIToken    string
+	CIOIDC     *auth.CIOIDCVerifier
 }
 
 var _ adminapi.StrictServerInterface = (*Handler)(nil)

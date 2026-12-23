@@ -3304,6 +3304,27 @@ class DesktopApiActions(unittest.TestCase):
                 self.assertRaises(RuntimeError):
             deploy.register_desktop(self.config, {'version': '0.3.0', 'body': self.body()})
 
+    def test_prefers_payload_oidc_token_and_works_without_static_container_token(self):
+        oidc_jwt = 'header.payload.signature'
+        output = io.StringIO()
+        with patch.object(deploy, 'command', self.commands(env='HTTP_ADDR=:8080')), \
+                patch.object(deploy, 'desktop_api_request',
+                             return_value={'code': '0000', 'data': {'id': 41}}) as request, \
+                contextlib.redirect_stdout(output):
+            deploy.register_desktop(self.config, {'version': '0.3.0', 'body': self.body(), 'ci_token': oidc_jwt})
+        self.assertEqual(output.getvalue().strip(), 'registered desktop 0.3.0 #41')
+        self.assertEqual(request.call_args.kwargs['token'], oidc_jwt)
+
+        with patch.object(deploy, 'command', self.commands()), \
+                patch.object(deploy, 'desktop_api_request',
+                             return_value={'code': '0000', 'data': {'id': 42}}) as request:
+            deploy.register_desktop(self.config, {'version': '0.3.0', 'body': self.body(), 'ci_token': oidc_jwt})
+        self.assertEqual(request.call_args.kwargs['token'], oidc_jwt)
+
+        for bad_token in ('', 'bad token', 'bad\ntoken', 'a' * 16385, 123):
+            with self.assertRaises(ValueError):
+                deploy.register_desktop(self.config, {'version': '0.3.0', 'body': self.body(), 'ci_token': bad_token})
+
     def test_prints_only_the_published_release_object(self):
         data = {'version': '0.3.0', 'channel': 'stable', 'downloads': []}
         output = io.StringIO()

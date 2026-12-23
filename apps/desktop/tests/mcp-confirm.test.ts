@@ -403,3 +403,179 @@ describe('Keyboard allow chord (#104 A-2)', () => {
     expect(allow.get('kbd').attributes('aria-hidden')).toBe('true');
   });
 });
+
+describe('Confirmation arming synchronization', () => {
+  it('Starts the Allow arm delay only after revealWindow() finishes', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let finishShow!: (value: undefined) => void;
+    windowMocks.show.mockImplementationOnce(() => new Promise<undefined>(resolve => (finishShow = resolve)));
+
+    window.history.replaceState(null, '', '/?mock=own-confirm-cleanup');
+    const { pinia, router } = await setup('/mcp-confirm');
+    const wrapper = mount(McpConfirmPage, { global: { plugins: [pinia, router, i18n] }, attachTo: document.body });
+    wrappers.push(wrapper);
+    await flushPromises();
+
+    // Even if showing the window takes longer than 1 s, Allow must stay disabled until after revealWindow().
+    await vi.advanceTimersByTimeAsync(1500);
+    await flushPromises();
+    const allow = wrapper.get('[data-test="mcp-confirm-allow"]').element as HTMLButtonElement;
+    expect(allow.disabled).toBe(true);
+
+    finishShow(undefined);
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(900);
+    expect(allow.disabled).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(100);
+    await flushPromises();
+    expect(allow.disabled).toBe(false);
+  });
+
+  it('Re-arms Allow for the full 1 s delay on OS focus, even if initial allowAfterMs was shorter', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.spyOn(commands, 'mcpConfirmGet').mockResolvedValueOnce({
+      status: 'ok',
+      data: {
+        id: 'confirm-own',
+        action: 'cleanup',
+        name: '',
+        target: '',
+        path: null,
+        signer: null,
+        teamId: null,
+        callerPath: null,
+        mayComeFrom: null,
+        claimedName: null,
+        allowAfterMs: 200,
+        origin: 'app',
+        source: null,
+        items: [],
+        installCount: 1,
+        bytes: 1024,
+        permanent: false
+      }
+    });
+    const wrapper = await page('own-confirm-cleanup');
+    await vi.advanceTimersByTimeAsync(200);
+    await flushPromises();
+    const allow = wrapper.get('[data-test="mcp-confirm-allow"]').element as HTMLButtonElement;
+    expect(allow.disabled).toBe(false);
+
+    // Moving focus onto a button inside the already-focused window must not disable Allow.
+    allow.focus();
+    await flushPromises();
+    expect(allow.disabled).toBe(false);
+
+    // OS window focus mirrors Rust's WindowEvent::Focused(true) => rearm() full ALLOW_ARM_DELAY.
+    window.dispatchEvent(new FocusEvent('focus'));
+    await flushPromises();
+    expect(allow.disabled).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(900);
+    await flushPromises();
+    expect(allow.disabled).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(100);
+    await flushPromises();
+    expect(allow.disabled).toBe(false);
+  });
+
+  it('Uses the remaining allowAfterMs from Rust when E_CONFIRMATION_TOO_EARLY is returned', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const wrapper = await page('own-confirm-cleanup');
+    await vi.advanceTimersByTimeAsync(1000);
+    await flushPromises();
+
+    const getSpy = vi.spyOn(commands, 'mcpConfirmGet').mockResolvedValueOnce({
+      status: 'ok',
+      data: {
+        id: 'confirm-own',
+        action: 'cleanup',
+        name: '',
+        target: '',
+        path: null,
+        signer: null,
+        teamId: null,
+        callerPath: null,
+        mayComeFrom: null,
+        claimedName: null,
+        allowAfterMs: 650,
+        origin: 'app',
+        source: null,
+        items: [],
+        installCount: 1,
+        bytes: 1024,
+        permanent: false
+      }
+    });
+    const answerSpy = vi
+      .spyOn(commands, 'mcpConfirmAnswer')
+      .mockResolvedValueOnce({
+        status: 'error',
+        error: { code: 'E_CONFIRMATION_TOO_EARLY', message: 'confirmation_too_early', detail: null }
+      })
+      .mockResolvedValueOnce({ status: 'ok', data: null });
+
+    const allow = wrapper.get('[data-test="mcp-confirm-allow"]');
+    await allow.trigger('click');
+    await flushPromises();
+    expect(getSpy).toHaveBeenCalledTimes(1);
+    expect((allow.element as HTMLButtonElement).disabled).toBe(true);
+
+    // Still disabled after 500 ms (the old hardcoded 300 ms would have bounced again).
+    await vi.advanceTimersByTimeAsync(500);
+    await flushPromises();
+    expect((allow.element as HTMLButtonElement).disabled).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(150);
+    await flushPromises();
+    expect((allow.element as HTMLButtonElement).disabled).toBe(false);
+
+    await allow.trigger('click');
+    await flushPromises();
+    expect(answerSpy).toHaveBeenNthCalledWith(2, 'confirm-own', true);
+  });
+
+  it('Does not overwrite a 1 s focus timer fired during revealWindow() with a shorter initial allowAfterMs', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    vi.spyOn(commands, 'mcpConfirmGet').mockResolvedValueOnce({
+      status: 'ok',
+      data: {
+        id: 'confirm-own',
+        action: 'cleanup',
+        name: '',
+        target: '',
+        path: null,
+        signer: null,
+        teamId: null,
+        callerPath: null,
+        mayComeFrom: null,
+        claimedName: null,
+        allowAfterMs: 0,
+        origin: 'app',
+        source: null,
+        items: [],
+        installCount: 1,
+        bytes: 1024,
+        permanent: false
+      }
+    });
+    windowMocks.show.mockImplementationOnce(async () => {
+      // Simulate OS focus arriving before show()/setFocus() resolves.
+      window.dispatchEvent(new FocusEvent('focus'));
+    });
+
+    const wrapper = await page('own-confirm-cleanup');
+    const allow = wrapper.get('[data-test="mcp-confirm-allow"]').element as HTMLButtonElement;
+    // Must stay disabled for the full 1000 ms focus re-arm delay, not immediately enabled by allowAfterMs=0.
+    expect(allow.disabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(900);
+    await flushPromises();
+    expect(allow.disabled).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(100);
+    await flushPromises();
+    expect(allow.disabled).toBe(false);
+  });
+});

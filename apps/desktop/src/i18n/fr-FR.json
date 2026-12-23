@@ -349,6 +349,7 @@
       "title": "Nouveautés de la version {version}",
       "source": {
         "github_release": "Depuis GitHub Releases",
+        "release_api": "Depuis l’API officielle des versions",
         "sparkle": "Depuis le flux de mise à jour de l’app",
         "webpage": "Depuis la page des notes de version",
         "manual": "Rédaction manuelle",
@@ -393,6 +394,10 @@
         "github_release": {
           "title": "GitHub Releases",
           "body": "Notes et dates de version publiées sur GitHub"
+        },
+        "release_api": {
+          "title": "API officielle des versions",
+          "body": "Notes de version et dates publiées par l’API officielle du développeur"
         },
         "sparkle": {
           "title": "Flux de mise à jour intégré",
@@ -1050,7 +1055,7 @@
       "saveAndUse": "Enregistrer et utiliser",
       "nameRequired": "Saisissez un nom.",
       "nameInvalid": "Le nom doit contenir au maximum 120 caractères, sans caractères de contrôle.",
-      "urlInvalid": "Saisissez une adresse HTTP ou HTTPS sans identifiants ni fragment.",
+      "urlInvalid": "Saisissez une adresse HTTPS sans identifiants ni fragment.",
       "apiQueryInvalid": "L’adresse de l’API ne peut pas contenir de paramètres de requête. Saisissez une adresse de base sans ?.",
       "addressRequired": "Saisissez au moins une adresse personnalisée.",
       "deleteConfirm": "Supprimer « {name} » de ce Mac ?",
@@ -3895,6 +3900,7 @@
       },
       "icloudOnlyTooltip": "Seul un espace réservé cloud de 0 KB existe sur cet iPhone. Téléchargez d’abord l’original dans l’app Photos sur iOS.",
       "zeroKbGuard": "0 KB (iCloud uniquement)",
+      "loadingList": "Analyse des photos et vidéos sur l’appareil…",
       "loadingThumb": "Chargement de l’aperçu…",
       "loadingPreview": "Chargement de la photo HD / vidéo depuis l’appareil…",
       "previewAction": "Aperçu de {name}",
@@ -4014,6 +4020,7 @@
         "appsHeader": "Apps avec Partage de fichiers",
         "noSharedApps": "Aucune app avec Partage de fichiers détectée sur cet appareil",
         "containerHeader": "Dossier partagé Documents",
+        "loading": "Chargement du dossier partagé…",
         "emptyContainer": "Le dossier partagé de cette app est vide",
         "loadFailedTitle": "Impossible de charger le dossier partagé"
       },

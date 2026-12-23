@@ -1,5 +1,5 @@
 import { request } from '@/service/request';
-import { getAuthorization, handleExpiredRequest } from '@/service/request/shared';
+import { handleExpiredRequest } from '@/service/request/shared';
 
 export interface OAuthConsent {
   clientName: string;
@@ -22,16 +22,15 @@ export interface OAuthGrantPage {
   nextCursor: string | null;
 }
 
-/** OAuth uses protocol JSON rather than the admin API envelope. Never put credentials in URLs. */
+/** OAuth uses protocol JSON rather than the admin API envelope, authenticating with same-origin HttpOnly cookies. */
 export async function oauthRequest<T>(path: string, init: RequestInit = {}, retry = true): Promise<T> {
-  const authorization = getAuthorization();
   const response = await fetch(`/oauth/${path}`, {
     ...init,
-    credentials: 'omit',
+    credentials: 'same-origin',
     cache: 'no-store',
     headers: {
-      ...(init.body ? { 'Content-Type': 'application/json' } : {}),
-      ...(authorization ? { Authorization: authorization } : {})
+      'X-Requested-With': 'fetch',
+      ...(init.body ? { 'Content-Type': 'application/json' } : {})
     }
   });
   if (response.status === 401 && retry && (await handleExpiredRequest(request.state))) {

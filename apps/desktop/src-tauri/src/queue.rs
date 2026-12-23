@@ -3510,7 +3510,7 @@ else:
         );
         assert_eq!(
             crate::installer::source(&core.current_settings().unwrap()),
-            &[crate::installer::MIRROR, crate::installer::OFFICIAL]
+            &[crate::installer::OFFICIAL, crate::installer::MIRROR]
         );
         worker.join().unwrap();
         core.queue.shutdown();

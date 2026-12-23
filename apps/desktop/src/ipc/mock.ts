@@ -54,7 +54,7 @@ const MOCK_MCP_SOCKET = '/Users/mock/Library/Application Support/com.opennavo.de
 
 const appInfo: AppInfo = { version: '0.0.0', os: 'macos', arch: 'aarch64' };
 
-/** Homebrew installer script URLs (match Rust installer.rs: official uses GitHub; mirrors initially use USTC's copy). */
+/** Homebrew installer script URLs (match Rust installer.rs: always try official GitHub first; fall back to USTC only when using a mirror). */
 const OFFICIAL_INSTALLER = 'https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh';
 const MIRROR_INSTALLER = 'https://mirrors.ustc.edu.cn/misc/brew-install.sh';
 
@@ -293,8 +293,8 @@ function mockFailure(
           ? ['==> Installer download failed (timeout)']
           : [
               '==> Installer download failed (timeout)',
-              `==> Falling back to ${OFFICIAL_INSTALLER} (timeout)`,
-              `==> Downloading the installer from ${OFFICIAL_INSTALLER}`,
+              `==> Falling back to ${MIRROR_INSTALLER} (timeout)`,
+              `==> Downloading the installer from ${MIRROR_INSTALLER}`,
               '==> Installer download failed (timeout)'
             ]
     };
@@ -723,7 +723,7 @@ export function installMockIpc(
     },
     // Simulate completed Homebrew installation: brew appears in the environment and emits env:changed, as Rust does.
     homebrewInstalled: () => setEnv({ ...envFixture(), appManagement: env.appManagement }),
-    installerUrl: () => (settings.mirror.key === 'official' ? OFFICIAL_INSTALLER : MIRROR_INSTALLER),
+    installerUrl: () => OFFICIAL_INSTALLER,
     failure: task => security?.installFailure(task) ?? mockFailure(task, flags, settings.mirror.key, permissions)
   });
   uninstall = createUninstallMock({

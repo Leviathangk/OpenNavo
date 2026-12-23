@@ -351,6 +351,7 @@ const AFC_HEADER_LEN: usize = 40;
 const AFC_OP_STATUS: u64 = 0x0000_0001;
 const AFC_OP_DATA: u64 = 0x0000_0002;
 const AFC_OP_READ_DIR: u64 = 0x0000_0003;
+const AFC_OP_GET_FILE_INFO: u64 = 0x0000_000A;
 const AFC_OP_FILE_OPEN: u64 = 0x0000_000D;
 const AFC_OP_FILE_OPEN_RES: u64 = 0x0000_000E;
 const AFC_OP_FILE_READ: u64 = 0x0000_000F;
@@ -359,8 +360,27 @@ const AFC_FOPEN_RDONLY: u64 = 1;
 const AFC_READ_CHUNK_BYTES: usize = 256 * 1024;
 const MAX_AFC_PACKET_BODY: usize = 4 * 1024 * 1024;
 
-/// Persistent read-only Apple File Conduit (`com.apple.afc`) client over a single
-/// `LockdownServiceStream` so thumbnail batches avoid spawning `afcclient` per file.
+/// Parsed metadata for a single AFC entry (`st_size`, `st_mtime`/`st_birthtime`, `st_ifmt`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AfcFileInfo {
+    pub size_bytes: u64,
+    pub modified_at: i64,
+    pub is_dir: bool,
+    pub is_reg: bool,
+}
+
+/// Normalize AFC timestamps from nanoseconds (when > 1e12) to Unix seconds.
+pub fn normalize_afc_mtime(raw: i64) -> i64 {
+    if raw > 1_000_000_000_000 {
+        raw / 1_000_000_000
+    } else {
+        raw
+    }
+}
+
+/// Persistent read-only Apple File Conduit (`com.apple.afc`, `house_arrest`,
+/// `crashreportcopymobile`) client over a single `LockdownServiceStream`, avoiding per-file
+/// `afcclient` subprocess spawns.
 pub struct AfcClient {
     stream: Option<LockdownServiceStream>,
     packet_num: u64,
@@ -479,6 +499,86 @@ impl AfcClient {
             _ => {
                 self.poison();
                 Err(AppError::new("E_IPHONE_PROTOCOL", "afc_unexpected_op"))
+            }
+        }
+    }
+
+    /// Read AFC file metadata (`st_size`, `st_ifmt`, `st_mtime`/`st_birthtime`) over the active
+    /// persistent session (`AFC_OP_GET_FILE_INFO`). Protocol-level `AFC_OP_STATUS` errors (such as
+    /// missing file or permission denied) return `Err` without poisoning the stream.
+    pub fn get_file_info(&mut self, path: &str) -> Result<AfcFileInfo, AppError> {
+        if path.is_empty() || path.contains('\0') {
+            return Err(AppError::new("E_INVALID_ARG", "afc_invalid_path"));
+        }
+        let mut payload = Vec::with_capacity(path.len() + 1);
+        payload.extend_from_slice(path.as_bytes());
+        payload.push(0);
+        self.send_packet(AFC_OP_GET_FILE_INFO, &payload)?;
+        let (op, hdr_payload, data_payload) = self.recv_packet()?;
+        match op {
+            AFC_OP_DATA => {
+                let trimmed = data_payload.strip_suffix(&[0]).unwrap_or(&data_payload);
+                let mut size_bytes: Option<u64> = None;
+                let mut modified_at: i64 = 0;
+                let mut birthtime: i64 = 0;
+                let mut ifmt = String::new();
+                let mut iter = trimmed.split(|&b| b == 0);
+                while let Some(k_bytes) = iter.next() {
+                    if k_bytes.is_empty() {
+                        break;
+                    }
+                    let Some(v_bytes) = iter.next() else {
+                        break;
+                    };
+                    let Ok(k) = std::str::from_utf8(k_bytes) else {
+                        continue;
+                    };
+                    let Ok(v) = std::str::from_utf8(v_bytes) else {
+                        continue;
+                    };
+                    match k {
+                        "st_size" => size_bytes = v.trim().parse::<u64>().ok(),
+                        "st_ifmt" => ifmt = v.trim().to_owned(),
+                        "st_mtime" => {
+                            if let Ok(n) = v.trim().parse::<i64>() {
+                                modified_at = normalize_afc_mtime(n);
+                            }
+                        }
+                        "st_birthtime" => {
+                            if birthtime == 0
+                                && let Ok(n) = v.trim().parse::<i64>()
+                            {
+                                birthtime = normalize_afc_mtime(n);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if modified_at == 0 && birthtime > 0 {
+                    modified_at = birthtime;
+                }
+                if size_bytes.is_none() && ifmt.is_empty() {
+                    return Err(AppError::new("E_IPHONE_PROTOCOL", "afc_info_incomplete"));
+                }
+                Ok(AfcFileInfo {
+                    size_bytes: size_bytes.unwrap_or(0),
+                    modified_at,
+                    is_dir: ifmt == "S_IFDIR",
+                    is_reg: ifmt.is_empty() || ifmt == "S_IFREG",
+                })
+            }
+            AFC_OP_STATUS => {
+                let status = if hdr_payload.len() >= 8 {
+                    u64::from_le_bytes(hdr_payload[0..8].try_into().unwrap())
+                } else {
+                    1
+                };
+                Err(AppError::new("E_IPHONE_PROTOCOL", "afc_info_status")
+                    .with_detail(status.to_string()))
+            }
+            _ => {
+                self.poison();
+                Err(AppError::new("E_IPHONE_PROTOCOL", "afc_info_unexpected_op"))
             }
         }
     }
@@ -797,6 +897,68 @@ impl LockdownTlsSession {
         svc.set_timeouts(timeout, Duration::from_secs(4));
         Some(svc)
     }
+
+    /// Open a persistent AFC client over `com.apple.mobile.house_arrest` (`VendDocuments`) for an
+    /// app's shared `Documents` container (zero subprocesses).
+    pub fn connect_house_arrest_documents(
+        &mut self,
+        bundle_id: &str,
+        timeout: Duration,
+    ) -> Result<AfcClient, AppError> {
+        let stream = self
+            .connect_service("com.apple.mobile.house_arrest", timeout)
+            .ok_or_else(|| AppError::new("E_IPHONE_PROTOCOL", "house_arrest_connect_failed"))?;
+        vend_house_arrest_documents(stream, bundle_id)
+    }
+
+    /// Open a persistent read-only AFC client for iOS diagnostic crash logs
+    /// (`com.apple.crashreportcopymobile`) after a best-effort `crashreportmover` nudge.
+    pub fn connect_crash_reports(&mut self, timeout: Duration) -> Option<AfcClient> {
+        if let Some(mut mover) =
+            self.connect_service("com.apple.crashreportmover", Duration::from_secs(2))
+        {
+            let mut ping = [0u8; 4];
+            let _ = mover.read_exact(&mut ping);
+        }
+        let stream = self.connect_service("com.apple.crashreportcopymobile", timeout)?;
+        Some(AfcClient::new(stream))
+    }
+}
+
+/// Complete the `com.apple.mobile.house_arrest` `VendDocuments` plist handshake and transition the
+/// same stream into an [`AfcClient`] rooted at the app's file-sharing container.
+pub fn vend_house_arrest_documents(
+    mut stream: LockdownServiceStream,
+    bundle_id: &str,
+) -> Result<AfcClient, AppError> {
+    let mut req = plist::Dictionary::new();
+    req.insert(
+        "Command".into(),
+        plist::Value::String("VendDocuments".into()),
+    );
+    req.insert(
+        "Identifier".into(),
+        plist::Value::String(bundle_id.to_owned()),
+    );
+    let resp = stream.rpc(&plist::Value::Dictionary(req))?;
+    let Some(dict) = resp.as_dictionary() else {
+        return Err(AppError::new(
+            "E_IPHONE_PROTOCOL",
+            "house_arrest_unexpected_response",
+        ));
+    };
+    if let Some(err_val) = dict.get("Error").and_then(|v| v.as_string()) {
+        return Err(
+            AppError::new("E_IPHONE_PROTOCOL", "house_arrest").with_detail(err_val.to_owned())
+        );
+    }
+    if dict.get("Status").and_then(|v| v.as_string()) == Some("Complete") {
+        return Ok(AfcClient::new(stream));
+    }
+    Err(AppError::new(
+        "E_IPHONE_PROTOCOL",
+        "house_arrest_unexpected_response",
+    ))
 }
 
 impl Drop for LockdownTlsSession {
@@ -1467,6 +1629,177 @@ mod tests {
         let err = afc.read_dir("/DCIM").unwrap_err();
         assert_eq!(err.message, "afc_packet_num_mismatch");
         assert!(!afc.is_alive());
+        handle.join().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn afc_client_get_file_info_parses_regular_dir_birthtime_and_status_errors() {
+        fn send_afc(
+            stream: &mut UnixStream,
+            num: u64,
+            op: u64,
+            header_payload: &[u8],
+            data: &[u8],
+        ) {
+            let this_len = (AFC_HEADER_LEN + header_payload.len()) as u64;
+            let entire_len = this_len + data.len() as u64;
+            let mut buf = Vec::with_capacity(entire_len as usize);
+            buf.extend_from_slice(AFC_MAGIC);
+            buf.extend_from_slice(&entire_len.to_le_bytes());
+            buf.extend_from_slice(&this_len.to_le_bytes());
+            buf.extend_from_slice(&num.to_le_bytes());
+            buf.extend_from_slice(&op.to_le_bytes());
+            buf.extend_from_slice(header_payload);
+            buf.extend_from_slice(data);
+            stream.write_all(&buf).unwrap();
+            stream.flush().unwrap();
+        }
+        fn recv_afc(stream: &mut UnixStream) -> (u64, u64, Vec<u8>) {
+            let mut hdr = [0u8; AFC_HEADER_LEN];
+            stream.read_exact(&mut hdr).unwrap();
+            let entire_len = u64::from_le_bytes(hdr[8..16].try_into().unwrap()) as usize;
+            let num = u64::from_le_bytes(hdr[24..32].try_into().unwrap());
+            let op = u64::from_le_bytes(hdr[32..40].try_into().unwrap());
+            let mut body = vec![0u8; entire_len - AFC_HEADER_LEN];
+            stream.read_exact(&mut body).unwrap();
+            (num, op, body)
+        }
+
+        let (client, mut server) = UnixStream::pair().unwrap();
+        let handle = std::thread::spawn(move || {
+            // 1) Regular file with nanosecond st_mtime
+            let (n, op, body) = recv_afc(&mut server);
+            assert_eq!(op, AFC_OP_GET_FILE_INFO);
+            assert_eq!(body, b"/DCIM/100APPLE/IMG_0001.HEIC\0");
+            send_afc(
+                &mut server,
+                n,
+                AFC_OP_DATA,
+                &[],
+                b"st_size\04194304\0st_mtime\01734000000000000000\0st_ifmt\0S_IFREG\0",
+            );
+
+            // 2) Protocol-level missing object (AFC_OP_STATUS = 8) must NOT poison stream
+            let (n, op, _) = recv_afc(&mut server);
+            assert_eq!(op, AFC_OP_GET_FILE_INFO);
+            send_afc(&mut server, n, AFC_OP_STATUS, &8u64.to_le_bytes(), &[]);
+
+            // 3) Directory with st_birthtime fallback (empty st_mtime skipped safely)
+            let (n, op, body) = recv_afc(&mut server);
+            assert_eq!(op, AFC_OP_GET_FILE_INFO);
+            assert_eq!(body, b"/DCIM/100APPLE\0");
+            send_afc(
+                &mut server,
+                n,
+                AFC_OP_DATA,
+                &[],
+                b"st_size\068\0st_mtime\0\0st_birthtime\01735000000000000000\0st_ifmt\0S_IFDIR\0",
+            );
+        });
+
+        let mut afc = AfcClient::new(LockdownServiceStream::Plain(client));
+        let reg = afc.get_file_info("/DCIM/100APPLE/IMG_0001.HEIC").unwrap();
+        assert_eq!(
+            reg,
+            AfcFileInfo {
+                size_bytes: 4_194_304,
+                modified_at: 1_734_000_000,
+                is_dir: false,
+                is_reg: true,
+            }
+        );
+
+        let missing = afc.get_file_info("/DCIM/100APPLE/MISSING.MOV").unwrap_err();
+        assert_eq!(missing.message, "afc_info_status");
+        assert_eq!(missing.detail.as_deref(), Some("8"));
+        assert!(afc.is_alive(), "AFC_OP_STATUS must leave stream reusable");
+
+        let dir = afc.get_file_info("/DCIM/100APPLE").unwrap();
+        assert!(dir.is_dir);
+        assert!(!dir.is_reg);
+        assert_eq!(dir.modified_at, 1_735_000_000);
+        handle.join().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn house_arrest_vend_documents_transitions_to_afc_and_surfaces_errors() {
+        // 1) Successful VendDocuments transitions straight into an AFC stream
+        let (client, mut server) = UnixStream::pair().unwrap();
+        let handle = std::thread::spawn(move || {
+            let req = decode_lockdown_packet(&mut server).unwrap();
+            let dict = req.as_dictionary().unwrap();
+            assert_eq!(
+                dict.get("Command").and_then(|v| v.as_string()),
+                Some("VendDocuments")
+            );
+            assert_eq!(
+                dict.get("Identifier").and_then(|v| v.as_string()),
+                Some("com.firecore.infuse")
+            );
+            let mut resp = plist::Dictionary::new();
+            resp.insert("Status".into(), plist::Value::String("Complete".into()));
+            let frame = encode_lockdown_packet(&plist::Value::Dictionary(resp)).unwrap();
+            server.write_all(&frame).unwrap();
+            server.flush().unwrap();
+
+            // Immediately receive AFC READ_DIR on the same socket
+            let mut hdr = [0u8; AFC_HEADER_LEN];
+            server.read_exact(&mut hdr).unwrap();
+            assert_eq!(&hdr[0..8], AFC_MAGIC);
+            let entire_len = u64::from_le_bytes(hdr[8..16].try_into().unwrap()) as usize;
+            let num = u64::from_le_bytes(hdr[24..32].try_into().unwrap());
+            let op = u64::from_le_bytes(hdr[32..40].try_into().unwrap());
+            assert_eq!(op, AFC_OP_READ_DIR);
+            let mut body = vec![0u8; entire_len - AFC_HEADER_LEN];
+            server.read_exact(&mut body).unwrap();
+            assert_eq!(body, b"/Documents\0");
+
+            let data = b".\x00..\x00Movie.mkv\x00";
+            let this_len = AFC_HEADER_LEN as u64;
+            let reply_len = this_len + data.len() as u64;
+            let mut reply = Vec::new();
+            reply.extend_from_slice(AFC_MAGIC);
+            reply.extend_from_slice(&reply_len.to_le_bytes());
+            reply.extend_from_slice(&this_len.to_le_bytes());
+            reply.extend_from_slice(&num.to_le_bytes());
+            reply.extend_from_slice(&AFC_OP_DATA.to_le_bytes());
+            reply.extend_from_slice(data);
+            server.write_all(&reply).unwrap();
+            server.flush().unwrap();
+        });
+
+        let mut afc = vend_house_arrest_documents(
+            LockdownServiceStream::Plain(client),
+            "com.firecore.infuse",
+        )
+        .unwrap();
+        assert_eq!(
+            afc.read_dir("/Documents").unwrap().unwrap(),
+            vec!["Movie.mkv"]
+        );
+        handle.join().unwrap();
+
+        // 2) Error response surfaces explicit house_arrest detail
+        let (client, mut server) = UnixStream::pair().unwrap();
+        let handle = std::thread::spawn(move || {
+            let _ = decode_lockdown_packet(&mut server).unwrap();
+            let mut resp = plist::Dictionary::new();
+            resp.insert(
+                "Error".into(),
+                plist::Value::String("ApplicationLookupFailed".into()),
+            );
+            let frame = encode_lockdown_packet(&plist::Value::Dictionary(resp)).unwrap();
+            server.write_all(&frame).unwrap();
+            server.flush().unwrap();
+        });
+        let err =
+            vend_house_arrest_documents(LockdownServiceStream::Plain(client), "com.missing.app")
+                .err()
+                .expect("expected house_arrest error");
+        assert_eq!(err.message, "house_arrest");
+        assert_eq!(err.detail.as_deref(), Some("ApplicationLookupFailed"));
         handle.join().unwrap();
     }
 }

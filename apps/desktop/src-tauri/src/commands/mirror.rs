@@ -71,7 +71,15 @@ mod tests {
             requests.sort();
             requests
         });
-        let results = mirror_probe(inputs).await.unwrap();
+        // The production IPC command refuses plaintext http:// URLs even on loopback.
+        assert_eq!(
+            mirror_probe(inputs.clone()).await.unwrap_err().code,
+            "E_INVALID_ARG"
+        );
+        let results =
+            crate::mirror::probe_with_options(inputs, std::time::Duration::from_secs(5), true)
+                .await
+                .unwrap();
         assert_eq!(
             results.iter().map(|result| &result.key).collect::<Vec<_>>(),
             expected_keys.iter().collect::<Vec<_>>()

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 	_ "time/tzdata"
@@ -100,7 +101,29 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	desktopService := &desktop.Service{Store: st, Objects: desktop.S3Objects{S3Objects: assets.S3Objects{Client: objects}}}
+	updaterPubkey := strings.TrimSpace(cfg.DesktopUpdaterPubkey)
+	if updaterPubkey == "" && cfg.AppEnv != "dev" {
+		updaterPubkey = desktop.DefaultPinnedUpdaterPubkey
+	}
+	desktopService := &desktop.Service{
+		Store:            st,
+		Objects:          desktop.S3Objects{S3Objects: assets.S3Objects{Client: objects}},
+		UpdaterPublicKey: updaterPubkey,
+	}
+	if cfg.ShouldVerifyDesktopArtifacts() {
+		desktopService.VerifyArtifact = desktop.NewReleaseArtifactVerifier(cfg.DesktopReleaseRepository, nil)
+	}
+	var ciOIDC *auth.CIOIDCVerifier
+	if cfg.CIOIDCEnabled() {
+		ciOIDC = &auth.CIOIDCVerifier{
+			Issuer:      cfg.CIOIDCIssuer,
+			Audience:    cfg.CIOIDCAudience,
+			Repository:  cfg.CIOIDCRepository,
+			AllowedRefs: cfg.CIOIDCAllowedRefs,
+			Environment: cfg.CIOIDCEnvironment,
+			Redis:       st.Redis,
+		}
+	}
 	// Adding a third-party tap cask reads it from GitHub with the changelog's token and quota observer.
 	tapGitHub := pipeline.NewResolver(cfg.FetchUserAgent)
 	tapGitHub.ObserveQuota = st.ObserveGitHubQuota
@@ -115,7 +138,7 @@ func run(ctx context.Context) error {
 	adminService.Snapshots = snapshots
 	queueMetrics := observability.NewQueueMetrics(st.Redis)
 	defer func() { _ = queueMetrics.Close() }()
-	app, err := httpserver.New(cfg, logger, st, httpserver.Dependencies{Collectors: []prometheus.Collector{observability.NewBusinessMetrics(st), observability.NewRedisMetrics(st.Redis, cacheClient), queueMetrics}, Admin: &admin.Handler{Management: adminService, Auth: authentication, Assets: assetService, CIToken: cfg.CIReleaseToken}, Public: &public.Handler{Desktop: desktopService, Snapshot: snapshots, Catalog: catalogService, Search: searchService, Developer: developer.NewClient()}, Rate: &middleware.RateLimiter{Client: st.Redis}})
+	app, err := httpserver.New(cfg, logger, st, httpserver.Dependencies{Collectors: []prometheus.Collector{observability.NewBusinessMetrics(st), observability.NewRedisMetrics(st.Redis, cacheClient), queueMetrics}, Admin: &admin.Handler{Management: adminService, Auth: authentication, Assets: assetService, CIToken: cfg.CIReleaseToken, CIOIDC: ciOIDC}, Public: &public.Handler{Desktop: desktopService, Snapshot: snapshots, Catalog: catalogService, Search: searchService, Developer: developer.NewClient()}, Rate: &middleware.RateLimiter{Client: st.Redis}})
 	if err != nil {
 		return fmt.Errorf("create HTTP server: %w", err)
 	}

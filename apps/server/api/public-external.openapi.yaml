@@ -1932,6 +1932,7 @@ components:
           type: string
           enum:
           - github_release
+          - release_api
           - sparkle
           - webpage
           - manual

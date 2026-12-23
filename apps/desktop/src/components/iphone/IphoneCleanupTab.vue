@@ -25,6 +25,7 @@ const props = defineProps<{
   plan: IphoneCleanupPlan;
   apps?: IphoneAppItem[];
   lastResult: IphoneCleanupResult | null;
+  scanning?: boolean;
   busy?: boolean;
 }>();
 
@@ -154,6 +155,7 @@ function logDisplay(cat: IphoneCleanupCategory) {
 }
 
 function confirmRun() {
+  if (props.busy || props.scanning) return;
   const ids = [...selected.value];
   const targetUdid = props.plan.udid;
   confirmOpen.value = false;
@@ -206,7 +208,14 @@ function confirmRun() {
           <OnButton variant="ghost" size="sm" @click="clearSelection">
             {{ t('iphone.cleanup.summary.clearSelection') }}
           </OnButton>
-          <OnButton variant="secondary" size="sm" icon="refresh-cw" :disabled="busy" @click="emit('rescan')">
+          <OnButton
+            variant="secondary"
+            size="sm"
+            icon="refresh-cw"
+            :loading="scanning"
+            :disabled="busy || scanning"
+            @click="emit('rescan')"
+          >
             {{ t('iphone.cleanup.summary.rescan') }}
           </OnButton>
         </div>
@@ -570,7 +579,7 @@ function confirmRun() {
           :variant="hasSandboxSelected ? 'danger' : 'primary'"
           :icon="archiveOnlySelection ? 'download' : 'eraser'"
           :loading="busy"
-          :disabled="!selectedCategories.length || busy"
+          :disabled="!selectedCategories.length || busy || scanning"
           @click="confirmOpen = true"
         >
           {{
