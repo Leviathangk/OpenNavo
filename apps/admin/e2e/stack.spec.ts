@@ -1,6 +1,6 @@
 import { test as base, expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { adminApi, apiLogin, login, publicGet, stackReady } from './stack';
+import { adminApi, apiLogin, login, pageAdminApi, publicGet, stackReady } from './stack';
 
 // 07 §9: local seeded backend (make e2e-up). Skip the suite when the E2E stack is unavailable.
 // Backend login is IP-limited (10/minute, 03 §15): run serially, log superadmin in once, reuse the session.
@@ -198,13 +198,10 @@ test('Create a collection, add three packages, publish, and read it publicly', a
     const detail = await publicGet<{ items: unknown[] }>(`/collections/${slug}`);
     expect(detail.items).toHaveLength(3);
   } finally {
-    // Cleanup: unpublish and delete with the page's existing token, without another login.
+    // Cleanup: unpublish and delete with the page's HttpOnly session cookie, without another login.
     if (createdId) {
-      const token = JSON.parse((await page.evaluate(() => localStorage.getItem('ONV_ADMIN_token'))) ?? 'null') as
-        | string
-        | null;
-      await adminApi(token, 'POST', `/collections/${createdId}/unpublish`).catch(() => undefined);
-      await adminApi(token, 'DELETE', `/collections/${createdId}`);
+      await pageAdminApi(page, 'POST', `/collections/${createdId}/unpublish`).catch(() => undefined);
+      await pageAdminApi(page, 'DELETE', `/collections/${createdId}`);
     }
   }
 });
@@ -216,25 +213,22 @@ test('Translation management has no batch approval; compatibility marks machine 
   // Compatibility marks existing Chinese translations manually corrected; queries/rereads explicitly select Chinese to avoid reading English source by default (04 §9.1).
   await page.goto('/changelog/review');
   await expect(page.getByRole('button', { name: '批量通过' })).toHaveCount(0);
-  const token = JSON.parse((await page.evaluate(() => localStorage.getItem('ONV_ADMIN_token'))) ?? 'null') as
-    | string
-    | null;
-  const translations = await adminApi<{ records: { ref: { id: number } }[] }>(
-    token,
+  const translations = await pageAdminApi<{ records: { ref: { id: number } }[] }>(
+    page,
     'GET',
     '/translations?entity=release&status=machine&locale=zh-CN&current=1&size=20'
   );
   const item = translations.records[0];
   // After marking, text is no longer machine-translated; run make e2e-reset when machine-translation seeds are exhausted.
   test.skip(!item, 'No machine-translated release; make e2e-reset restores seeds');
-  const target = await adminApi<{ id: number; kind: string; token: string; version: string | null }>(
-    token,
+  const target = await pageAdminApi<{ id: number; kind: string; token: string; version: string | null }>(
+    page,
     'GET',
     `/releases/${item!.ref.id}`
   );
   test.skip(!target.version, 'No version with machine translation; make e2e-reset restores seeds');
 
-  await adminApi(token, 'POST', '/translations/approve', { type: 'release', ids: [target.id] });
+  await pageAdminApi(page, 'POST', '/translations/approve', { type: 'release', ids: [target.id] });
 
   await expect
     .poll(async () => {

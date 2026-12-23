@@ -11,36 +11,83 @@ export function sha256ScriptHash(content: string): string {
 export const THEME_BOOT_SCRIPT_HASH = sha256ScriptHash(EXPECTED_THEME_BOOT_SCRIPT);
 
 const SCRIPT_TAG_RE = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
-const NUXT_BOOTSTRAP_PREFIXES = [/^window\.__NUXT__=/, /^import p from "\/_nuxt\/[A-Za-z0-9._/-]+";window\.__NUXT__=/];
+const NUXT_BOOTSTRAP_PREFIXES = [
+  /^window\.__NUXT__=/,
+  /^window\.__NUXT_SITE_CONFIG__=/,
+  /^import p from "\/_nuxt\/[A-Za-z0-9._/-]+";window\.__NUXT__=/
+];
+const NUXT_IMPORTMAP_RE = /^\{"imports":\{"#entry":"\/_nuxt\/[A-Za-z0-9._/-]+\.js"\}\}$/;
+const SITE_CONFIG_SCRIPT_RE = /^<script>(window\.__NUXT_SITE_CONFIG__=[\s\S]*)<\/script>$/;
 
-function isExecutableInlineScript(attrs: string): boolean {
-  if (/\bsrc\s*=/i.test(attrs)) return false;
+function scriptType(attrs: string): string | null {
+  if (/\bsrc\s*=/i.test(attrs)) return null;
   const typeMatch = /\btype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attrs);
-  if (!typeMatch) return true;
-  const mediaType = (typeMatch[1] ?? typeMatch[2] ?? typeMatch[3] ?? '').trim().toLowerCase();
+  if (!typeMatch) return '';
+  return (typeMatch[1] ?? typeMatch[2] ?? typeMatch[3] ?? '').trim().toLowerCase();
+}
+
+function isJavaScriptInlineScript(type: string | null): boolean {
+  return type === '' || type === 'module' || type === 'text/javascript' || type === 'application/javascript';
+}
+
+function isThemeBootScript(attrs: string, content: string): boolean {
+  if (content === EXPECTED_THEME_BOOT_SCRIPT) return true;
+  if (!/\bdata-opennavo-theme(?:\s*=|\s|$)/i.test(attrs)) return false;
+  // Unhead may minify the head script at SSR; accept the marked tag only when it still carries the
+  // theme preference recovery logic and no markup/closing script injection.
   return (
-    mediaType === '' ||
-    mediaType === 'module' ||
-    mediaType === 'text/javascript' ||
-    mediaType === 'application/javascript'
+    content.length > 0 &&
+    content.length <= 512 &&
+    content.startsWith('var t=') &&
+    content.includes(THEME_STORAGE_KEY) &&
+    content.includes('document.documentElement.dataset.theme') &&
+    !content.toLowerCase().includes('</script')
+  );
+}
+
+function isNuxtImportMap(type: string | null, content: string): boolean {
+  const trimmed = content.trim();
+  return (
+    type === 'importmap' &&
+    trimmed.length > 0 &&
+    trimmed.length <= 4096 &&
+    !trimmed.toLowerCase().includes('</script') &&
+    NUXT_IMPORTMAP_RE.test(trimmed)
   );
 }
 
 /**
- * Collect SHA-256 CSP hashes strictly for known framework-owned inline bootstrap scripts:
- * 1) the exact static themeBootScript in html.head, and
- * 2) Nuxt's runtime config/payload bootstrap scripts in html.bodyAppend.
- * User/catalog content inside html.body is NEVER inspected or hashed.
+ * Collect SHA-256 CSP hashes strictly for known framework-owned inline scripts:
+ * 1) the static themeBootScript (marked in app.head, possibly minified by Unhead) and Nuxt's
+ *    generated import map in html.head,
+ * 2) nuxt-site-config's standalone script chunk in html.body, and
+ * 3) Nuxt's runtime config/site config/payload bootstrap scripts in html.bodyAppend.
+ * Rendered catalog/article content inside html.body is NEVER inspected or hashed.
  */
-export function collectAllowedInlineScriptHashes(html: { head?: string[]; bodyAppend?: string[] }): string[] {
+export function collectAllowedInlineScriptHashes(html: {
+  head?: string[];
+  body?: string[];
+  bodyAppend?: string[];
+}): string[] {
   const hashes = new Set<string>([THEME_BOOT_SCRIPT_HASH]);
   for (const part of html.head ?? []) {
     for (const match of part.matchAll(SCRIPT_TAG_RE)) {
       const attrs = match[1] ?? '';
       const content = match[2] ?? '';
-      if (isExecutableInlineScript(attrs) && content === EXPECTED_THEME_BOOT_SCRIPT) {
+      const type = scriptType(attrs);
+      if (isJavaScriptInlineScript(type) && isThemeBootScript(attrs, content)) {
+        hashes.add(sha256ScriptHash(content));
+      } else if (isNuxtImportMap(type, content)) {
         hashes.add(sha256ScriptHash(content));
       }
+    }
+  }
+  // nuxt-site-config appends its own standalone script chunk to html.body; match only that exact
+  // whole chunk so rendered catalog/article markup is never inspected or hashed.
+  for (const part of html.body ?? []) {
+    const match = SITE_CONFIG_SCRIPT_RE.exec(part.trim());
+    if (match && !match[1]!.toLowerCase().includes('</script')) {
+      hashes.add(sha256ScriptHash(match[1]!));
     }
   }
   for (const part of html.bodyAppend ?? []) {
@@ -48,7 +95,7 @@ export function collectAllowedInlineScriptHashes(html: { head?: string[]; bodyAp
       const attrs = match[1] ?? '';
       const content = match[2] ?? '';
       if (
-        isExecutableInlineScript(attrs) &&
+        isJavaScriptInlineScript(scriptType(attrs)) &&
         content.length > 0 &&
         !content.toLowerCase().includes('</script') &&
         NUXT_BOOTSTRAP_PREFIXES.some(pattern => pattern.test(content))

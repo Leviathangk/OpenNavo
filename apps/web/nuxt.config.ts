@@ -169,7 +169,14 @@ export default defineNuxtConfig({
       // a saved choice before first paint. Never set data-theme here: the client renders app.head too and would
       // undo the saved choice after hydration.
       meta: [{ name: 'color-scheme', content: 'dark light' }],
-      script: [{ innerHTML: themeBootScript(THEME_STORAGE_KEY), tagPosition: 'head', tagPriority: 'critical' }]
+      script: [
+        {
+          innerHTML: themeBootScript(THEME_STORAGE_KEY),
+          tagPosition: 'head',
+          tagPriority: 'critical',
+          'data-opennavo-theme': 'true'
+        }
+      ]
     }
   },
   // Generate short route codes from manifest prefixes; API requests still use full locale codes.

@@ -49,15 +49,32 @@ interface Envelope<T> {
 }
 
 /** Call admin API directly for test setup/cleanup; throw business errors. */
-export async function adminApi<T>(token: string | null, method: string, path: string, body?: unknown): Promise<T> {
+async function adminApiRequest<T>(
+  method: string,
+  path: string,
+  headers: Record<string, string>,
+  body?: unknown
+): Promise<T> {
   const response = await fetch(`${API_BASE}/admin-api${path}`, {
     method,
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    headers: { 'Content-Type': 'application/json', ...headers },
     body: body === undefined ? undefined : JSON.stringify(body)
   });
   const envelope = (await response.json()) as Envelope<T>;
   if (envelope.code !== '0000') throw new Error(`${method} ${path}: ${envelope.code} ${envelope.msg}`);
   return envelope.data;
+}
+
+/** Call admin API directly with a bearer token for test setup/cleanup; throw business errors. */
+export async function adminApi<T>(token: string | null, method: string, path: string, body?: unknown): Promise<T> {
+  return adminApiRequest<T>(method, path, token ? { Authorization: `Bearer ${token}` } : {}, body);
+}
+
+/** Call admin API with the page's HttpOnly session cookie (browser sessions no longer expose a JS token). */
+export async function pageAdminApi<T>(page: Page, method: string, path: string, body?: unknown): Promise<T> {
+  const cookies = await page.context().cookies();
+  const cookie = cookies.map(item => `${item.name}=${item.value}`).join('; ');
+  return adminApiRequest<T>(method, path, { Cookie: cookie, 'X-Requested-With': 'fetch' }, body);
 }
 
 export async function apiLogin(userName = 'e2e-super', password = PASSWORD): Promise<string> {
