@@ -101,6 +101,15 @@ func splitNonEmptyLines(text string) []string {
 	return out
 }
 
+const tauriSignedUpdaterArchive = "OpenNavo.app.tar.gz"
+
+func trustedCommentFileMatches(name, expectedFile string) bool {
+	if name == expectedFile {
+		return true
+	}
+	return name == tauriSignedUpdaterArchive && (expectedFile == "OpenNavo_aarch64.app.tar.gz" || expectedFile == "OpenNavo_x64.app.tar.gz")
+}
+
 func verifyMinisignParsed(pubkeyRaw, sigRaw, expectedFile string) (minisignPubkey, minisignSignature, error) {
 	pub, err := parseMinisignPubkey(pubkeyRaw)
 	if err != nil {
@@ -123,7 +132,7 @@ func verifyMinisignParsed(pubkeyRaw, sigRaw, expectedFile string) (minisignPubke
 		foundFile := false
 		for _, field := range strings.Fields(sig.trustedComment) {
 			if name, ok := strings.CutPrefix(field, "file:"); ok {
-				if name != expectedFile {
+				if !trustedCommentFileMatches(name, expectedFile) {
 					return minisignPubkey{}, minisignSignature{}, errors.New("minisign trusted comment file mismatch")
 				}
 				foundFile = true

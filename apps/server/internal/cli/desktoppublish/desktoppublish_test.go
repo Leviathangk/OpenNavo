@@ -68,6 +68,17 @@ func TestValidateArtifactsPinsVersionRepositoryTargetsAndMinisign(t *testing.T) 
 	if _, err := validateArtifacts("opennavo/OpenNavo", "1.2.3", raw, pubkey); err != nil {
 		t.Fatal(err)
 	}
+
+	canonical := build()
+	for i := range canonical {
+		if canonical[i]["target"] != "dmg-universal" {
+			canonical[i]["signature"] = sign("OpenNavo.app.tar.gz")
+		}
+	}
+	raw, _ = json.Marshal(canonical)
+	if _, err := validateArtifacts("opennavo/OpenNavo", "1.2.3", raw, pubkey); err != nil {
+		t.Fatalf("canonical Tauri signed archive name was rejected: %v", err)
+	}
 	if _, err := validateArtifacts("opennavo/OpenNavo", "1.2.4", raw, pubkey); err == nil {
 		t.Fatal("accepted wrong version")
 	}

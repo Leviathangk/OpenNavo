@@ -83,6 +83,23 @@ func TestMinisignVerificationAndHTTPSArtifacts(t *testing.T) {
 	require.Error(t, VerifyMinisignSignature(pubkeyB64, sigB64, "OpenNavo_x64.app.tar.gz"))
 	require.Error(t, VerifyMinisignSignature(DefaultPinnedUpdaterPubkey, sigB64, "OpenNavo_aarch64.app.tar.gz"))
 
+	// Tauri signs the archive inside the app bundle as OpenNavo.app.tar.gz before the build
+	// renames it to the per-architecture release asset. The same canonical name is valid for
+	// both updater targets, while payload signatures still reject cross-architecture bytes.
+	canonicalComment := "timestamp:1700000000\tfile:OpenNavo.app.tar.gz"
+	canonicalGlobal := ed25519.Sign(priv, append(append([]byte{}, primarySig...), canonicalComment...))
+	canonicalSigText := strings.Join([]string{
+		"untrusted comment: signature from tauri secret key",
+		base64.StdEncoding.EncodeToString(sigPayload),
+		"trusted comment: " + canonicalComment,
+		base64.StdEncoding.EncodeToString(canonicalGlobal),
+	}, "\n") + "\n"
+	canonicalSigB64 := base64.StdEncoding.EncodeToString([]byte(canonicalSigText))
+	require.NoError(t, VerifyMinisignPayload(pubkeyB64, canonicalSigB64, "OpenNavo_aarch64.app.tar.gz", payload))
+	require.NoError(t, VerifyMinisignPayload(pubkeyB64, canonicalSigB64, "OpenNavo_x64.app.tar.gz", payload))
+	require.Error(t, VerifyMinisignPayload(pubkeyB64, canonicalSigB64, "OpenNavo_x64.app.tar.gz", []byte("tampered")))
+	require.Error(t, VerifyMinisignPayload(pubkeyB64, canonicalSigB64, "OpenNavo_universal.app.tar.gz", payload))
+
 	_, err = parseMinisignPubkey(DefaultPinnedUpdaterPubkey)
 	require.NoError(t, err)
 

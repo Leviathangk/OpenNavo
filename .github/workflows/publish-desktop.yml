@@ -54,9 +54,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release download "desktop-v$VERSION" --dir release-assets --repo "$GITHUB_REPOSITORY"
+      # Keep release notes and the pinned public key from the tag, but run the main script so
+      # verification fixes apply when activating an already-built release.
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          path: main-tools
       - name: Build and verify the registration payload and tap cask
         run: >-
-          node apps/desktop/scripts/release-body.mjs --dir release-assets --version "$VERSION"
+          node main-tools/apps/desktop/scripts/release-body.mjs --dir release-assets --version "$VERSION"
           --repository "$GITHUB_REPOSITORY" --notes-dir apps/desktop/release-notes
           --pubkey-config apps/desktop/src-tauri/tauri.conf.json
           --homepage "$WEB_HOMEPAGE" --out release-body.json --cask-out tap/Casks/opennavo.rb
