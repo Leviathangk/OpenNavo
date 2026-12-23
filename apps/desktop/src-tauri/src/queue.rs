@@ -2287,7 +2287,7 @@ else:
                 .await
                 .expect("start");
                 // Wait for actual simulator output to avoid canceling before process startup on busy machines.
-                tokio::time::timeout(Duration::from_secs(5), async {
+                tokio::time::timeout(Duration::from_secs(15), async {
                     loop {
                         if queue
                             .log(&task.id, None)
