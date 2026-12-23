@@ -13,6 +13,20 @@ import { githubArtifactUrl, TARGETS, channelOf, describeFile, releaseBody, rende
 import { loadReleaseNotes } from './release-notes.mjs';
 
 const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
+const TAURI_SIGNED_UPDATER_ARCHIVE = 'OpenNavo.app.tar.gz';
+const UPDATER_ARCHIVES = new Set(['OpenNavo_aarch64.app.tar.gz', 'OpenNavo_x64.app.tar.gz']);
+
+/** Tauri signs the bundle's OpenNavo.app.tar.gz before the release renames it per architecture. */
+export function trustedCommentMatchesFile(trustedComment, expectedFile) {
+  const files = trustedComment
+    .split(/\s+/)
+    .map(token => (token.startsWith('file:') ? token.slice('file:'.length) : null))
+    .filter(Boolean);
+  if (!files.length) return false;
+  return files.every(
+    name => name === expectedFile || (name === TAURI_SIGNED_UPDATER_ARCHIVE && UPDATER_ARCHIVES.has(expectedFile))
+  );
+}
 
 function decodeMinisignText(raw) {
   const trimmed = String(raw ?? '').trim();
@@ -75,10 +89,8 @@ export function verifyMinisignArchive(pubkeyRaw, sigRaw, archiveBytes, expectedF
   if (!verify(null, payloadMessage, publicKey, primarySig)) {
     throw new Error(`minisign archive signature mismatch for ${expectedFile}`);
   }
-  for (const token of trustedComment.split(/\s+/)) {
-    if (token.startsWith('file:') && token.slice('file:'.length) !== expectedFile) {
-      throw new Error(`minisign trusted comment file mismatch for ${expectedFile}`);
-    }
+  if (!trustedCommentMatchesFile(trustedComment, expectedFile)) {
+    throw new Error(`minisign trusted comment file mismatch for ${expectedFile}`);
   }
 }
 

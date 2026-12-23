@@ -1,10 +1,10 @@
 // @vitest-environment node
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { caskFor, releaseAssets } from '../scripts/release-body.mjs';
+import { caskFor, releaseAssets, trustedCommentMatchesFile, verifyMinisignArchive } from '../scripts/release-body.mjs';
 import { TARGETS, githubArtifactUrl } from '../scripts/release-lib.mjs';
 
 const repository = 'acme/opennavo';
@@ -19,6 +19,58 @@ function assetsDir() {
   }
   return dir;
 }
+
+describe('Minisign verification of released updater archives', () => {
+  const payload = Buffer.from('signed updater archive bytes');
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const publicDer = publicKey.export({ type: 'spki', format: 'der' });
+  const keyId = Buffer.from([1, 2, 3, 4, 5, 6, 7, 8]);
+  const pubkey = Buffer.from(
+    'untrusted comment: minisign public key: test\n' +
+      Buffer.concat([Buffer.from('Ed'), keyId, publicDer.subarray(-32)]).toString('base64') +
+      '\n'
+  ).toString('base64');
+
+  function signatureFor(comment) {
+    const digest = createHash('blake2b512').update(payload).digest();
+    const primary = sign(null, digest, privateKey);
+    const sigBin = Buffer.concat([Buffer.from('ED'), keyId, primary]);
+    const trusted = comment;
+    const global = sign(null, Buffer.concat([primary, Buffer.from(trusted)]), privateKey);
+    return Buffer.from(
+      [
+        'untrusted comment: signature from test key',
+        sigBin.toString('base64'),
+        'trusted comment: ' + trusted,
+        global.toString('base64')
+      ].join('\n') + '\n'
+    ).toString('base64');
+  }
+
+  it('accepts the canonical Tauri archive name for both updater targets only', () => {
+    expect(trustedCommentMatchesFile('timestamp:1\tfile:OpenNavo.app.tar.gz', 'OpenNavo_aarch64.app.tar.gz')).toBe(
+      true
+    );
+    expect(trustedCommentMatchesFile('timestamp:1\tfile:OpenNavo.app.tar.gz', 'OpenNavo_x64.app.tar.gz')).toBe(true);
+    expect(trustedCommentMatchesFile('timestamp:1\tfile:OpenNavo_x64.app.tar.gz', 'OpenNavo_aarch64.app.tar.gz')).toBe(
+      false
+    );
+    expect(trustedCommentMatchesFile('timestamp:1', 'OpenNavo_aarch64.app.tar.gz')).toBe(false);
+  });
+
+  it('verifies real Tauri signatures and rejects wrong file labels or bytes', () => {
+    const canonical = signatureFor('timestamp:1798042473\tfile:OpenNavo.app.tar.gz\tversion:0.1.46');
+    expect(() => verifyMinisignArchive(pubkey, canonical, payload, 'OpenNavo_aarch64.app.tar.gz')).not.toThrow();
+    expect(() => verifyMinisignArchive(pubkey, canonical, payload, 'OpenNavo_x64.app.tar.gz')).not.toThrow();
+    expect(() => verifyMinisignArchive(pubkey, canonical, Buffer.from('tampered'), 'OpenNavo_x64.app.tar.gz')).toThrow(
+      'archive signature mismatch'
+    );
+    const archSpecific = signatureFor('timestamp:1\tfile:OpenNavo_x64.app.tar.gz\tversion:0.1.46');
+    expect(() => verifyMinisignArchive(pubkey, archSpecific, payload, 'OpenNavo_aarch64.app.tar.gz')).toThrow(
+      'trusted comment file mismatch'
+    );
+  });
+});
 
 describe('Registration body from released assets', () => {
   it('Describes each target from the downloaded files with GitHub URLs', () => {
