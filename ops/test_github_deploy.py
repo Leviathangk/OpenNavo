@@ -305,7 +305,8 @@ class DeployTests(unittest.TestCase):
                     'DB_MAX_OPEN_CONNS': '${DB_MAX_OPEN_CONNS:-20}',
                     'GOMEMLIMIT': '750MiB',
                     'WEB_INTERNAL_URL': 'http://' + expected_host + ':9091',
-                    'WEB_INTERNAL_SECRET': '${WEB_INTERNAL_SECRET}', 'OTHER_SETTING': 'unchanged'})
+                    'WEB_INTERNAL_SECRET': '${WEB_INTERNAL_SECRET}', 'OTHER_SETTING': 'unchanged',
+                    **deploy.LEGACY_BACKEND_ENV_DEFAULTS})
                 self.assertEqual(json.loads(rolling.read_text()), overlay)
                 expected_web = json.loads(json.dumps(overlay['services'][services['web']]))
                 expected_web['volumes'] = [deploy.compose_volume_entry(entry) for entry in expected_web['volumes']]
@@ -313,6 +314,31 @@ class DeployTests(unittest.TestCase):
                 candidate_web_env = candidate['services'][obj.services['web']]['environment']
                 self.assertEqual(candidate_web_env['NUXT_INTERNAL_HOST'], '0.0.0.0')
                 self.assertEqual(candidate_web_env['NUXT_METRICS_ALLOWLIST'], '${PROMETHEUS_IP:-172.30.83.2}')
+
+    def test_legacy_backend_env_defaults_match_base_compose(self):
+        base = Path(__file__).with_name('docker-compose.prod.yml').read_text()
+        for key, value in deploy.LEGACY_BACKEND_ENV_DEFAULTS.items():
+            self.assertIn('  ' + key + ': ' + value + '\n', base)
+
+    def test_prepare_injects_oidc_and_desktop_verification_defaults_for_legacy_hosts(self):
+        with tempfile.TemporaryDirectory() as root:
+            obj, candidate = prepare_on_host(root, {})
+            for kind in ('api', 'worker'):
+                name = obj.services[kind] if kind == 'api' else 'worker'
+                environment = candidate['services'][name]['environment']
+                for key, value in deploy.LEGACY_BACKEND_ENV_DEFAULTS.items():
+                    self.assertEqual(environment[key], value)
+
+    def test_prepare_preserves_host_oidc_and_desktop_verify_settings(self):
+        with tempfile.TemporaryDirectory() as root:
+            obj, candidate = prepare_on_host(root, {
+                'CI_OIDC_AUDIENCE': 'https://admin.example.test',
+                'DESKTOP_VERIFY_ARTIFACTS': 'false',
+            })
+            api_env = candidate['services'][obj.services['api']]['environment']
+            self.assertEqual(api_env['CI_OIDC_AUDIENCE'], 'https://admin.example.test')
+            self.assertEqual(api_env['DESKTOP_VERIFY_ARTIFACTS'], 'false')
+            self.assertEqual(api_env['CI_OIDC_REPOSITORY'], '${CI_OIDC_REPOSITORY:-opennavo/OpenNavo}')
 
     def test_prepare_injects_web_internal_listener_and_running_prometheus_allowlist(self):
         with tempfile.TemporaryDirectory() as root, \
@@ -380,6 +406,7 @@ class DeployTests(unittest.TestCase):
                     'GOMEMLIMIT': '600MiB',
                     'TRUSTED_PROXIES': trusted_expected,
                     'USAGE_COUNTRY_TRUSTED_PROXIES': usage_expected,
+                    **deploy.LEGACY_BACKEND_ENV_DEFAULTS,
                 })
                 # The rollback service stays exactly as it ran.
                 self.assertEqual(candidate['services']['api_previous']['environment'],

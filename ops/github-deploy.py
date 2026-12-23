@@ -81,6 +81,23 @@ DEFAULT_TRUSTED_PROXIES = ('${CADDY_PROXY_IP:-172.30.80.2},' +
                            ',${SSR_PROXY_SUBNET:-172.30.81.0/24}')
 APPLICATION_SERVICES = ('api', 'web', 'mcp', 'public-mcp', 'admin')
 APPLICATION_SERVICE_PATTERN = r'(?:api|web|mcp|public-mcp|admin)(?:_[A-Za-z0-9_]+)?'
+# These defaults live in ops/docker-compose.prod.yml's backend environment. Legacy hosts
+# keep an older base Compose file, so the overlay adds the values used by new server images.
+LEGACY_BACKEND_ENV_DEFAULTS = {
+    'CI_OIDC_ISSUER': '${CI_OIDC_ISSUER:-https://token.actions.githubusercontent.com}',
+    'CI_OIDC_AUDIENCE': '${CI_OIDC_AUDIENCE:-https://admin.opennavo.com}',
+    'CI_OIDC_REPOSITORY': '${CI_OIDC_REPOSITORY:-opennavo/OpenNavo}',
+    'CI_OIDC_ALLOWED_REFS': '${CI_OIDC_ALLOWED_REFS:-refs/heads/main,refs/tags/desktop-v*}',
+    'CI_OIDC_ENVIRONMENT': '${CI_OIDC_ENVIRONMENT:-production}',
+    'DESKTOP_UPDATER_PUBKEY': '${DESKTOP_UPDATER_PUBKEY:-dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDU1MjBGMTM4Q0Q5ODdDNkUKUldSdWZKak5PUEVnVmZnQ2lzN0ZKUXVpdThIWFlpUEdidmdxSC9vekNCOElpMElURmVZSEFFTDMK}',
+    'DESKTOP_RELEASE_REPOSITORY': '${DESKTOP_RELEASE_REPOSITORY:-opennavo/OpenNavo}',
+    'DESKTOP_VERIFY_ARTIFACTS': '${DESKTOP_VERIFY_ARTIFACTS:-true}',
+}
+
+
+def apply_legacy_backend_defaults(environment):
+    for key, value in LEGACY_BACKEND_ENV_DEFAULTS.items():
+        environment.setdefault(key, value)
 WARM_HOST = 'opennavo.com'
 WARM_ORIGIN = 'http://127.0.0.1:3000'
 WARM_INTERNAL_ORIGIN = 'http://127.0.0.1:9091'
@@ -1546,6 +1563,7 @@ class Deployment:
         worker_service['deploy']['resources']['limits']['cpus'] = '1.0'
         # The cache notifier must follow the new web service when the previous release retires.
         worker_env = worker_service.setdefault('environment', {})
+        apply_legacy_backend_defaults(worker_env)
         worker_env['GOMEMLIMIT'] = '750MiB'
         if worker_env.get('DB_MAX_OPEN_CONNS') in (None, '30', '${DB_MAX_OPEN_CONNS:-30}'):
             worker_env['DB_MAX_OPEN_CONNS'] = '${DB_MAX_OPEN_CONNS:-20}'
@@ -1579,6 +1597,7 @@ class Deployment:
         # an empty one, is kept.
         api_environment = overlay['services'][self.services['api']].setdefault('environment', {})
         api_environment.setdefault('USAGE_COUNTRY_TRUSTED_PROXIES', '${CADDY_PROXY_IP:-172.30.80.2}')
+        apply_legacy_backend_defaults(api_environment)
         api_environment['TRUSTED_PROXIES'] = merge_public_mcp_trusted_proxy(
             api_environment.get('TRUSTED_PROXIES'), proxy_ips)
         # Older overlays omit the long-form `type`; current Compose rejects that during `config`.
