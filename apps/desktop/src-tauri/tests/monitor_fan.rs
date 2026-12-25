@@ -2,7 +2,10 @@ use opennavo_desktop_lib::{
     AppError,
     monitor::{
         fan::{
-            client::{Client, STATE_EVERY, Transport, register},
+            client::{
+                Client, SERVICE_ERR_INVALID_SIGNATURE, SERVICE_ERR_NOT_FOUND, SERVICE_ERR_TIMEOUT,
+                STATE_EVERY, Transport, register, service_error, service_state, unregister_outcome,
+            },
             control::{Change, Controller, Reply, Request},
             daemon::Executable,
             hardware::{Delay, Family, Hardware, SmcHardware, encoded, read_fans},
@@ -909,6 +912,117 @@ fn reinstall_retries_registration_only_while_launchd_still_removes_the_old_job()
     // Still refused once the wait is over, or any other failure: report its code.
     assert_eq!(run(&[1], FanHelperState::NotInstalled, 3), (Err(1), 4, 4));
     assert_eq!(run(&[8], FanHelperState::Error, 24), (Err(8), 1, 0));
+    // An invalid signature cannot recover by waiting for launchd teardown.
+    assert_eq!(
+        run(
+            &[SERVICE_ERR_INVALID_SIGNATURE],
+            FanHelperState::NotInstalled,
+            24
+        ),
+        (Err(SERVICE_ERR_INVALID_SIGNATURE), 1, 0)
+    );
+}
+
+#[test]
+fn unbundled_state_and_service_errors_do_not_misreport_helper_not_enabled() {
+    // Dev/unsigned builds have no bundled plist; SMAppServiceStatusNotFound (3) must read as not installed,
+    // not as an installed-but-broken helper stuck in a failing reinstall loop.
+    assert_eq!(service_state(false, 3), FanHelperState::NotInstalled);
+    assert_eq!(service_state(false, 1), FanHelperState::NotInstalled);
+    assert_eq!(service_state(true, 0), FanHelperState::NotInstalled);
+    assert_eq!(service_state(true, 1), FanHelperState::Enabled);
+    assert_eq!(service_state(true, 2), FanHelperState::RequiresApproval);
+    assert_eq!(service_state(true, 3), FanHelperState::Error);
+
+    // Unregistering an absent/NotFound job succeeds so reinstall can proceed to registration.
+    assert!(unregister_outcome(0).is_ok());
+    assert!(unregister_outcome(SERVICE_ERR_NOT_FOUND).is_ok());
+
+    // Signature failures report E_FAN_UNAUTHORIZED; other register/unregister failures report
+    // E_FAN_HELPER_UNAVAILABLE rather than the contradictory E_FAN_HELPER_NOT_ENABLED.
+    assert_eq!(
+        unregister_outcome(SERVICE_ERR_INVALID_SIGNATURE)
+            .unwrap_err()
+            .code,
+        "E_FAN_UNAUTHORIZED"
+    );
+    assert_eq!(
+        unregister_outcome(SERVICE_ERR_TIMEOUT).unwrap_err().code,
+        "E_FAN_HELPER_UNAVAILABLE"
+    );
+    assert_eq!(
+        unregister_outcome(1).unwrap_err().code,
+        "E_FAN_HELPER_UNAVAILABLE"
+    );
+    assert_eq!(
+        service_error("register", SERVICE_ERR_INVALID_SIGNATURE).code,
+        "E_FAN_UNAUTHORIZED"
+    );
+    assert_eq!(
+        service_error("register", 1).code,
+        "E_FAN_HELPER_UNAVAILABLE"
+    );
+}
+
+#[test]
+fn unauthorized_helper_and_slow_startup_recover_across_reinstall() {
+    struct ReinstallTransport {
+        control: Controller<FakeHardware>,
+        state: FanHelperState,
+        unauthorized_on_exchange: bool,
+        boot_failures: usize,
+        unregistered: usize,
+    }
+    impl Transport for ReinstallTransport {
+        fn state(&self) -> FanHelperState {
+            self.state
+        }
+        fn install(&mut self) -> Result<(), AppError> {
+            self.state = FanHelperState::Enabled;
+            Ok(())
+        }
+        fn uninstall(&mut self) -> Result<(), AppError> {
+            self.unregistered += 1;
+            self.state = FanHelperState::NotInstalled;
+            Ok(())
+        }
+        fn exchange(&mut self, request: Request) -> Result<Reply, AppError> {
+            if self.unauthorized_on_exchange {
+                return Err(AppError::new("E_FAN_UNAUTHORIZED", "audit_token"));
+            }
+            if self.boot_failures > 0 {
+                self.boot_failures -= 1;
+                return Err(AppError::new("E_FAN_HELPER_UNAVAILABLE", "xpc"));
+            }
+            self.control.request(request, 0, true)
+        }
+        fn startup_wait(&self) -> (usize, std::time::Duration) {
+            (4, std::time::Duration::ZERO)
+        }
+    }
+
+    let mut client = Client::new(
+        ReinstallTransport {
+            control: control(),
+            state: FanHelperState::Enabled,
+            unauthorized_on_exchange: true,
+            boot_failures: 0,
+            unregistered: 0,
+        },
+        FanControlSupport::Unverified,
+        Arc::new(|_| {}),
+    );
+    // A stale helper rejecting our signature reads as Error and can still be unregistered.
+    assert_eq!(client.status().unwrap().status, FanHelperState::Error);
+    client.uninstall().unwrap();
+    assert_eq!(client.transport.unregistered, 1);
+    assert_eq!(client.transport.state, FanHelperState::NotInstalled);
+
+    // Reinstalling an already-approved helper waits briefly while the newly launched daemon comes up.
+    client.transport.unauthorized_on_exchange = false;
+    client.transport.boot_failures = 2;
+    assert_eq!(client.install().unwrap().status, FanHelperState::Enabled);
+    assert_eq!(client.transport.boot_failures, 0);
 }
 #[test]
 fn helper_notices_an_update_swapping_its_bundle_but_not_a_missing_or_restored_file() {

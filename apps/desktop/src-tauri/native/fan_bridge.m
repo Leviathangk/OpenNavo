@@ -2,21 +2,97 @@
 #import <Foundation/Foundation.h>
 #import <AppKit/AppKit.h>
 #import <ServiceManagement/ServiceManagement.h>
+#import <ServiceManagement/SMErrors.h>
 #import <Security/Security.h>
 #import <xpc/xpc.h>
 #import <bsm/libbsm.h>
 #import <IOKit/pwr_mgt/IOPMLib.h>
 #import <IOKit/IOMessage.h>
 #import <os/log.h>
+#import <errno.h>
 #import <stdlib.h>
 #import "../../native/firewall/FWIdentity.h"
 extern void xpc_connection_get_audit_token(xpc_connection_t, audit_token_t *);
 extern void xpc_dictionary_get_audit_token(xpc_object_t, audit_token_t *);
 static const char *SERVICE="org.opennavo.desktop.FanHelper";
+// Distinct negative codes for domain-aware SMAppService outcomes so POSIX errnos
+// (e.g. ENOENT=2, ESRCH=3) are never confused with kSMError* values (e.g. kSMErrorInvalidSignature=3).
+static const int SERVICE_ERR_UNKNOWN=-1;
+static const int SERVICE_ERR_INVALID_SIGNATURE=-2;
+static const int SERVICE_ERR_NOT_FOUND=-3;
+static const int SERVICE_ERR_TIMEOUT=-4;
 static SMAppService *service(void) {return [SMAppService daemonServiceWithPlistName:@"org.opennavo.desktop.FanHelper.plist"];}
 int on_service_status(void) {@autoreleasepool {return (int)service().status;}}
-// 0, or the SMAppService error code for the App's log (the first registration fails while approval is pending).
-int on_service_change(int install) {@autoreleasepool {NSError *error=nil; BOOL done=install ? [service() registerAndReturnError:&error] : [service() unregisterAndReturnError:&error]; return done ? 0 : (error ? (int)error.code : -1);}}
+static BOOL isSMDomain(NSError *error) {
+    if (!error) return NO;
+    if ([error.domain isEqualToString:NSOSStatusErrorDomain]) return YES;
+    if (@available(macOS 15.0, *)) {
+        if ([error.domain isEqualToString:SMAppServiceErrorDomain]) return YES;
+    }
+    return [error.domain isEqualToString:@"SMAppServiceErrorDomain"];
+}
+static BOOL containsCaseInsensitive(NSError *error, NSString *reason, NSString *needle) {
+    if (!needle.length) return NO;
+    NSString *desc=error.localizedDescription ?: @"";
+    return [reason localizedCaseInsensitiveContainsString:needle]
+        || [desc localizedCaseInsensitiveContainsString:needle];
+}
+static BOOL isESRCHError(NSError *error, NSString *reason) {
+    if (containsCaseInsensitive(error, reason, @"no such process")) return YES;
+    NSString *posixReason=[NSError errorWithDomain:NSPOSIXErrorDomain code:ESRCH userInfo:nil].localizedFailureReason;
+    return containsCaseInsensitive(error, reason, posixReason);
+}
+static int classifyServiceError(NSError *error, BOOL unregister) {
+    if (!error) return SERVICE_ERR_UNKNOWN;
+    NSString *reason=error.userInfo[NSLocalizedFailureReasonErrorKey] ?: error.localizedDescription ?: @"";
+    os_log(OS_LOG_DEFAULT,"OpenNavo fan helper %{public}s failed: domain=%{public}@ code=%ld (%{public}@)",
+        unregister ? "unregister" : "register", error.domain, (long)error.code, reason);
+    // SMAppServiceErrorDomain (and NSOSStatusErrorDomain on macOS 13–14) mixes kSMError* codes
+    // (kSMErrorInvalidSignature=3) with POSIX errnos (ESRCH=3 "No such process", EINVAL=22).
+    if (isSMDomain(error) && error.code==kSMErrorInvalidSignature) {
+        if (unregister) {
+            // Only classify as invalid signature when the reason mentions signing; otherwise
+            // return the raw code so on_service_change gates NOT_FOUND on svc.status.
+            if (containsCaseInsensitive(error, reason, @"sign")) {
+                return SERVICE_ERR_INVALID_SIGNATURE;
+            }
+        } else if (!isESRCHError(error, reason)) {
+            return SERVICE_ERR_INVALID_SIGNATURE;
+        }
+    }
+    int code=(int)error.code;
+    return code>0 ? code : SERVICE_ERR_UNKNOWN;
+}
+// 0 on success, negative SERVICE_ERR_* for classified outcomes, or the positive OS/SM error code.
+// Unregister uses the completion-handler API so launchd finishes killing and reaping the daemon before returning.
+int on_service_change(int install) {
+    @autoreleasepool {
+        SMAppService *svc=service();
+        if (install) {
+            NSError *error=nil;
+            if ([svc registerAndReturnError:&error]) return 0;
+            return classifyServiceError(error, NO);
+        }
+        dispatch_semaphore_t done=dispatch_semaphore_create(0);
+        __block NSError *error=nil;
+        [svc unregisterWithCompletionHandler:^(NSError * _Nullable result) {
+            error=result;
+            dispatch_semaphore_signal(done);
+        }];
+        // Older installed plists have no ExitTimeOut override (macOS default ~20 s); wait past it.
+        if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 22*NSEC_PER_SEC))!=0) {
+            os_log(OS_LOG_DEFAULT,"OpenNavo fan helper unregister timed out waiting for launchd");
+            return SERVICE_ERR_TIMEOUT;
+        }
+        if (!error) return 0;
+        int classified=classifyServiceError(error, YES);
+        if (classified!=SERVICE_ERR_INVALID_SIGNATURE
+            && (svc.status==SMAppServiceStatusNotRegistered || svc.status==SMAppServiceStatusNotFound)) {
+            return SERVICE_ERR_NOT_FOUND;
+        }
+        return classified;
+    }
+}
 void on_service_approval(void) {[SMAppService openSystemSettingsLoginItems];}
 int on_thermal_serious(void) {return NSProcessInfo.processInfo.thermalState >= NSProcessInfoThermalStateSerious;}
 // Get our actual signing team, never a user-supplied PID, pathname or Team ID. The running
@@ -41,10 +117,19 @@ static BOOL authorize(audit_token_t token, NSString *identifier) {
     NSData *data=[NSData dataWithBytes:&token length:sizeof(token)];
     NSDictionary *attributes=@{(__bridge NSString *)kSecGuestAttributeAudit:data};
     SecCodeRef code=NULL; SecRequirementRef requirement=NULL;
-    if (SecCodeCopyGuestWithAttributes(NULL,(__bridge CFDictionaryRef)attributes,kSecCSDefaultFlags,&code)!=errSecSuccess) return NO;
+    OSStatus guestStatus=SecCodeCopyGuestWithAttributes(NULL,(__bridge CFDictionaryRef)attributes,kSecCSDefaultFlags,&code);
+    if (guestStatus!=errSecSuccess) {
+        os_log(OS_LOG_DEFAULT,"OpenNavo fan helper peer lookup failed for %{public}@ (pid=%d, status=%d)",
+            identifier, (int)audit_token_to_pid(token), (int)guestStatus);
+        return NO;
+    }
     NSString *rule=[NSString stringWithFormat:@"anchor apple generic and identifier \"%@\" and certificate leaf[subject.OU] = \"%@\"",identifier,team];
     OSStatus result=SecRequirementCreateWithString((__bridge CFStringRef)rule,kSecCSDefaultFlags,&requirement);
     if (result==errSecSuccess) result=SecCodeCheckValidity(code,kSecCSStrictValidate,requirement);
+    if (result!=errSecSuccess) {
+        os_log(OS_LOG_DEFAULT,"OpenNavo fan helper signature check failed for %{public}@ (pid=%d, status=%d)",
+            identifier, (int)audit_token_to_pid(token), (int)result);
+    }
     if (requirement) CFRelease(requirement); CFRelease(code);return result==errSecSuccess;
 }
 char *on_xpc_exchange(const char *json) {
@@ -61,12 +146,16 @@ char *on_xpc_exchange(const char *json) {
                 audit_token_t token; xpc_dictionary_get_audit_token(reply,&token);
                 const char *text=xpc_dictionary_get_string(reply,"response");
                 if (text && strlen(text)<=65536 && authorize(token,@"org.opennavo.desktop.FanHelper")) output=[NSString stringWithUTF8String:text];
+            } else if (xpc_get_type(reply)==XPC_TYPE_ERROR) {
+                const char *desc=xpc_dictionary_get_string(reply,XPC_ERROR_KEY_DESCRIPTION);
+                os_log(OS_LOG_DEFAULT,"OpenNavo fan helper XPC error: %{public}s",desc ?: "unknown");
             }
             dispatch_semaphore_signal(done);
         });
         long result=dispatch_semaphore_wait(done,dispatch_time(DISPATCH_TIME_NOW,8*NSEC_PER_SEC));
         // Cancellation can race the reply. The block owns its captured state until it completes.
         xpc_connection_cancel(connection);
+        if (result!=0) os_log(OS_LOG_DEFAULT,"OpenNavo fan helper XPC request timed out");
         return result==0 && output ? strdup(output.UTF8String) : NULL;
     }
 }
@@ -124,9 +213,16 @@ int on_helper_identity(void) {
         NSString *team=ownTeam(); if (!team.length) return 0;
         SecCodeRef code=NULL; SecRequirementRef requirement=NULL;
         NSString *rule=[NSString stringWithFormat:@"anchor apple generic and identifier \"org.opennavo.desktop.FanHelper\" and certificate leaf[subject.OU] = \"%@\"",team];
-        if (SecCodeCopySelf(kSecCSDefaultFlags,&code)!=errSecSuccess) return 0;
+        OSStatus selfStatus=SecCodeCopySelf(kSecCSDefaultFlags,&code);
+        if (selfStatus!=errSecSuccess) {
+            os_log(OS_LOG_DEFAULT,"OpenNavo fan helper self lookup failed (status=%d)",(int)selfStatus);
+            return 0;
+        }
         OSStatus result=SecRequirementCreateWithString((__bridge CFStringRef)rule,kSecCSDefaultFlags,&requirement);
         if (result==errSecSuccess) result=SecCodeCheckValidity(code,kSecCSStrictValidate,requirement);
+        if (result!=errSecSuccess) {
+            os_log(OS_LOG_DEFAULT,"OpenNavo fan helper self signature check failed (status=%d)",(int)result);
+        }
         if (requirement) CFRelease(requirement); CFRelease(code); return result==errSecSuccess;
     }
 }

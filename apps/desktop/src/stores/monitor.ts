@@ -40,6 +40,13 @@ export const HISTORY = 60;
 export const TREND_STEP_MS = 5000;
 export const TREND_POINTS = 720;
 const HIDDEN_ITEM: MenuBarItemSetting = { enabled: false, style: 'text' };
+/** Fan errors that mean the helper's state may have changed (disabled, removed, replaced, or partially uninstalled). */
+export const FAN_HELPER_STATE_ERRORS = new Set([
+  'E_FAN_HELPER_NOT_ENABLED',
+  'E_FAN_HELPER_UNAVAILABLE',
+  'E_FAN_HELPER_UNSIGNED',
+  'E_FAN_UNAUTHORIZED'
+]);
 
 /** Later entries win at equal timestamps, so a delayed snapshot cannot replace a live reading. */
 const mergeReadings = <T extends { at: number }>(older: T[], newer: T[]): T[] => {
@@ -439,19 +446,46 @@ export const useMonitorStore = defineStore('monitor', () => {
     helperRequest = { revision, promise };
     return promise;
   }
+  function refreshHelperOnError(error: unknown) {
+    if (error instanceof IpcError && FAN_HELPER_STATE_ERRORS.has(error.code)) {
+      void loadHelper().catch(() => undefined);
+    }
+  }
   function changeHelper(operation: () => Promise<FanHelperStatus>): Promise<FanHelperStatus> {
-    // Preserve a different action from another view instead of reporting the pending action as its result.
-    if (helperMutation) return helperMutation.then(() => changeHelper(operation));
-    helperRevision++;
-    helperMutation = operation()
-      .then(result => {
-        helper.value = result;
-        return result;
+    // Keep helperMutation pointing to the queue tail synchronously so concurrent probes and mutations preserve FIFO
+    // order even while a previous mutation is rejecting.
+    const previous = helperMutation;
+    const run = async () => {
+      if (previous) await previous.catch(() => undefined);
+      helperRevision++;
+      const result = await operation();
+      helper.value = result;
+      return result;
+    };
+    let failed: unknown;
+    let hasError = false;
+    const next = run()
+      .catch(error => {
+        failed = error;
+        hasError = true;
+        throw error;
       })
       .finally(() => {
-        helperMutation = null;
+        if (helperMutation === next) {
+          helperMutation = null;
+          if (hasError) refreshHelperOnError(failed);
+        }
       });
-    return helperMutation;
+    helperMutation = next;
+    return next;
+  }
+  async function withFanControl<T>(operation: () => Promise<T>): Promise<T> {
+    try {
+      return await operation();
+    } catch (error) {
+      refreshHelperOnError(error);
+      throw error;
+    }
   }
   const installHelper = () => changeHelper(() => unwrap(commands.fanHelperInstall()));
   /** Opens Login Items & Extensions, where macOS asks the user to allow the helper (requires_approval). */
@@ -494,17 +528,19 @@ export const useMonitorStore = defineStore('monitor', () => {
     return states;
   }
   async function setFanMode(fanId: number | null, mode: FanMode) {
-    applyFans(confirmedFans(await unwrap(commands.fanSetMode(fanId, mode)), fanId, mode));
+    applyFans(confirmedFans(await withFanControl(() => unwrap(commands.fanSetMode(fanId, mode))), fanId, mode));
   }
   async function setFanSpeed(fanId: number | null, rpm: number) {
     // A speed write also enters manual mode; the accepted rpm is the clamped target the helper reports back.
-    applyFans(confirmedFans(await unwrap(commands.fanSetSpeed(fanId, rpm)), fanId, 'manual', rpm));
+    applyFans(
+      confirmedFans(await withFanControl(() => unwrap(commands.fanSetSpeed(fanId, rpm))), fanId, 'manual', rpm)
+    );
     // Rust keeps the speed in settings (fanLastManual) for "restore" after a relaunch; there is no settings event.
     // The menu bar popover has no settings access and never loads them.
     if (settings.value) await settings.load().catch(() => undefined);
   }
   async function restoreLastFans() {
-    const states = await unwrap(commands.fanRestoreLast());
+    const states = await withFanControl(() => unwrap(commands.fanRestoreLast()));
     const saved = Object.entries(settings.value?.fanLastManual ?? {});
     // Each restored fan must report the target saved for it, not the speed it ran at before.
     if (

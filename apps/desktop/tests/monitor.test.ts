@@ -1158,6 +1158,80 @@ describe('Fan control', () => {
     expect(fanControl()?.textContent).toContain('还差一步');
   });
 
+  it('Refreshes helper status in Settings when a reinstall fails after uninstall', async () => {
+    const ctx = await context('/settings/monitor', 'fan-helper-broken');
+    const store = useMonitorStore();
+    await store.loadAvailable();
+    const settings = mountWith(MonitorSettings, ctx);
+    await vi.waitFor(() => expect(store.helper?.status).toBe('error'));
+    await vi.waitFor(() => expect(settings.findAll('button').some(button => button.text() === '重新安装')).toBe(true));
+
+    vi.spyOn(commands, 'fanHelperInstall').mockResolvedValueOnce({
+      status: 'error',
+      error: { code: 'E_FAN_HELPER_UNAVAILABLE', message: 'register', detail: null }
+    });
+
+    await click(find(settings.element, 'button', '重新安装'));
+    await vi.waitFor(() => expect(store.helper?.status).toBe('not_installed'));
+    expect(toasts().at(-1)).toMatchObject({
+      tone: 'danger',
+      title: '操作没有完成',
+      description: '连不上风扇辅助程序，请稍后再试'
+    });
+  });
+
+  it('Runs a queued helper mutation even if the previous mutation failed', async () => {
+    await context();
+    const store = useMonitorStore();
+    const order: string[] = [];
+    let resolveFirst!: (value: Awaited<ReturnType<typeof commands.fanHelperInstall>>) => void;
+    const install = vi
+      .spyOn(commands, 'fanHelperInstall')
+      .mockImplementationOnce(
+        () =>
+          new Promise(done => {
+            order.push('install1');
+            resolveFirst = done;
+          })
+      )
+      .mockImplementationOnce(async () => {
+        order.push('install3');
+        return { status: 'ok', data: { status: 'requires_approval', support: 'unverified', manualAllowed: true } };
+      });
+    const uninstall = vi.spyOn(commands, 'fanHelperUninstall').mockImplementationOnce(async () => {
+      order.push('uninstall2');
+      return { status: 'ok', data: null };
+    });
+    const status = vi.spyOn(commands, 'fanHelperStatus').mockImplementationOnce(async () => {
+      order.push('status2');
+      return { status: 'ok', data: { status: 'not_installed', support: 'unverified', manualAllowed: true } };
+    });
+
+    const failedInstall = store.installHelper();
+    const queuedUninstall = store.uninstallHelper();
+    let followUpProbe: ReturnType<typeof store.loadHelper> | null = null;
+    let followUpInstall: ReturnType<typeof store.installHelper> | null = null;
+    const observedFailure = failedInstall.catch(() => {
+      // Runs on the immediate rejection microtask: helperMutation must still point at queuedUninstall.
+      followUpProbe = store.loadHelper();
+      followUpInstall = store.installHelper();
+      return 'failed';
+    });
+
+    resolveFirst({
+      status: 'error',
+      error: { code: 'E_FAN_HELPER_UNAVAILABLE', message: 'register', detail: null }
+    });
+
+    expect(await observedFailure).toBe('failed');
+    await Promise.all([queuedUninstall, followUpProbe, followUpInstall]);
+    expect(uninstall).toHaveBeenCalledTimes(1);
+    expect(status).toHaveBeenCalledTimes(1);
+    expect(install).toHaveBeenCalledTimes(2);
+    expect(order).toEqual(['install1', 'uninstall2', 'status2', 'install3']);
+    expect(store.helper?.status).toBe('requires_approval');
+  });
+
   it('Notices the approval from System Settings without another click, only while visible', async () => {
     const ctx = await context('/monitor', 'fan-helper-broken');
     const store = useMonitorStore();
