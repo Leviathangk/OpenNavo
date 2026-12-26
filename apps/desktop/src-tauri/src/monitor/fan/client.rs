@@ -14,19 +14,56 @@ pub trait Transport: Send {
     fn install(&mut self) -> Result<(), AppError>;
     fn uninstall(&mut self) -> Result<(), AppError>;
     fn exchange(&mut self, request: Request) -> Result<Reply, AppError>;
+    /// Additional probes `(retries, interval)` after `install()` while a freshly registered,
+    /// already-approved daemon finishes starting up.
+    fn startup_wait(&self) -> (usize, Duration) {
+        (0, Duration::ZERO)
+    }
+}
+/// Negative domain-aware codes returned by `fan_bridge.m` (`on_service_change`).
+pub const SERVICE_ERR_INVALID_SIGNATURE: i32 = -2;
+pub const SERVICE_ERR_NOT_FOUND: i32 = -3;
+pub const SERVICE_ERR_TIMEOUT: i32 = -4;
+
+pub fn service_state(bundled: bool, raw: i32) -> FanHelperState {
+    if !bundled {
+        return FanHelperState::NotInstalled;
+    }
+    match raw {
+        0 => FanHelperState::NotInstalled,
+        1 => FanHelperState::Enabled,
+        2 => FanHelperState::RequiresApproval,
+        // notFound (3) is a lookup/registration error, not evidence it was never installed.
+        _ => FanHelperState::Error,
+    }
+}
+pub fn service_error(action: &'static str, code: i32) -> AppError {
+    if code == SERVICE_ERR_INVALID_SIGNATURE {
+        AppError::new("E_FAN_UNAUTHORIZED", action)
+    } else {
+        AppError::new("E_FAN_HELPER_UNAVAILABLE", action)
+    }
+}
+pub fn unregister_outcome(code: i32) -> Result<(), AppError> {
+    if code == 0 || code == SERVICE_ERR_NOT_FOUND {
+        if code == SERVICE_ERR_NOT_FOUND {
+            log::info!("Fan helper was already absent during unregistration; continuing");
+        }
+        Ok(())
+    } else {
+        log::warn!("Fan helper unregistration failed: SMAppService error {code}");
+        Err(service_error("unregister", code))
+    }
 }
 pub struct NativeTransport;
 impl Transport for NativeTransport {
     fn state(&self) -> FanHelperState {
         #[cfg(target_os = "macos")]
         {
-            match unsafe { bridge::on_service_status() } {
-                0 => FanHelperState::NotInstalled,
-                1 => FanHelperState::Enabled,
-                2 => FanHelperState::RequiresApproval,
-                // notFound (3) is a lookup/registration error, not evidence it was never installed.
-                _ => FanHelperState::Error,
+            if unsafe { bridge::on_helper_bundled() } != 1 {
+                return FanHelperState::NotInstalled;
             }
+            service_state(true, unsafe { bridge::on_service_status() })
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -53,7 +90,7 @@ impl Transport for NativeTransport {
             )
             .map_err(|code| {
                 log::warn!("Fan helper registration failed: SMAppService error {code}");
-                AppError::new("E_FAN_HELPER_NOT_ENABLED", "register")
+                service_error("register", code)
             })
         }
         #[cfg(not(target_os = "macos"))]
@@ -64,18 +101,15 @@ impl Transport for NativeTransport {
     fn uninstall(&mut self) -> Result<(), AppError> {
         #[cfg(target_os = "macos")]
         {
-            let code = unsafe { bridge::on_service_change(0) };
-            if code == 0 {
-                Ok(())
-            } else {
-                log::warn!("Fan helper unregistration failed: SMAppService error {code}");
-                Err(AppError::new("E_FAN_HELPER_NOT_ENABLED", "unregister"))
-            }
+            unregister_outcome(unsafe { bridge::on_service_change(0) })
         }
         #[cfg(not(target_os = "macos"))]
         {
             Err(unavailable())
         }
+    }
+    fn startup_wait(&self) -> (usize, Duration) {
+        (12, Duration::from_millis(250))
     }
     fn exchange(&mut self, request: Request) -> Result<Reply, AppError> {
         #[cfg(target_os = "macos")]
@@ -117,6 +151,9 @@ pub fn register(
         let code = attempt();
         if code == 0 {
             return Ok(());
+        }
+        if code == SERVICE_ERR_INVALID_SIGNATURE {
+            return Err(code);
         }
         match state() {
             // A daemon's first registration reports an error while macOS waits for the user's approval.
@@ -230,19 +267,26 @@ impl<T: Transport> Client<T> {
         self.consume(&reply);
         Ok(reply)
     }
-    pub fn status(&mut self) -> Result<FanHelperStatus, AppError> {
-        let mut status = self.state();
+    fn status_once(&mut self) -> (FanHelperState, FanHelperStatus) {
+        let raw = self.state();
+        let mut status = raw;
         if self.support == FanControlSupport::Unsupported {
             status = FanHelperState::Unsupported;
         }
         if status == FanHelperState::Enabled && !self.answered() {
             status = FanHelperState::Error;
         }
-        Ok(FanHelperStatus {
-            status,
-            support: self.support,
-            manual_allowed: self.allowed(),
-        })
+        (
+            raw,
+            FanHelperStatus {
+                status,
+                support: self.support,
+                manual_allowed: self.allowed(),
+            },
+        )
+    }
+    pub fn status(&mut self) -> Result<FanHelperStatus, AppError> {
+        Ok(self.status_once().1)
     }
     /// The background tick: keeps an enabled helper's session alive (its watchdog restores
     /// automatic control after 15 s without a message) and collects its safety events.
@@ -319,22 +363,53 @@ impl<T: Transport> Client<T> {
     pub fn install(&mut self) -> Result<FanHelperStatus, AppError> {
         self.manual_gate()?;
         self.transport.install()?;
-        self.status()
+        self.known = None;
+        self.session_started = false;
+        self.silent = false;
+        let (retries, interval) = self.transport.startup_wait();
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        let mut attempts = 0;
+        loop {
+            let (raw, status) = self.status_once();
+            if status.status != FanHelperState::Error
+                || raw != FanHelperState::Enabled
+                || attempts >= retries
+            {
+                return Ok(status);
+            }
+            let now = std::time::Instant::now();
+            if !interval.is_zero() && now >= deadline {
+                return Ok(status);
+            }
+            attempts += 1;
+            if !interval.is_zero() {
+                std::thread::sleep(interval.min(deadline - now));
+            }
+        }
     }
     pub fn uninstall(&mut self) -> Result<(), AppError> {
         match self.state() {
             FanHelperState::NotInstalled => return Ok(()),
             FanHelperState::Enabled => {
-                match self.poll().and_then(|_| self.send(Request::Uninstall)) {
+                let status = Request::Status {
+                    after: self.sequence,
+                    epoch: self.epoch,
+                };
+                match self
+                    .exchange(status)
+                    .and_then(|_| self.exchange(Request::Uninstall))
+                {
                     Ok(_) => {}
-                    // Not answering: launchd stops it on unregister, and it hands the fans back on SIGTERM.
-                    Err(error) if error.code == "E_FAN_HELPER_UNAVAILABLE" => {
+                    // It answered but could not restore automatic control: keep it, its watchdog keeps retrying.
+                    Err(error) if error.code == "E_FAN_WRITE_FAILED" => return Err(error),
+                    // Not answering or rejecting us (e.g. stale helper after an update): launchd stops it on
+                    // unregister, and it hands the fans back on SIGTERM.
+                    Err(error) => {
                         log::warn!(
-                            "Fan helper did not confirm the uninstall; unregistering anyway"
+                            "Fan helper did not confirm the uninstall ({}); unregistering anyway",
+                            error.code
                         );
                     }
-                    // It answered but could not restore automatic control: keep it, its watchdog keeps retrying.
-                    Err(error) => return Err(error),
                 }
             }
             _ => {}
@@ -342,6 +417,7 @@ impl<T: Transport> Client<T> {
         self.transport.uninstall()?;
         self.known = None;
         self.session_started = false;
+        self.silent = false;
         Ok(())
     }
     /// Reads the state again while a write's reply still shows the state before it. A current helper confirms the
