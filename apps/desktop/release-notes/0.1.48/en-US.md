@@ -1,0 +1,6 @@
+## Fixes
+
+- Fixed the repeated “Fans reverted to automatic” and “Failed to write fan settings” toast loop; repeated fan-change notices now replace the same notification, and OpenNavo no longer claims fans returned to automatic or all reached full speed when they are still manual or only partly boosted.
+- Fan reset, sleep and watchdog recovery now verify that every fan actually returned to automatic before reporting success, keep overheat protection active while pending manual settings are being restored, and boost the remaining working fans when one fan's speed write fails. Delayed manual writes are rolled back per fan within a fixed 60-second window without disturbing other fans or overriding third-party fan tools.
+- Improved fan mode handling on Apple Silicon and Intel Macs: system automatic modes are recognized without attempting writes to locked mode keys, unreadable mode keys no longer block helper startup recovery, and hardware readbacks are tracked so stale readings do not report the wrong fan state.
+- Unreachable fan-helper errors are now distinguished from fan write failures, with more accurate recovery and hand-back messages when switching between manual and automatic control.
