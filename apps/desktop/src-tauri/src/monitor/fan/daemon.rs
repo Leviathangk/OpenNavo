@@ -144,8 +144,7 @@ mod mac {
             ThreadDelay,
         )
         .with_thermal_chip(&chip);
-        use super::super::hardware::Hardware;
-        let support = family.support(hardware.fans()?.len());
+        let support = family.support(hardware.discover_fan_count()?);
         if support == crate::monitor::types::FanControlSupport::Unsupported {
             return Err(AppError::new("E_FAN_UNSUPPORTED", "chip"));
         }

@@ -1280,6 +1280,31 @@ describe('Fan control', () => {
     store.applyFanChange({ fans: auto, reason: 'heartbeat_lost' });
     await flushPromises();
     expect(toasts().at(-1)).toMatchObject({ tone: 'info', title: '风扇已回到自动', description: 'OpenNavo 没有响应' });
+    // Repeated notices with the same reason replace in place instead of stacking.
+    store.applyFanChange({ fans: auto, reason: 'write_failed' });
+    await flushPromises();
+    store.applyFanChange({ fans: auto, reason: 'write_failed' });
+    await flushPromises();
+    expect(toasts().filter(toast => toast.description === '写入风扇设置失败')).toHaveLength(1);
+    // When fans are still manual after a failed reset, never claim they returned to automatic.
+    useToasts().clear();
+    store.applyFanChange({ fans, reason: 'sleep' });
+    await flushPromises();
+    expect(toasts()).toHaveLength(0);
+    store.applyFanChange({ fans, reason: 'write_failed' });
+    await flushPromises();
+    expect(toasts()).toMatchObject([{ tone: 'warning', title: '写入风扇设置失败', description: undefined }]);
+    // Partial overheat boost (one fan boosted, another stuck low) must not claim all fans went full speed.
+    useToasts().clear();
+    const partialOverheat: FanState[] = [
+      { id: 0, name: 'Left', rpm: 2000, minRpm: 1200, maxRpm: 6000, targetRpm: 2000, mode: 'manual' },
+      { id: 1, name: 'Right', rpm: 6000, minRpm: 1200, maxRpm: 6000, targetRpm: 6000, mode: 'manual' }
+    ];
+    store.applyFanChange({ fans: partialOverheat, reason: 'overheat' });
+    await flushPromises();
+    expect(toasts()).toMatchObject([
+      { tone: 'warning', title: '写入风扇设置失败', description: '温度持续 10 秒达到 95 °C' }
+    ]);
   });
 });
 

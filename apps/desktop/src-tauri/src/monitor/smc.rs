@@ -13,7 +13,7 @@ impl Value {
             (b"flt ", [a, b, c, d]) => f32::from_le_bytes([*a, *b, *c, *d]) as f64,
             (b"fpe2", [a, b]) => u16::from_be_bytes([*a, *b]) as f64 / 4.0,
             (b"sp78", [a, b]) => i16::from_be_bytes([*a, *b]) as f64 / 256.0,
-            (b"ui8 ", [a]) => f64::from(*a),
+            (b"ui8 ", [a]) | (b"flag", [a]) => f64::from(*a),
             (b"ui16", [a, b]) => u16::from_be_bytes([*a, *b]) as f64,
             (b"ui32", [a, b, c, d]) => u32::from_be_bytes([*a, *b, *c, *d]) as f64,
             _ => return None,
@@ -25,6 +25,7 @@ impl Value {
             b"flt " => (number as f32).to_le_bytes().to_vec(),
             b"fpe2" if number <= 16383 => ((number as u16) * 4).to_be_bytes().to_vec(),
             b"ui8 " if number <= 255 => vec![number as u8],
+            b"flag" if number <= 1 => vec![number as u8],
             b"ui16" if number <= 65535 => (number as u16).to_be_bytes().to_vec(),
             _ => return Err(error()),
         };

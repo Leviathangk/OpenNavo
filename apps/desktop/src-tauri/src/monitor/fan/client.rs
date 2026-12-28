@@ -168,13 +168,24 @@ pub fn register(
     }
 }
 pub type Changed = Arc<dyn Fn(FanChange) + Send + Sync>;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Session {
+    /// No session reset has reached the helper yet; send Reset on the next start_session.
+    Unstarted,
+    /// A Reset reached the helper, but its reply either returned E_FAN_WRITE_FAILED (restore failed
+    /// or post-reset readback failed) or still showed a manual fan. Re-check actual fan modes on the
+    /// next Status reply: finish once all fans read Auto, or retry Reset if any fan is still Manual.
+    PendingConfirm,
+    /// Session reset has been confirmed automatic.
+    Started,
+}
 pub struct Client<T: Transport> {
     pub transport: T,
     pub support: FanControlSupport,
     epoch: Option<u64>,
     sequence: u64,
     sink: Changed,
-    session_started: bool,
+    session: Session,
     silent: bool,
     /// The service state as last read; heartbeats reuse it between launchd queries.
     known: Option<FanHelperState>,
@@ -191,6 +202,10 @@ const SETTLE_INTERVAL: Duration = Duration::from_millis(50);
 fn clamped_target(fan: &FanState, rpm: u32) -> Option<u32> {
     let min = fan.min_rpm.max(1);
     (min <= fan.max_rpm).then(|| rpm.clamp(min, fan.max_rpm))
+}
+/// Whether every fan is present and reported in automatic mode.
+fn all_auto(fans: &[FanState]) -> bool {
+    !fans.is_empty() && fans.iter().all(|fan| fan.mode == FanMode::Auto)
 }
 /// Whether every fan the command targets reports `check` (and a named fan is present at all).
 fn confirms(fans: &[FanState], id: Option<u32>, check: impl Fn(&FanState) -> bool) -> bool {
@@ -211,7 +226,7 @@ impl<T: Transport> Client<T> {
             epoch: None,
             sequence: 0,
             sink,
-            session_started: false,
+            session: Session::Unstarted,
             silent: false,
             known: None,
             ticks: 0,
@@ -301,7 +316,7 @@ impl<T: Transport> Client<T> {
         let known = match self.known {
             Some(FanHelperState::Enabled) => self.known,
             // Nothing of ours is running: only this App's own install registers the helper.
-            Some(FanHelperState::NotInstalled) if !self.session_started => self.known,
+            Some(FanHelperState::NotInstalled) if self.session == Session::Unstarted => self.known,
             _ => None,
         };
         let state = match known {
@@ -317,33 +332,98 @@ impl<T: Transport> Client<T> {
     /// failing the query, once, and ask launchd again next time.
     fn answered(&mut self) -> bool {
         let answer = self.start_session(false);
-        if let Err(error) = &answer
-            && !self.silent
-        {
-            log::warn!("Fan helper is enabled but not answering: {}", error.code);
-        }
-        self.silent = answer.is_err();
+        let reachable = match &answer {
+            Ok(()) => true,
+            // The helper answered and armed its own watchdog recovery (`restore_pending`); an SMC write
+            // failure does not mean the daemon is unreachable or needs reinstalling.
+            Err(error) if error.code == "E_FAN_WRITE_FAILED" => true,
+            Err(error) => {
+                if !self.silent {
+                    log::warn!("Fan helper is enabled but not answering: {}", error.code);
+                }
+                false
+            }
+        };
+        self.silent = !reachable;
         if self.silent {
             self.known = None;
         }
-        !self.silent
+        reachable
     }
     fn start_session(&mut self, checked: bool) -> Result<(), AppError> {
         let status = Request::Status {
             after: self.sequence,
             epoch: self.epoch,
         };
-        if checked {
-            self.send(status)?;
+        let reply = if checked {
+            self.send(status)?
         } else {
-            self.exchange(status)?;
-        }
+            self.exchange(status)?
+        };
         // A fresh App session always starts in automatic, including a still-running helper.
-        if !self.session_started {
-            self.exchange(Request::Reset {
+        // After an unconfirmed or failed Reset, confirm the actual fan modes once Status succeeds:
+        // stop retrying when every fan reads Auto, and retry Reset if any fan is still Manual.
+        let needs_reset = match self.session {
+            Session::Started => false,
+            Session::Unstarted => true,
+            Session::PendingConfirm => {
+                if all_auto(&reply.fans) {
+                    self.session = Session::Started;
+                    false
+                } else {
+                    true
+                }
+            }
+        };
+        if needs_reset {
+            match self.transport.exchange(Request::Reset {
                 reason: FanReason::User,
-            })?;
-            self.session_started = true;
+            }) {
+                Ok(reset_reply) => {
+                    let mut reasons = self.record(&reset_reply);
+                    if all_auto(&reset_reply.fans) {
+                        for reason in reasons {
+                            (self.sink)(FanChange {
+                                fans: reset_reply.fans.clone(),
+                                reason,
+                            });
+                        }
+                        self.session = Session::Started;
+                    } else if checked {
+                        // A user command is about to run: settle a lagging reset reply before proceeding so
+                        // a later heartbeat cannot mistake the user's new manual mode for an unfinished reset.
+                        let (fans, more, confirmed) = self.settle(reset_reply.fans, all_auto);
+                        reasons.extend(more);
+                        for reason in reasons {
+                            (self.sink)(FanChange {
+                                fans: fans.clone(),
+                                reason,
+                            });
+                        }
+                        if confirmed {
+                            self.session = Session::Started;
+                        } else {
+                            self.session = Session::PendingConfirm;
+                            return Err(super::super::smc::error());
+                        }
+                    } else {
+                        for reason in reasons {
+                            (self.sink)(FanChange {
+                                fans: reset_reply.fans.clone(),
+                                reason,
+                            });
+                        }
+                        self.session = Session::PendingConfirm;
+                    }
+                }
+                // The Reset reached the helper, but either restore failed or post-reset readback failed.
+                // Wait for the next Status reply to verify actual fan modes instead of blindly looping Reset.
+                Err(error) if error.code == "E_FAN_WRITE_FAILED" => {
+                    self.session = Session::PendingConfirm;
+                    return Err(error);
+                }
+                Err(error) => return Err(error),
+            }
         }
         Ok(())
     }
@@ -364,7 +444,7 @@ impl<T: Transport> Client<T> {
         self.manual_gate()?;
         self.transport.install()?;
         self.known = None;
-        self.session_started = false;
+        self.session = Session::Unstarted;
         self.silent = false;
         let (retries, interval) = self.transport.startup_wait();
         let deadline = std::time::Instant::now() + Duration::from_secs(3);
@@ -416,7 +496,7 @@ impl<T: Transport> Client<T> {
         }
         self.transport.uninstall()?;
         self.known = None;
-        self.session_started = false;
+        self.session = Session::Unstarted;
         self.silent = false;
         Ok(())
     }
@@ -446,7 +526,8 @@ impl<T: Transport> Client<T> {
                 Err(_) => break,
             }
         }
-        (fans, reasons, false)
+        let confirmed = settled(&fans);
+        (fans, reasons, confirmed)
     }
     /// A write is published only once the state it asked for is visible, so neither the sampler nor the windows cache
     /// the reading from before it. A write that cannot be sent may still have landed, so it is never retried.
@@ -472,6 +553,7 @@ impl<T: Transport> Client<T> {
                 reason,
             });
         }
+        self.session = Session::Started;
         Ok(fans)
     }
     /// An unconfirmed write hands the fans back to the system, as the helper does for its own, and publishes the
@@ -482,16 +564,29 @@ impl<T: Transport> Client<T> {
         mut reasons: Vec<FanReason>,
         failure: AppError,
     ) -> Result<Vec<FanState>, AppError> {
-        let fans = match self.reset_to(FanReason::User) {
+        if let Err(error) = self.poll() {
+            log::warn!(
+                "Fan helper did not answer status before hand-back: {} (write: {})",
+                error.code,
+                failure.code
+            );
+            // Reset was never sent because the status poll failed (even on E_FAN_WRITE_FAILED from a failed
+            // read), so the next heartbeat must retry the session reset.
+            self.session = Session::Unstarted;
+            return Err(failure);
+        }
+        let fans = match self.send(Request::Reset {
+            reason: FanReason::User,
+        }) {
             // The reset reply can lag like the write's did; settle it before publishing the hand-back.
             Ok(reply) => {
-                let (fans, more, confirmed) = self.settle(reply.fans, |fans| {
-                    fans.iter().all(|fan| fan.mode == FanMode::Auto)
-                });
+                let (fans, more, confirmed) = self.settle(reply.fans, all_auto);
                 reasons.extend(more);
                 if !confirmed {
                     // Not visible yet: a fresh session resets the helper again on the next heartbeat.
-                    self.session_started = false;
+                    self.session = Session::Unstarted;
+                } else {
+                    self.session = Session::Started;
                 }
                 fans
             }
@@ -501,9 +596,14 @@ impl<T: Transport> Client<T> {
                     error.code,
                     failure.code
                 );
-                // A session reset is sent again on the next heartbeat. A helper that is alive and unreachable
-                // restores automatic control on its own once those heartbeats stop arriving.
-                self.session_started = false;
+                // Reset reached the helper and returned E_FAN_WRITE_FAILED (either restore failed or the
+                // post-reset readback failed): verify actual fan modes on the next Status reply and retry
+                // Reset if any fan is still Manual. For any other error, force Reset on the next heartbeat.
+                self.session = if error.code == "E_FAN_WRITE_FAILED" {
+                    Session::PendingConfirm
+                } else {
+                    Session::Unstarted
+                };
                 return Err(failure);
             }
         };
@@ -523,7 +623,7 @@ impl<T: Transport> Client<T> {
         }
         // The first command must still reset a previous app session. Once started, the command's
         // reply already carries current fans and all unseen safety events; no status round trips.
-        if !self.session_started {
+        if self.session != Session::Started {
             self.start_session(true)?;
         }
         self.write(Request::SetMode { fan_id: id, mode }, |fans| {
@@ -532,7 +632,7 @@ impl<T: Transport> Client<T> {
     }
     pub fn speed(&mut self, id: Option<u32>, rpm: u32) -> Result<Vec<FanState>, AppError> {
         self.manual_gate()?;
-        if !self.session_started {
+        if self.session != Session::Started {
             self.start_session(true)?;
         }
         self.write(Request::SetSpeed { fan_id: id, rpm }, |fans| {
@@ -551,7 +651,19 @@ impl<T: Transport> Client<T> {
     /// Sleeping hands the fans back to the system for good: waking keeps them automatic. The last
     /// manual speed stays in `Settings::fan_last_manual` for an explicit `fan_restore_last`.
     pub fn sleep(&mut self) {
-        let _ = self.reset(FanReason::Sleep);
+        // Drain pending events first when readable, but never let a transient status read failure
+        // block sending Reset(Sleep) right before the Mac sleeps.
+        let _ = self.poll();
+        match self.send(Request::Reset {
+            reason: FanReason::Sleep,
+        }) {
+            Ok(reply) if all_auto(&reply.fans) => {}
+            Ok(_) => self.session = Session::PendingConfirm,
+            Err(error) if error.code == "E_FAN_WRITE_FAILED" => {
+                self.session = Session::PendingConfirm;
+            }
+            Err(_) => self.session = Session::Unstarted,
+        }
     }
     /// Drains the safety events the helper recorded while the Mac slept. It deliberately does not
     /// reapply the manual speed the user had before sleeping.
