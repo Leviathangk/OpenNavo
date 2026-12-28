@@ -194,8 +194,9 @@ impl<H: Hardware> Controller<H> {
                 guard.failed = false;
             }
         }
+        let still_pending = was_restore_pending && self.restore_pending;
         let new_failure = self.restore_pending && !was_restore_pending;
-        if (!redundant_sleep && !(was_restore_pending && self.restore_pending)) || new_failure {
+        if new_failure || !(redundant_sleep || still_pending) {
             self.record(reason);
         }
         if new_failure && reason != FanReason::WriteFailed {
