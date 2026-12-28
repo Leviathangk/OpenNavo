@@ -1308,6 +1308,2537 @@ fn startup_reset_does_not_write_when_every_fan_is_already_automatic() {
     assert!(h.smc.writes.is_empty());
 }
 #[test]
+fn apple_system_mode_three_is_already_automatic_and_unlocks_via_ftst() {
+    // Modern Apple Silicon (M3/M4+) keeps F0Md=3 under thermalmonitord and rejects writes until Ftst=1.
+    let mut smc = fake_smc();
+    smc.values.remove("FS! ");
+    smc.needs_ftst = true;
+    smc.values.insert(
+        "F0Md".into(),
+        Value {
+            kind: *b"ui8 ",
+            bytes: vec![3],
+        },
+    );
+    smc.values.insert(
+        "Ftst".into(),
+        Value {
+            kind: *b"ui8 ",
+            bytes: vec![0],
+        },
+    );
+    let mut h = SmcHardware::new(smc, Family::Apple, FakeDelay::default());
+    assert_eq!(h.fans().unwrap()[0].mode, FanMode::Auto);
+    // Reset and Auto mode must not touch locked F0Md=3 or Ftst=0.
+    h.reset().unwrap();
+    h.set_mode(0, FanMode::Auto).unwrap();
+    assert!(h.smc.writes.is_empty());
+    // Manual unlocks via Ftst, then reset returns to auto and releases Ftst.
+    h.set_mode(0, FanMode::Manual).unwrap();
+    assert_eq!(h.fans().unwrap()[0].mode, FanMode::Manual);
+    assert_eq!(h.delay.waits, [3000]);
+    h.reset().unwrap();
+    assert_eq!(h.smc.values["Ftst"].number(), Some(0.0));
+    // Once thermalmonitord reclaims mode 3, another reset is again a no-op.
+    h.smc.values.get_mut("F0Md").unwrap().bytes = vec![3];
+    let writes = h.smc.writes.len();
+    h.reset().unwrap();
+    assert_eq!(h.smc.writes.len(), writes);
+
+    // Firmware that silently ignores F0Md=1 while Ftst=0 (leaving F0Md=3) still falls back to Ftst unlock.
+    struct SilentLockSmc {
+        inner: FakeSmc,
+    }
+    impl Smc for SilentLockSmc {
+        fn read(&mut self, key: &str) -> Option<Value> {
+            self.inner.read(key)
+        }
+        fn write(&mut self, key: &str, bytes: &[u8]) -> Result<(), AppError> {
+            self.inner.writes.push((key.into(), bytes.to_vec()));
+            let unlocked = self.inner.read("Ftst").and_then(|v| v.number()) == Some(1.0);
+            if key == "F0Md" && !unlocked {
+                // Returns Ok without changing mode 3.
+                return Ok(());
+            }
+            self.inner.values.get_mut(key).unwrap().bytes = bytes.to_vec();
+            Ok(())
+        }
+    }
+    let mut inner = fake_smc();
+    inner.values.remove("FS! ");
+    inner.values.insert(
+        "F0Md".into(),
+        Value {
+            kind: *b"ui8 ",
+            bytes: vec![3],
+        },
+    );
+    inner.values.insert(
+        "Ftst".into(),
+        Value {
+            kind: *b"ui8 ",
+            bytes: vec![0],
+        },
+    );
+    let mut h = SmcHardware::new(SilentLockSmc { inner }, Family::Apple, FakeDelay::default());
+    h.set_mode(0, FanMode::Manual).unwrap();
+    assert_eq!(h.fans().unwrap()[0].mode, FanMode::Manual);
+    assert_eq!(h.delay.waits, [3000]);
+    assert_eq!(h.smc.inner.values["Ftst"].number(), Some(1.0));
+}
+#[test]
+fn smc_flag_codec_and_unreadable_ftst_do_not_break_reset() {
+    let bytes = encoded(*b"flag", 1, 1).unwrap();
+    assert_eq!(
+        Value {
+            kind: *b"flag",
+            bytes
+        }
+        .number(),
+        Some(1.0)
+    );
+    assert!(encoded(*b"flag", 1, 2).is_err());
+
+    // A flag-typed Ftst key reads, unlocks, and releases cleanly.
+    let mut smc = fake_smc();
+    smc.values.remove("FS! ");
+    smc.needs_ftst = true;
+    smc.values.insert(
+        "Ftst".into(),
+        Value {
+            kind: *b"flag",
+            bytes: vec![0],
+        },
+    );
+    let mut h = SmcHardware::new(smc, Family::Apple, FakeDelay::default());
+    h.reset().unwrap();
+    assert!(h.smc.writes.is_empty());
+    h.set_mode(0, FanMode::Manual).unwrap();
+    assert_eq!(h.smc.values["Ftst"].number(), Some(1.0));
+    h.reset().unwrap();
+    assert_eq!(h.smc.values["Ftst"].number(), Some(0.0));
+
+    // An unsupported SMC type on Ftst does not poison templates and break reset().
+    let mut smc = fake_smc();
+    smc.values.remove("FS! ");
+    smc.values.insert(
+        "Ftst".into(),
+        Value {
+            kind: *b"hex_",
+            bytes: vec![0],
+        },
+    );
+    let mut h = SmcHardware::new(smc, Family::Apple, FakeDelay::default());
+    h.reset().unwrap();
+    assert!(h.smc.writes.is_empty());
+}
+#[test]
+fn failed_reset_does_not_spam_write_failed_or_misreport_helper_unreachable() {
+    let mut hw = FakeHardware::new();
+    hw.fail_reset = true;
+    let ctrl = Controller::new(hw, FanControlSupport::Unverified, 0, 123);
+    let events = Arc::new(Mutex::new(vec![]));
+    let sink = events.clone();
+    let mut client = Client::new(
+        FakeTransport {
+            control: ctrl,
+            state: FanHelperState::Enabled,
+            now: 0,
+            down: false,
+            exchanges: 0,
+            reads: Cell::new(0),
+        },
+        FanControlSupport::Unverified,
+        Arc::new(move |c| sink.lock().unwrap().push(c.reason)),
+    );
+
+    // The helper answered; an SMC reset failure must not misreport it as unreachable Error.
+    assert_eq!(client.status().unwrap().status, FanHelperState::Enabled);
+    let resets_after_first = client.transport.control.hardware.resets;
+
+    // Repeated heartbeats and status probes must neither re-send Reset nor emit more WriteFailed events.
+    for tick in 1..=10 {
+        client.transport.now = tick * 5000;
+        client.heartbeat();
+        assert_eq!(client.status().unwrap().status, FanHelperState::Enabled);
+    }
+    assert_eq!(client.transport.control.hardware.resets, resets_after_first);
+    assert_eq!(
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| **r == FanReason::WriteFailed)
+            .count(),
+        1
+    );
+
+    // Even a rejected user command (which calls hand_back) must not restart a heartbeat Reset/WriteFailed loop.
+    assert_eq!(
+        client.mode(None, FanMode::Manual).unwrap_err().code,
+        "E_FAN_WRITE_FAILED"
+    );
+    let resets_after_failed_mode = client.transport.control.hardware.resets;
+    for tick in 11..=15 {
+        client.transport.now = tick * 5000;
+        client.heartbeat();
+    }
+    assert_eq!(
+        client.transport.control.hardware.resets,
+        resets_after_failed_mode
+    );
+    assert_eq!(
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| **r == FanReason::WriteFailed)
+            .count(),
+        1
+    );
+
+    // Once the helper's watchdog clears restore_pending, manual control recovers cleanly.
+    client.transport.control.hardware.fail_reset = false;
+    client.transport.control.watchdog(80000);
+    let fans = client.mode(None, FanMode::Manual).unwrap();
+    assert!(fans.iter().all(|f| f.mode == FanMode::Manual));
+}
+#[test]
+fn hand_back_status_write_failed_still_retries_reset_on_next_heartbeat() {
+    struct StatusReadFailTransport {
+        inner: LaggingTransport,
+        fail_next_status: bool,
+    }
+    impl Transport for StatusReadFailTransport {
+        fn state(&self) -> FanHelperState {
+            self.inner.state()
+        }
+        fn install(&mut self) -> Result<(), AppError> {
+            self.inner.install()
+        }
+        fn uninstall(&mut self) -> Result<(), AppError> {
+            self.inner.uninstall()
+        }
+        fn exchange(&mut self, request: Request) -> Result<Reply, AppError> {
+            if self.fail_next_status && matches!(request, Request::Status { .. }) {
+                self.fail_next_status = false;
+                return Err(AppError::new("E_FAN_WRITE_FAILED", "smc"));
+            }
+            self.inner.exchange(request)
+        }
+    }
+
+    let mut client = Client::new(
+        StatusReadFailTransport {
+            inner: LaggingTransport::new(),
+            fail_next_status: false,
+        },
+        FanControlSupport::Unverified,
+        Arc::new(|_| {}),
+    );
+    client.mode(None, FanMode::Manual).unwrap();
+    assert_eq!(client.transport.inner.resets, 1);
+
+    // The speed write lands in the helper while its reply is lost, then hand_back's pre-reset Status poll
+    // fails with E_FAN_WRITE_FAILED before Reset is ever sent.
+    client.transport.inner.fail_next = true;
+    client.transport.fail_next_status = true;
+    assert_eq!(
+        client.speed(None, 3000).unwrap_err().code,
+        "E_FAN_HELPER_UNAVAILABLE"
+    );
+    // Reset was never sent during hand_back, so the fan is still manual.
+    assert_eq!(client.transport.inner.resets, 1);
+    assert_eq!(client.transport.inner.mode, FanMode::Manual);
+
+    // Because Reset never ran, the next heartbeat must retry the session reset and restore Auto.
+    client.heartbeat();
+    assert_eq!(client.transport.inner.resets, 2);
+    assert_eq!(client.transport.inner.mode, FanMode::Auto);
+}
+#[test]
+fn lagging_manual_mode_without_ftst_is_still_reset_after_speed_write_failure() {
+    struct LaggingModeSmc {
+        inner: FakeSmc,
+        pending_mode: Option<(u8, usize)>,
+        fail_speed_write: bool,
+    }
+    impl Smc for LaggingModeSmc {
+        fn read(&mut self, key: &str) -> Option<Value> {
+            if key == "F0Md"
+                && let Some((value, reads_left)) = self.pending_mode
+            {
+                if reads_left == 0 {
+                    self.inner.values.get_mut("F0Md").unwrap().bytes = vec![value];
+                    self.pending_mode = None;
+                } else {
+                    self.pending_mode = Some((value, reads_left - 1));
+                }
+            }
+            self.inner.read(key)
+        }
+        fn write(&mut self, key: &str, bytes: &[u8]) -> Result<(), AppError> {
+            self.inner.writes.push((key.into(), bytes.to_vec()));
+            if key == "F0Tg" && self.fail_speed_write {
+                return Err(AppError::new("E_FAN_WRITE_FAILED", "fake_speed_fail"));
+            }
+            if key == "F0Md" {
+                // Accept the write, but delay its visibility across several reads.
+                self.pending_mode = Some((bytes[0], 4));
+                return Ok(());
+            }
+            self.inner.values.get_mut(key).unwrap().bytes = bytes.to_vec();
+            Ok(())
+        }
+    }
+
+    let mut inner = fake_smc();
+    inner.values.remove("Ftst");
+    inner.values.remove("FS! ");
+    inner.values.insert(
+        "F0Md".into(),
+        Value {
+            kind: *b"ui8 ",
+            bytes: vec![3],
+        },
+    );
+    let mut h = SmcHardware::new(
+        LaggingModeSmc {
+            inner,
+            pending_mode: None,
+            fail_speed_write: true,
+        },
+        Family::Apple,
+        FakeDelay::default(),
+    );
+    // Normal startup reset with F0Md=3 still skips writing.
+    h.reset().unwrap();
+    assert!(h.smc.inner.writes.is_empty());
+
+    // Manual write F0Md=1 succeeds with lagging readback (still returns 3), then F0Tg fails -> reset().
+    // reset() must still write F0Md=0 instead of skipping on the stale mode-3 readback.
+    h.set_mode(0, FanMode::Manual).unwrap();
+    assert!(h.set_speed(0, 3000).is_err());
+    h.reset().unwrap();
+    let mode_writes = |h: &SmcHardware<LaggingModeSmc, FakeDelay>| -> Vec<u8> {
+        h.smc
+            .inner
+            .writes
+            .iter()
+            .filter(|(k, _)| k == "F0Md")
+            .map(|(_, b)| b[0])
+            .collect()
+    };
+    assert_eq!(mode_writes(&h), [1, 0]);
+
+    // Once the delayed writes settle, the fan ends up automatic, never stranded in manual.
+    for _ in 0..6 {
+        let fans = h.fans().unwrap();
+        assert_eq!(fans[0].mode, FanMode::Auto);
+    }
+
+    // Same for set_mode(Auto) while a prior manual write is still lagging behind mode 3.
+    h.smc.inner.values.get_mut("F0Md").unwrap().bytes = vec![3];
+    h.set_mode(0, FanMode::Manual).unwrap();
+    h.set_mode(0, FanMode::Auto).unwrap();
+    assert_eq!(mode_writes(&h), [1, 0, 1, 0]);
+    for _ in 0..6 {
+        assert_eq!(h.fans().unwrap()[0].mode, FanMode::Auto);
+    }
+}
+#[test]
+fn system_takeover_after_confirmed_manual_does_not_force_locked_reset_or_block_ftst_release() {
+    // Part A: single fan enters manual, then macOS reclaims F0Md=0 and Ftst=0 (locking F0Md).
+    // A subsequent sleep reset must not force writes to the locked mode key or get stuck in restore_pending.
+    let mut smc = fake_smc();
+    smc.values.remove("FS! ");
+    smc.needs_ftst = true;
+    let mut h = SmcHardware::new(smc, Family::Apple, FakeDelay::default());
+    h.set_mode(0, FanMode::Manual).unwrap();
+    assert_eq!(h.fans().unwrap()[0].mode, FanMode::Manual);
+    // System reclaims fan control.
+    h.smc.values.get_mut("F0Md").unwrap().bytes = 0u16.to_be_bytes().to_vec();
+    h.smc.values.get_mut("Ftst").unwrap().bytes = 0u16.to_be_bytes().to_vec();
+    let writes_before = h.smc.writes.len();
+    for _ in 0..10 {
+        h.reset().unwrap();
+    }
+    assert_eq!(h.smc.writes.len(), writes_before);
+    // Subsequent manual control still works cleanly.
+    h.set_mode(0, FanMode::Manual).unwrap();
+    assert_eq!(h.fans().unwrap()[0].mode, FanMode::Manual);
+
+    // Part B: dual fan — both fans enter manual, system reclaims fan 0, then user returns fan 1 to Auto.
+    // A stale pending flag for fan 0 must not block releasing Ftst.
+    let mut smc = fake_smc();
+    smc.values.remove("FS! ");
+    smc.needs_ftst = true;
+    for (key, n) in [
+        ("FNum", 2),
+        ("F1Ac", 2000),
+        ("F1Mn", 1200),
+        ("F1Mx", 6000),
+        ("F1Tg", 2000),
+        ("F1Md", 0),
+    ] {
+        smc.values.insert(
+            key.into(),
+            Value {
+                kind: *b"ui16",
+                bytes: (n as u16).to_be_bytes().to_vec(),
+            },
+        );
+    }
+    let mut h = SmcHardware::new(smc, Family::Apple, FakeDelay::default());
+    h.set_mode(0, FanMode::Manual).unwrap();
+    h.set_mode(1, FanMode::Manual).unwrap();
+    assert!(h.fans().unwrap().iter().all(|f| f.mode == FanMode::Manual));
+    // System reclaims fan 0 while fan 1 is still manual.
+    h.smc.values.get_mut("F0Md").unwrap().bytes = 0u16.to_be_bytes().to_vec();
+    h.set_mode(1, FanMode::Auto).unwrap();
+    assert_eq!(h.smc.values["Ftst"].number(), Some(0.0));
+}
+#[test]
+fn silent_ignored_reset_with_failed_readback_still_recovers_on_later_heartbeats() {
+    struct SilentResetHardware {
+        fans: Vec<FanState>,
+        silent_resets_remaining: usize,
+        fail_read_once: bool,
+        resets: usize,
+    }
+    impl Hardware for SilentResetHardware {
+        fn fans(&mut self) -> Result<Vec<FanState>, AppError> {
+            if self.fail_read_once {
+                self.fail_read_once = false;
+                return Err(AppError::new("E_FAN_WRITE_FAILED", "smc"));
+            }
+            Ok(self.fans.clone())
+        }
+        fn set_mode(&mut self, id: u32, mode: FanMode) -> Result<(), AppError> {
+            self.fans[id as usize].mode = mode;
+            Ok(())
+        }
+        fn set_speed(&mut self, id: u32, rpm: u32) -> Result<(), AppError> {
+            self.fans[id as usize].target_rpm = Some(rpm);
+            Ok(())
+        }
+        fn reset(&mut self) -> Result<(), AppError> {
+            self.resets += 1;
+            if self.silent_resets_remaining > 0 {
+                // Firmware accepts the write with Ok(()) while leaving the fan Manual.
+                self.silent_resets_remaining -= 1;
+                return Ok(());
+            }
+            for f in &mut self.fans {
+                f.mode = FanMode::Auto;
+            }
+            Ok(())
+        }
+        fn temperature(&mut self) -> Option<f64> {
+            Some(50.0)
+        }
+        fn serious_pressure(&self) -> bool {
+            false
+        }
+    }
+    struct SimTransport {
+        control: Controller<SilentResetHardware>,
+        now: u64,
+        drop_next_speed_reply: bool,
+        fail_read_on_next_reset: bool,
+    }
+    impl Transport for SimTransport {
+        fn state(&self) -> FanHelperState {
+            FanHelperState::Enabled
+        }
+        fn install(&mut self) -> Result<(), AppError> {
+            Ok(())
+        }
+        fn uninstall(&mut self) -> Result<(), AppError> {
+            Ok(())
+        }
+        fn exchange(&mut self, request: Request) -> Result<Reply, AppError> {
+            if self.drop_next_speed_reply && matches!(request, Request::SetSpeed { .. }) {
+                self.drop_next_speed_reply = false;
+                let _ = self.control.request(request, self.now, true);
+                return Err(AppError::new("E_FAN_HELPER_UNAVAILABLE", "xpc"));
+            }
+            if self.fail_read_on_next_reset && matches!(request, Request::Reset { .. }) {
+                self.fail_read_on_next_reset = false;
+                self.control.hardware.fail_read_once = true;
+            }
+            self.control.request(request, self.now, true)
+        }
+    }
+
+    let hw = SilentResetHardware {
+        fans: vec![fan(0)],
+        silent_resets_remaining: 0,
+        fail_read_once: false,
+        resets: 0,
+    };
+    let mut client = Client::new(
+        SimTransport {
+            control: Controller::new(hw, FanControlSupport::Unverified, 0, 123),
+            now: 0,
+            drop_next_speed_reply: false,
+            fail_read_on_next_reset: false,
+        },
+        FanControlSupport::Unverified,
+        Arc::new(|_| {}),
+    );
+    client.mode(None, FanMode::Manual).unwrap();
+    assert_eq!(
+        client.transport.control.hardware.fans[0].mode,
+        FanMode::Manual
+    );
+
+    // Firmware silently ignores the next 3 reset attempts (hand_back's Reset, the watchdog retry,
+    // and one more heartbeat retry), and the post-reset readback in hand_back fails with E_FAN_WRITE_FAILED.
+    client.transport.control.hardware.silent_resets_remaining = 3;
+    client.transport.drop_next_speed_reply = true;
+    client.transport.fail_read_on_next_reset = true;
+    assert_eq!(
+        client.speed(None, 3000).unwrap_err().code,
+        "E_FAN_HELPER_UNAVAILABLE"
+    );
+    assert_eq!(
+        client.transport.control.hardware.fans[0].mode,
+        FanMode::Manual
+    );
+
+    // Simulate 30 seconds of 1s watchdogs + 5s heartbeats.
+    for sec in 1..=30u64 {
+        client.transport.now = sec * 1000;
+        client.transport.control.watchdog(client.transport.now);
+        if sec.is_multiple_of(5) {
+            client.heartbeat();
+        }
+    }
+    assert_eq!(
+        client.transport.control.hardware.fans[0].mode,
+        FanMode::Auto
+    );
+}
+#[test]
+fn first_manual_mode_and_speed_after_stale_reset_are_not_reverted_by_heartbeat() {
+    // Previous session left an older helper manual, so the initial Reset reply carries stale Manual.
+    // Starting with either mode(Manual) or speed(3000) must confirm the reset before proceeding so
+    // the next heartbeat does not undo the user's manual setting.
+    let mut transport = LaggingTransport::new();
+    transport.mode = FanMode::Manual;
+    let mut client = Client::new(transport, FanControlSupport::Unverified, Arc::new(|_| {}));
+    let fans = client.mode(None, FanMode::Manual).unwrap();
+    assert!(fans.iter().all(|f| f.mode == FanMode::Manual));
+    assert_eq!(client.transport.resets, 1);
+    client.heartbeat();
+    assert_eq!(client.transport.mode, FanMode::Manual);
+    assert_eq!(client.transport.resets, 1);
+
+    let mut transport = LaggingTransport::new();
+    transport.mode = FanMode::Manual;
+    let mut client = Client::new(transport, FanControlSupport::Unverified, Arc::new(|_| {}));
+    let fans = client.speed(None, 3000).unwrap();
+    assert!(
+        fans.iter()
+            .all(|f| f.mode == FanMode::Manual && f.target_rpm == Some(3000))
+    );
+    assert_eq!(client.transport.resets, 1);
+    client.heartbeat();
+    assert_eq!(client.transport.mode, FanMode::Manual);
+    assert_eq!(client.transport.target, 3000);
+    assert_eq!(client.transport.resets, 1);
+}
+#[test]
+fn unreadable_mode_key_during_recovery_does_not_mark_manual_fan_automatic() {
+    struct GlitchModeSmc {
+        inner: FakeSmc,
+        fail_mode_read: bool,
+        fail_mode_read_after_next_auto_write: bool,
+        mode_read_failures: usize,
+        silent_auto_writes: usize,
+    }
+    impl Smc for GlitchModeSmc {
+        fn read(&mut self, key: &str) -> Option<Value> {
+            if key == "F0Md" && self.fail_mode_read {
+                self.mode_read_failures += 1;
+                return None;
+            }
+            self.inner.read(key)
+        }
+        fn write(&mut self, key: &str, bytes: &[u8]) -> Result<(), AppError> {
+            self.inner.writes.push((key.into(), bytes.to_vec()));
+            if key == "F0Md" && bytes == 0u16.to_be_bytes() {
+                if self.fail_mode_read_after_next_auto_write {
+                    // Fail only the post-reset fans() readback, never the reads before the write.
+                    self.fail_mode_read_after_next_auto_write = false;
+                    self.fail_mode_read = true;
+                }
+                if self.silent_auto_writes > 0 {
+                    self.silent_auto_writes -= 1;
+                    return Ok(());
+                }
+            }
+            self.inner.values.get_mut(key).unwrap().bytes = bytes.to_vec();
+            Ok(())
+        }
+    }
+    struct FixedTemp<H>(H);
+    impl<H: Hardware> Hardware for FixedTemp<H> {
+        fn fans(&mut self) -> Result<Vec<FanState>, AppError> {
+            self.0.fans()
+        }
+        fn set_mode(&mut self, id: u32, mode: FanMode) -> Result<(), AppError> {
+            self.0.set_mode(id, mode)
+        }
+        fn set_speed(&mut self, id: u32, rpm: u32) -> Result<(), AppError> {
+            self.0.set_speed(id, rpm)
+        }
+        fn reset(&mut self) -> Result<(), AppError> {
+            self.0.reset()
+        }
+        fn release_idle(&mut self) -> Result<(), AppError> {
+            self.0.release_idle()
+        }
+        fn temperature(&mut self) -> Option<f64> {
+            Some(50.0)
+        }
+        fn serious_pressure(&self) -> bool {
+            false
+        }
+    }
+    struct GlitchTransport {
+        control: Controller<FixedTemp<SmcHardware<GlitchModeSmc, FakeDelay>>>,
+        now: u64,
+        drop_next_speed_reply: bool,
+        fail_post_reset_readback: bool,
+        fail_next_confirm_status: bool,
+        post_reset_readback_failed: bool,
+        confirm_status_readback_failed: bool,
+    }
+    impl Transport for GlitchTransport {
+        fn state(&self) -> FanHelperState {
+            FanHelperState::Enabled
+        }
+        fn install(&mut self) -> Result<(), AppError> {
+            Ok(())
+        }
+        fn uninstall(&mut self) -> Result<(), AppError> {
+            Ok(())
+        }
+        fn exchange(&mut self, request: Request) -> Result<Reply, AppError> {
+            if self.drop_next_speed_reply && matches!(request, Request::SetSpeed { .. }) {
+                self.drop_next_speed_reply = false;
+                let _ = self.control.request(request, self.now, true);
+                return Err(AppError::new("E_FAN_HELPER_UNAVAILABLE", "xpc"));
+            }
+            if self.fail_post_reset_readback && matches!(request, Request::Reset { .. }) {
+                self.fail_post_reset_readback = false;
+                self.control
+                    .hardware
+                    .0
+                    .smc
+                    .fail_mode_read_after_next_auto_write = true;
+                let before = self.control.hardware.0.smc.mode_read_failures;
+                let result = self.control.request(request, self.now, true);
+                self.control.hardware.0.smc.fail_mode_read = false;
+                assert_eq!(result.as_ref().unwrap_err().code, "E_FAN_WRITE_FAILED");
+                assert!(self.control.hardware.0.smc.mode_read_failures > before);
+                self.post_reset_readback_failed = true;
+                self.fail_next_confirm_status = true;
+                return result;
+            }
+            if self.fail_next_confirm_status && matches!(request, Request::Status { .. }) {
+                self.fail_next_confirm_status = false;
+                self.control.hardware.0.smc.fail_mode_read = true;
+                let before = self.control.hardware.0.smc.mode_read_failures;
+                let result = self.control.request(request, self.now, true);
+                self.control.hardware.0.smc.fail_mode_read = false;
+                assert_eq!(result.as_ref().unwrap_err().code, "E_FAN_WRITE_FAILED");
+                assert!(self.control.hardware.0.smc.mode_read_failures > before);
+                self.confirm_status_readback_failed = true;
+                return result;
+            }
+            self.control.request(request, self.now, true)
+        }
+    }
+
+    let mut inner = fake_smc();
+    inner.values.remove("Ftst");
+    inner.values.remove("FS! ");
+    let smc = GlitchModeSmc {
+        inner,
+        fail_mode_read: false,
+        fail_mode_read_after_next_auto_write: false,
+        mode_read_failures: 0,
+        silent_auto_writes: 0,
+    };
+    let mut hw = SmcHardware::new(smc, Family::Apple, FakeDelay::default());
+    // Directly verify SmcHardware::fans() rejects a missing F0Md read instead of defaulting to Auto.
+    hw.set_mode(0, FanMode::Manual).unwrap();
+    assert_eq!(hw.fans().unwrap()[0].mode, FanMode::Manual);
+    hw.smc.fail_mode_read = true;
+    assert_eq!(hw.fans().unwrap_err().code, "E_FAN_WRITE_FAILED");
+    hw.smc.fail_mode_read = false;
+    hw.reset().unwrap();
+
+    // End-to-end 30s simulation: firmware ignores the first 3 auto writes, post-reset readback in
+    // hand_back fails to read F0Md, AND the first confirmation Status poll also fails to read F0Md.
+    // Client must stay PendingConfirm across the unreadable mode reads and recover to Auto.
+    let mut client = Client::new(
+        GlitchTransport {
+            control: Controller::new(FixedTemp(hw), FanControlSupport::Unverified, 0, 123),
+            now: 0,
+            drop_next_speed_reply: false,
+            fail_post_reset_readback: false,
+            fail_next_confirm_status: false,
+            post_reset_readback_failed: false,
+            confirm_status_readback_failed: false,
+        },
+        FanControlSupport::Unverified,
+        Arc::new(|_| {}),
+    );
+    client.mode(None, FanMode::Manual).unwrap();
+    client.transport.control.hardware.0.smc.silent_auto_writes = 3;
+    client.transport.drop_next_speed_reply = true;
+    client.transport.fail_post_reset_readback = true;
+    assert_eq!(
+        client.speed(None, 3000).unwrap_err().code,
+        "E_FAN_HELPER_UNAVAILABLE"
+    );
+    assert!(client.transport.post_reset_readback_failed);
+
+    for sec in 1..=30u64 {
+        client.transport.now = sec * 1000;
+        client.transport.control.watchdog(client.transport.now);
+        if sec.is_multiple_of(5) {
+            client.heartbeat();
+        }
+    }
+    assert!(client.transport.confirm_status_readback_failed);
+    assert_eq!(
+        client.transport.control.hardware.fans().unwrap()[0].mode,
+        FanMode::Auto
+    );
+}
+#[test]
+fn startup_discovery_recovers_controllable_fan_and_ftst_when_one_mode_key_is_unreadable() {
+    let mut smc = fake_smc();
+    smc.values.remove("FS! ");
+    for (key, n) in [
+        ("FNum", 2),
+        ("F0Md", 1),
+        ("Ftst", 1),
+        ("F1Ac", 2000),
+        ("F1Mn", 1200),
+        ("F1Mx", 6000),
+        ("F1Tg", 2000),
+    ] {
+        smc.values.insert(
+            key.into(),
+            Value {
+                kind: *b"ui16",
+                bytes: (n as u16).to_be_bytes().to_vec(),
+            },
+        );
+    }
+    // Fan 1 has no readable mode key; daemon startup discovery must still find both fans so
+    // Controller::new() runs startup recovery for fan 0 and releases Ftst.
+    let mut hardware = SmcHardware::new(smc, Family::Apple, FakeDelay::default());
+    let count = hardware.discover_fan_count().unwrap();
+    assert_eq!(count, 2);
+    let support = Family::Apple.support(count);
+    assert_eq!(support, FanControlSupport::Unverified);
+    let mut control = Controller::new(hardware, support, 0, 123);
+    assert_eq!(control.hardware.smc.values["F0Md"].number(), Some(0.0));
+    assert_eq!(control.hardware.smc.values["Ftst"].number(), Some(0.0));
+    let keys: Vec<&str> = control
+        .hardware
+        .smc
+        .writes
+        .iter()
+        .map(|(k, _)| k.as_str())
+        .collect();
+    assert_eq!(keys, ["F0Md", "F0Tg", "Ftst"]);
+    // Control-time strict fan read still refuses the missing F1Md instead of faking Auto.
+    assert_eq!(
+        control.hardware.fans().unwrap_err().code,
+        "E_FAN_WRITE_FAILED"
+    );
+}
+#[test]
+fn intel_dual_fan_lagging_mask_writes_do_not_overwrite_each_other() {
+    struct LaggingMaskSmc {
+        inner: FakeSmc,
+        pending_mask: Option<(Vec<u8>, usize)>,
+    }
+    impl Smc for LaggingMaskSmc {
+        fn read(&mut self, key: &str) -> Option<Value> {
+            if key == "FS! "
+                && let Some((ref bytes, reads_left)) = self.pending_mask
+            {
+                if reads_left == 0 {
+                    self.inner.values.get_mut("FS! ").unwrap().bytes = bytes.clone();
+                    self.pending_mask = None;
+                } else {
+                    self.pending_mask = Some((bytes.clone(), reads_left - 1));
+                }
+            }
+            self.inner.read(key)
+        }
+        fn write(&mut self, key: &str, bytes: &[u8]) -> Result<(), AppError> {
+            self.inner.writes.push((key.into(), bytes.to_vec()));
+            if key == "FS! " {
+                self.pending_mask = Some((bytes.to_vec(), 4));
+                return Ok(());
+            }
+            self.inner.values.get_mut(key).unwrap().bytes = bytes.to_vec();
+            Ok(())
+        }
+    }
+
+    let mut inner = fake_smc();
+    inner.values.remove("Ftst");
+    inner.values.remove("F0Md");
+    for (key, n) in [
+        ("FNum", 2),
+        ("F1Ac", 2000),
+        ("F1Mn", 1200),
+        ("F1Mx", 6000),
+        ("F1Tg", 2000),
+    ] {
+        inner.values.insert(
+            key.into(),
+            Value {
+                kind: *b"ui16",
+                bytes: (n as u16).to_be_bytes().to_vec(),
+            },
+        );
+    }
+    let mut h = SmcHardware::new(
+        LaggingMaskSmc {
+            inner,
+            pending_mask: None,
+        },
+        Family::Intel,
+        FakeDelay::default(),
+    );
+    let mask_writes = |h: &SmcHardware<LaggingMaskSmc, FakeDelay>| -> Vec<u16> {
+        h.smc
+            .inner
+            .writes
+            .iter()
+            .filter(|(k, _)| k == "FS! ")
+            .map(|(_, b)| u16::from_be_bytes([b[0], b[1]]))
+            .collect()
+    };
+
+    // Entering manual on fan 0 then fan 1 while FS! lags must write 0x01 then 0x03 (never 0x02).
+    h.set_mode(0, FanMode::Manual).unwrap();
+    h.set_mode(1, FanMode::Manual).unwrap();
+    assert_eq!(mask_writes(&h), [0x01, 0x03]);
+    for _ in 0..5 {
+        let _ = h.fans();
+    }
+    assert!(h.fans().unwrap().iter().all(|f| f.mode == FanMode::Manual));
+
+    // Returning to Auto on fan 0 then fan 1 while FS! lags at 0x03 must write 0x02 then 0x00.
+    h.set_mode(0, FanMode::Auto).unwrap();
+    h.set_mode(1, FanMode::Auto).unwrap();
+    assert_eq!(mask_writes(&h), [0x01, 0x03, 0x02, 0x00]);
+    for _ in 0..5 {
+        let _ = h.fans();
+    }
+    assert!(h.fans().unwrap().iter().all(|f| f.mode == FanMode::Auto));
+
+    // After a global reset from 0x03 -> 0x00 while FS! still lags at 0x03, setting only fan 0 manual
+    // must write 0x01 (not 0x03), keeping fan 1 automatic.
+    h.set_mode(0, FanMode::Manual).unwrap();
+    h.set_mode(1, FanMode::Manual).unwrap();
+    for _ in 0..5 {
+        let _ = h.fans();
+    }
+    assert_eq!(h.smc.inner.values["FS! "].number(), Some(3.0));
+    let before = mask_writes(&h).len();
+    h.reset().unwrap();
+    h.set_mode(0, FanMode::Manual).unwrap();
+    assert_eq!(&mask_writes(&h)[before..], [0x00, 0x01]);
+    for _ in 0..5 {
+        let _ = h.fans();
+    }
+    let fans = h.fans().unwrap();
+    assert_eq!(fans[0].mode, FanMode::Manual);
+    assert_eq!(fans[1].mode, FanMode::Auto);
+}
+#[test]
+fn apple_auto_switch_with_lagging_mode_readback_still_releases_ftst() {
+    struct LagAutoSmc {
+        inner: FakeSmc,
+        pending_auto: BTreeMap<String, usize>,
+    }
+    impl Smc for LagAutoSmc {
+        fn read(&mut self, key: &str) -> Option<Value> {
+            if let Some(left) = self.pending_auto.get_mut(key) {
+                if *left == 0 {
+                    self.pending_auto.remove(key);
+                    self.inner.values.get_mut(key).unwrap().bytes = 0u16.to_be_bytes().to_vec();
+                } else {
+                    *left -= 1;
+                }
+            }
+            self.inner.read(key)
+        }
+        fn write(&mut self, key: &str, bytes: &[u8]) -> Result<(), AppError> {
+            self.inner.writes.push((key.into(), bytes.to_vec()));
+            let unlocked = self.inner.read("Ftst").and_then(|v| v.number()) == Some(1.0);
+            if key.ends_with("Md") && !unlocked {
+                return Err(AppError::new("E_FAN_WRITE_FAILED", "fake_locked"));
+            }
+            if key.ends_with("Md") && bytes == 0u16.to_be_bytes() {
+                // Delay the auto readback by 1 read so set_mode(..., Auto) still sees Manual,
+                // while Controller::confirm_mode() sees Auto on the next read.
+                self.pending_auto.insert(key.into(), 1);
+                return Ok(());
+            }
+            self.inner.values.get_mut(key).unwrap().bytes = bytes.to_vec();
+            Ok(())
+        }
+    }
+    struct FixedTemp<H>(H);
+    impl<H: Hardware> Hardware for FixedTemp<H> {
+        fn fans(&mut self) -> Result<Vec<FanState>, AppError> {
+            self.0.fans()
+        }
+        fn set_mode(&mut self, id: u32, mode: FanMode) -> Result<(), AppError> {
+            self.0.set_mode(id, mode)
+        }
+        fn set_speed(&mut self, id: u32, rpm: u32) -> Result<(), AppError> {
+            self.0.set_speed(id, rpm)
+        }
+        fn reset(&mut self) -> Result<(), AppError> {
+            self.0.reset()
+        }
+        fn release_idle(&mut self) -> Result<(), AppError> {
+            self.0.release_idle()
+        }
+        fn temperature(&mut self) -> Option<f64> {
+            Some(50.0)
+        }
+        fn serious_pressure(&self) -> bool {
+            false
+        }
+    }
+
+    // Single fan: enter manual (Ftst=1), then return to Auto with 1-read lag on F0Md.
+    let mut inner = fake_smc();
+    inner.values.remove("FS! ");
+    let mut c = Controller::new(
+        FixedTemp(SmcHardware::new(
+            LagAutoSmc {
+                inner,
+                pending_auto: BTreeMap::new(),
+            },
+            Family::Apple,
+            FakeDelay::default(),
+        )),
+        FanControlSupport::Unverified,
+        0,
+        123,
+    );
+    c.request(
+        Request::SetMode {
+            fan_id: None,
+            mode: FanMode::Manual,
+        },
+        10,
+        true,
+    )
+    .unwrap();
+    assert_eq!(c.hardware.0.smc.inner.values["Ftst"].number(), Some(1.0));
+    let reply = c
+        .request(
+            Request::SetMode {
+                fan_id: None,
+                mode: FanMode::Auto,
+            },
+            20,
+            true,
+        )
+        .unwrap();
+    assert!(reply.fans.iter().all(|f| f.mode == FanMode::Auto));
+    assert_eq!(c.hardware.0.smc.inner.values["Ftst"].number(), Some(0.0));
+
+    // Dual fan: returning fan 0 to Auto keeps Ftst=1 while fan 1 is manual; returning fan 1
+    // (with 1-read lag) releases Ftst to 0 once confirm_mode confirms both fans are Auto.
+    let mut inner = fake_smc();
+    inner.values.remove("FS! ");
+    for (key, n) in [
+        ("FNum", 2),
+        ("F1Ac", 2000),
+        ("F1Mn", 1200),
+        ("F1Mx", 6000),
+        ("F1Tg", 2000),
+        ("F1Md", 0),
+    ] {
+        inner.values.insert(
+            key.into(),
+            Value {
+                kind: *b"ui16",
+                bytes: (n as u16).to_be_bytes().to_vec(),
+            },
+        );
+    }
+    let mut c = Controller::new(
+        FixedTemp(SmcHardware::new(
+            LagAutoSmc {
+                inner,
+                pending_auto: BTreeMap::new(),
+            },
+            Family::Apple,
+            FakeDelay::default(),
+        )),
+        FanControlSupport::Unverified,
+        0,
+        123,
+    );
+    c.request(
+        Request::SetMode {
+            fan_id: None,
+            mode: FanMode::Manual,
+        },
+        10,
+        true,
+    )
+    .unwrap();
+    assert_eq!(c.hardware.0.smc.inner.values["Ftst"].number(), Some(1.0));
+    c.request(
+        Request::SetMode {
+            fan_id: Some(0),
+            mode: FanMode::Auto,
+        },
+        20,
+        true,
+    )
+    .unwrap();
+    assert_eq!(c.hardware.0.smc.inner.values["Ftst"].number(), Some(1.0));
+    let reply = c
+        .request(
+            Request::SetMode {
+                fan_id: Some(1),
+                mode: FanMode::Auto,
+            },
+            30,
+            true,
+        )
+        .unwrap();
+    assert!(reply.fans.iter().all(|f| f.mode == FanMode::Auto));
+    assert_eq!(c.hardware.0.smc.inner.values["Ftst"].number(), Some(0.0));
+}
+#[test]
+fn watchdog_retries_releasing_ftst_after_transient_read_or_write_failure() {
+    struct FlakyReleaseSmc {
+        inner: FakeSmc,
+        fail_mode_read_on_second_call: usize,
+        fail_ftst_zero_writes: usize,
+    }
+    impl Smc for FlakyReleaseSmc {
+        fn read(&mut self, key: &str) -> Option<Value> {
+            if key == "F0Md" && self.fail_mode_read_on_second_call > 0 {
+                self.fail_mode_read_on_second_call -= 1;
+                if self.fail_mode_read_on_second_call == 0 {
+                    return None;
+                }
+            }
+            self.inner.read(key)
+        }
+        fn write(&mut self, key: &str, bytes: &[u8]) -> Result<(), AppError> {
+            self.inner.writes.push((key.into(), bytes.to_vec()));
+            let unlocked = self.inner.read("Ftst").and_then(|v| v.number()) == Some(1.0);
+            if key.ends_with("Md") && !unlocked {
+                return Err(AppError::new("E_FAN_WRITE_FAILED", "fake_locked"));
+            }
+            if key == "Ftst" && bytes == 0u16.to_be_bytes() && self.fail_ftst_zero_writes > 0 {
+                self.fail_ftst_zero_writes -= 1;
+                return Err(AppError::new("E_FAN_WRITE_FAILED", "busy"));
+            }
+            self.inner.values.get_mut(key).unwrap().bytes = bytes.to_vec();
+            Ok(())
+        }
+    }
+    struct FixedTemp<H>(H);
+    impl<H: Hardware> Hardware for FixedTemp<H> {
+        fn fans(&mut self) -> Result<Vec<FanState>, AppError> {
+            self.0.fans()
+        }
+        fn set_mode(&mut self, id: u32, mode: FanMode) -> Result<(), AppError> {
+            self.0.set_mode(id, mode)
+        }
+        fn set_speed(&mut self, id: u32, rpm: u32) -> Result<(), AppError> {
+            self.0.set_speed(id, rpm)
+        }
+        fn reset(&mut self) -> Result<(), AppError> {
+            self.0.reset()
+        }
+        fn release_idle(&mut self) -> Result<(), AppError> {
+            self.0.release_idle()
+        }
+        fn temperature(&mut self) -> Option<f64> {
+            Some(50.0)
+        }
+        fn serious_pressure(&self) -> bool {
+            false
+        }
+    }
+
+    let make = || {
+        let mut inner = fake_smc();
+        inner.values.remove("FS! ");
+        let mut c = Controller::new(
+            FixedTemp(SmcHardware::new(
+                FlakyReleaseSmc {
+                    inner,
+                    fail_mode_read_on_second_call: 0,
+                    fail_ftst_zero_writes: 0,
+                },
+                Family::Apple,
+                FakeDelay::default(),
+            )),
+            FanControlSupport::Unverified,
+            0,
+            123,
+        );
+        c.request(
+            Request::SetMode {
+                fan_id: None,
+                mode: FanMode::Manual,
+            },
+            10,
+            true,
+        )
+        .unwrap();
+        // System reclaims F0Md=0 while Ftst stays 1.
+        c.hardware.0.smc.inner.values.get_mut("F0Md").unwrap().bytes = 0u16.to_be_bytes().to_vec();
+        c
+    };
+
+    // Case 1: second F0Md read (inside release_idle()) fails once; next watchdog tick retries and clears Ftst.
+    let mut c = make();
+    c.hardware.0.smc.fail_mode_read_on_second_call = 2;
+    c.watchdog(1000);
+    assert_eq!(c.hardware.0.smc.inner.values["Ftst"].number(), Some(1.0));
+    c.watchdog(2000);
+    assert_eq!(c.hardware.0.smc.inner.values["Ftst"].number(), Some(0.0));
+
+    // Case 2: entire first round of Ftst=0 retries (10 attempts) fails; next watchdog tick retries and clears Ftst.
+    let mut c = make();
+    c.hardware.0.smc.fail_ftst_zero_writes = 10;
+    c.watchdog(1000);
+    assert_eq!(c.hardware.0.smc.inner.values["Ftst"].number(), Some(1.0));
+    c.watchdog(2000);
+    assert_eq!(c.hardware.0.smc.inner.values["Ftst"].number(), Some(0.0));
+}
+#[test]
+fn sleep_silently_ignored_reset_keeps_retrying_until_fans_return_to_auto() {
+    struct SilentSleepHw {
+        fans: Vec<FanState>,
+        silent_resets: usize,
+    }
+    impl Hardware for SilentSleepHw {
+        fn fans(&mut self) -> Result<Vec<FanState>, AppError> {
+            Ok(self.fans.clone())
+        }
+        fn set_mode(&mut self, id: u32, mode: FanMode) -> Result<(), AppError> {
+            self.fans[id as usize].mode = mode;
+            Ok(())
+        }
+        fn set_speed(&mut self, id: u32, rpm: u32) -> Result<(), AppError> {
+            self.fans[id as usize].target_rpm = Some(rpm);
+            Ok(())
+        }
+        fn reset(&mut self) -> Result<(), AppError> {
+            if self.silent_resets > 0 {
+                // Firmware accepts reset with Ok(()) while leaving the fan Manual.
+                self.silent_resets -= 1;
+                return Ok(());
+            }
+            for f in &mut self.fans {
+                f.mode = FanMode::Auto;
+            }
+            Ok(())
+        }
+        fn temperature(&mut self) -> Option<f64> {
+            Some(50.0)
+        }
+        fn serious_pressure(&self) -> bool {
+            false
+        }
+    }
+    struct SleepTransport {
+        control: Controller<SilentSleepHw>,
+        now: u64,
+    }
+    impl Transport for SleepTransport {
+        fn state(&self) -> FanHelperState {
+            FanHelperState::Enabled
+        }
+        fn install(&mut self) -> Result<(), AppError> {
+            Ok(())
+        }
+        fn uninstall(&mut self) -> Result<(), AppError> {
+            Ok(())
+        }
+        fn exchange(&mut self, request: Request) -> Result<Reply, AppError> {
+            self.control.request(request, self.now, true)
+        }
+    }
+
+    // Path A: App sleep() + wake() followed by 30s of normal heartbeats and watchdogs.
+    let mut client = Client::new(
+        SleepTransport {
+            control: Controller::new(
+                SilentSleepHw {
+                    fans: vec![fan(0)],
+                    silent_resets: 0,
+                },
+                FanControlSupport::Unverified,
+                0,
+                123,
+            ),
+            now: 0,
+        },
+        FanControlSupport::Unverified,
+        Arc::new(|_| {}),
+    );
+    client.mode(None, FanMode::Manual).unwrap();
+    client.transport.control.hardware.silent_resets = 3;
+    client.sleep();
+    client.wake();
+    for sec in 1..=30u64 {
+        client.transport.now = sec * 1000;
+        client.transport.control.watchdog(client.transport.now);
+        if sec.is_multiple_of(5) {
+            client.heartbeat();
+        }
+    }
+    assert_eq!(
+        client.transport.control.hardware.fans[0].mode,
+        FanMode::Auto
+    );
+
+    // Path B: Kernel sleep callback calling Controller::recover(Sleep) directly.
+    let mut c = Controller::new(
+        SilentSleepHw {
+            fans: vec![fan(0)],
+            silent_resets: 0,
+        },
+        FanControlSupport::Unverified,
+        0,
+        456,
+    );
+    c.request(
+        Request::SetMode {
+            fan_id: None,
+            mode: FanMode::Manual,
+        },
+        10,
+        true,
+    )
+    .unwrap();
+    c.hardware.silent_resets = 3;
+    c.recover(FanReason::Sleep);
+    for sec in 1..=10u64 {
+        c.watchdog(sec * 1000);
+    }
+    assert_eq!(c.hardware.fans[0].mode, FanMode::Auto);
+}
+#[test]
+fn intel_silently_ignored_mask_does_not_reenable_reclaimed_fan_when_adjusting_other_fan() {
+    struct SilentMaskSmc {
+        inner: FakeSmc,
+        ignore_next_mask_writes: usize,
+    }
+    impl Smc for SilentMaskSmc {
+        fn read(&mut self, key: &str) -> Option<Value> {
+            self.inner.read(key)
+        }
+        fn write(&mut self, key: &str, bytes: &[u8]) -> Result<(), AppError> {
+            self.inner.writes.push((key.into(), bytes.to_vec()));
+            if key == "FS! " && self.ignore_next_mask_writes > 0 {
+                self.ignore_next_mask_writes -= 1;
+                return Ok(());
+            }
+            self.inner.values.get_mut(key).unwrap().bytes = bytes.to_vec();
+            Ok(())
+        }
+    }
+
+    let make = || {
+        let mut inner = fake_smc();
+        inner.values.remove("Ftst");
+        for (key, n) in [
+            ("FNum", 2),
+            ("F1Ac", 2000),
+            ("F1Mn", 1200),
+            ("F1Mx", 6000),
+            ("F1Tg", 2000),
+            ("F1Md", 0),
+        ] {
+            inner.values.insert(
+                key.into(),
+                Value {
+                    kind: *b"ui16",
+                    bytes: (n as u16).to_be_bytes().to_vec(),
+                },
+            );
+        }
+        SmcHardware::new(
+            SilentMaskSmc {
+                inner,
+                ignore_next_mask_writes: 1,
+            },
+            Family::Intel,
+            FakeDelay::default(),
+        )
+    };
+
+    // Case 1: system reclaims fan 0 (F0Md=0), observed via fans(), then user adjusts only fan 1.
+    let mut h = make();
+    h.set_mode(0, FanMode::Manual).unwrap();
+    assert_eq!(h.smc.inner.values["F0Md"].number(), Some(1.0));
+    assert_eq!(h.smc.inner.values["FS! "].number(), Some(0.0));
+    h.smc.inner.values.get_mut("F0Md").unwrap().bytes = 0u16.to_be_bytes().to_vec();
+    assert_eq!(h.fans().unwrap()[0].mode, FanMode::Auto);
+    h.set_mode(1, FanMode::Manual).unwrap();
+    assert_eq!(h.smc.inner.values["FS! "].number(), Some(2.0));
+    let fans = h.fans().unwrap();
+    assert_eq!(fans[0].mode, FanMode::Auto);
+    assert_eq!(fans[1].mode, FanMode::Manual);
+
+    // Case 2: system reclaims fan 0 (F0Md=0) and user immediately adjusts fan 1 without an intermediate fans() call.
+    let mut h = make();
+    h.set_mode(0, FanMode::Manual).unwrap();
+    h.smc.inner.values.get_mut("F0Md").unwrap().bytes = 0u16.to_be_bytes().to_vec();
+    h.set_mode(1, FanMode::Manual).unwrap();
+    assert_eq!(h.smc.inner.values["FS! "].number(), Some(2.0));
+    let fans = h.fans().unwrap();
+    assert_eq!(fans[0].mode, FanMode::Auto);
+    assert_eq!(fans[1].mode, FanMode::Manual);
+}
+#[test]
+fn apple_silently_ignored_ftst_release_keeps_retrying_until_ftst_is_zero() {
+    struct SilentFtstSmc {
+        inner: FakeSmc,
+        silent_ftst_releases: usize,
+    }
+    impl Smc for SilentFtstSmc {
+        fn read(&mut self, key: &str) -> Option<Value> {
+            self.inner.read(key)
+        }
+        fn write(&mut self, key: &str, bytes: &[u8]) -> Result<(), AppError> {
+            self.inner.writes.push((key.into(), bytes.to_vec()));
+            let unlocked = self.inner.read("Ftst").and_then(|v| v.number()) == Some(1.0);
+            if key.ends_with("Md") && !unlocked {
+                return Err(AppError::new("E_FAN_WRITE_FAILED", "fake_locked"));
+            }
+            if key == "Ftst" && bytes == 0u16.to_be_bytes() && self.silent_ftst_releases > 0 {
+                // Firmware accepts Ftst=0 with Ok(()) while leaving Ftst=1.
+                self.silent_ftst_releases -= 1;
+                return Ok(());
+            }
+            self.inner.values.get_mut(key).unwrap().bytes = bytes.to_vec();
+            Ok(())
+        }
+    }
+    struct FixedTemp<H>(H);
+    impl<H: Hardware> Hardware for FixedTemp<H> {
+        fn fans(&mut self) -> Result<Vec<FanState>, AppError> {
+            self.0.fans()
+        }
+        fn set_mode(&mut self, id: u32, mode: FanMode) -> Result<(), AppError> {
+            self.0.set_mode(id, mode)
+        }
+        fn set_speed(&mut self, id: u32, rpm: u32) -> Result<(), AppError> {
+            self.0.set_speed(id, rpm)
+        }
+        fn reset(&mut self) -> Result<(), AppError> {
+            self.0.reset()
+        }
+        fn release_idle(&mut self) -> Result<(), AppError> {
+            self.0.release_idle()
+        }
+        fn temperature(&mut self) -> Option<f64> {
+            Some(50.0)
+        }
+        fn serious_pressure(&self) -> bool {
+            false
+        }
+    }
+
+    let mut inner = fake_smc();
+    inner.values.remove("FS! ");
+    let mut c = Controller::new(
+        FixedTemp(SmcHardware::new(
+            SilentFtstSmc {
+                inner,
+                silent_ftst_releases: 0,
+            },
+            Family::Apple,
+            FakeDelay::default(),
+        )),
+        FanControlSupport::Unverified,
+        0,
+        123,
+    );
+    c.request(
+        Request::SetMode {
+            fan_id: None,
+            mode: FanMode::Manual,
+        },
+        10,
+        true,
+    )
+    .unwrap();
+    assert_eq!(c.hardware.0.smc.inner.values["Ftst"].number(), Some(1.0));
+
+    // System reclaims F0Md=0 while Ftst remains 1; firmware silently ignores the first 3 Ftst=0 writes.
+    c.hardware.0.smc.inner.values.get_mut("F0Md").unwrap().bytes = 0u16.to_be_bytes().to_vec();
+    c.hardware.0.smc.silent_ftst_releases = 3;
+    for sec in 1..=30u64 {
+        c.watchdog(sec * 1000);
+    }
+    assert_eq!(c.hardware.0.smc.inner.values["Ftst"].number(), Some(0.0));
+}
+#[test]
+fn apple_silently_ignored_mode_reset_keeps_ftst_unlocked_and_recovers_even_if_relocked() {
+    struct SilentModeAutoSmc {
+        inner: FakeSmc,
+        silent_mode_zeros: usize,
+    }
+    impl Smc for SilentModeAutoSmc {
+        fn read(&mut self, key: &str) -> Option<Value> {
+            self.inner.read(key)
+        }
+        fn write(&mut self, key: &str, bytes: &[u8]) -> Result<(), AppError> {
+            self.inner.writes.push((key.into(), bytes.to_vec()));
+            let unlocked = self.inner.read("Ftst").and_then(|v| v.number()) == Some(1.0);
+            if key.ends_with("Md") && !unlocked {
+                return Err(AppError::new("E_FAN_WRITE_FAILED", "fake_locked"));
+            }
+            if key == "F0Md" && bytes == 0u16.to_be_bytes() && self.silent_mode_zeros > 0 {
+                // Firmware accepts F0Md=0 with Ok(()) while leaving F0Md=1.
+                self.silent_mode_zeros -= 1;
+                return Ok(());
+            }
+            self.inner.values.get_mut(key).unwrap().bytes = bytes.to_vec();
+            Ok(())
+        }
+    }
+    struct FixedTemp<H>(H);
+    impl<H: Hardware> Hardware for FixedTemp<H> {
+        fn fans(&mut self) -> Result<Vec<FanState>, AppError> {
+            self.0.fans()
+        }
+        fn set_mode(&mut self, id: u32, mode: FanMode) -> Result<(), AppError> {
+            self.0.set_mode(id, mode)
+        }
+        fn set_speed(&mut self, id: u32, rpm: u32) -> Result<(), AppError> {
+            self.0.set_speed(id, rpm)
+        }
+        fn reset(&mut self) -> Result<(), AppError> {
+            self.0.reset()
+        }
+        fn release_idle(&mut self) -> Result<(), AppError> {
+            self.0.release_idle()
+        }
+        fn temperature(&mut self) -> Option<f64> {
+            Some(50.0)
+        }
+        fn serious_pressure(&self) -> bool {
+            false
+        }
+    }
+
+    // Part A: manual fan with Ftst=1; sleep reset has F0Md=0 silently ignored once.
+    // Must neither zero F0Tg nor re-lock Ftst=0 while F0Md is still 1, then recover on next watchdog.
+    let mut inner = fake_smc();
+    inner.values.remove("FS! ");
+    let mut c = Controller::new(
+        FixedTemp(SmcHardware::new(
+            SilentModeAutoSmc {
+                inner,
+                silent_mode_zeros: 0,
+            },
+            Family::Apple,
+            FakeDelay::default(),
+        )),
+        FanControlSupport::Unverified,
+        0,
+        123,
+    );
+    c.request(speed(3000), 10, true).unwrap();
+    c.hardware.0.smc.silent_mode_zeros = 1;
+    c.recover(FanReason::Sleep);
+    assert_eq!(c.hardware.0.smc.inner.values["F0Md"].number(), Some(1.0));
+    assert_eq!(c.hardware.0.smc.inner.values["Ftst"].number(), Some(1.0));
+    assert_eq!(c.hardware.0.smc.inner.values["F0Tg"].number(), Some(3000.0));
+    for sec in 1..=30u64 {
+        c.watchdog(sec * 1000);
+    }
+    assert_eq!(c.hardware.0.smc.inner.values["F0Md"].number(), Some(0.0));
+    assert_eq!(c.hardware.0.smc.inner.values["Ftst"].number(), Some(0.0));
+    assert_eq!(c.hardware.0.smc.inner.values["F0Tg"].number(), Some(0.0));
+
+    // Part B: fan is already stuck manual (F0Md=1) while Ftst=0 locks F0Md; reset() must unlock
+    // Ftst first, clear F0Md=0 and F0Tg=0, then release Ftst=0.
+    let mut inner = fake_smc();
+    inner.values.remove("FS! ");
+    inner.values.get_mut("F0Md").unwrap().bytes = 1u16.to_be_bytes().to_vec();
+    inner.values.get_mut("Ftst").unwrap().bytes = 0u16.to_be_bytes().to_vec();
+    let mut h = SmcHardware::new(
+        SilentModeAutoSmc {
+            inner,
+            silent_mode_zeros: 0,
+        },
+        Family::Apple,
+        FakeDelay::default(),
+    );
+    h.reset().unwrap();
+    assert_eq!(h.smc.inner.values["F0Md"].number(), Some(0.0));
+    assert_eq!(h.smc.inner.values["Ftst"].number(), Some(0.0));
+    assert_eq!(h.smc.inner.values["F0Tg"].number(), Some(0.0));
+
+    // Part C: firmware silently ignores F0Md=0 (returns Ok while leaving F0Md=1) whenever Ftst=0;
+    // reset() must still unlock Ftst=1, clear F0Md=0 and F0Tg=0, then release Ftst=0.
+    struct SilentLockResetSmc {
+        inner: FakeSmc,
+    }
+    impl Smc for SilentLockResetSmc {
+        fn read(&mut self, key: &str) -> Option<Value> {
+            self.inner.read(key)
+        }
+        fn write(&mut self, key: &str, bytes: &[u8]) -> Result<(), AppError> {
+            self.inner.writes.push((key.into(), bytes.to_vec()));
+            let unlocked = self.inner.read("Ftst").and_then(|v| v.number()) == Some(1.0);
+            if key == "F0Md" && !unlocked {
+                // Silently ignore F0Md writes while Ftst is 0.
+                return Ok(());
+            }
+            self.inner.values.get_mut(key).unwrap().bytes = bytes.to_vec();
+            Ok(())
+        }
+    }
+    let mut inner = fake_smc();
+    inner.values.remove("FS! ");
+    inner.values.get_mut("F0Md").unwrap().bytes = 1u16.to_be_bytes().to_vec();
+    inner.values.get_mut("Ftst").unwrap().bytes = 0u16.to_be_bytes().to_vec();
+    let mut h = SmcHardware::new(
+        SilentLockResetSmc { inner },
+        Family::Apple,
+        FakeDelay::default(),
+    );
+    h.reset().unwrap();
+    assert_eq!(h.smc.inner.values["F0Md"].number(), Some(0.0));
+    assert_eq!(h.smc.inner.values["Ftst"].number(), Some(0.0));
+    assert_eq!(h.smc.inner.values["F0Tg"].number(), Some(0.0));
+    assert!(h.delay.waits.contains(&3000));
+}
+#[test]
+fn overheat_protection_still_boosts_manual_fan_while_restore_pending() {
+    let mut c = control();
+    c.request(speed(2000), 0, true).unwrap();
+    c.hardware.fail_reset = true;
+    c.recover(FanReason::Sleep);
+    assert_eq!(c.hardware.fans[0].mode, FanMode::Manual);
+    assert_eq!(c.hardware.fans[0].target_rpm, Some(2000));
+
+    // Sustained 98°C heat while restore_pending keeps retrying reset() must still raise fans to max_rpm.
+    c.hardware.temperature = Some(98.0);
+    for sec in 1..=30u64 {
+        c.watchdog(sec * 1000);
+    }
+    assert_eq!(c.hardware.fans[0].target_rpm, Some(6000));
+    assert_eq!(c.hardware.fans[1].target_rpm, Some(6000));
+    let reply = status(&mut c, 31000);
+    assert!(
+        reply
+            .changes
+            .iter()
+            .any(|e| e.reason == FanReason::Overheat)
+    );
+
+    // Part B: 5-second client heartbeats re-sending Reset during PendingConfirm must NOT wipe
+    // hot_since before the 10-second overheat threshold is reached.
+    let mut client = client(FanHelperState::Enabled);
+    client.speed(None, 2000).unwrap();
+    client.transport.control.hardware.fail_reset = true;
+    client.sleep();
+    client.transport.control.hardware.temperature = Some(98.0);
+    for sec in 1..=30u64 {
+        client.transport.now = sec * 1000;
+        client.transport.control.watchdog(client.transport.now);
+        if sec.is_multiple_of(5) {
+            client.heartbeat();
+        }
+    }
+    assert_eq!(
+        client.transport.control.hardware.fans[0].target_rpm,
+        Some(6000)
+    );
+    assert_eq!(
+        client.transport.control.hardware.fans[1].target_rpm,
+        Some(6000)
+    );
+
+    // Part C: dual-fan with fan 0 failing speed writes must still boost fan 1 to full speed.
+    struct OneFanBrokenHw {
+        fans: Vec<FanState>,
+        fail_reset: bool,
+        fail_fan0_speed: bool,
+        temperature: Option<f64>,
+    }
+    impl Hardware for OneFanBrokenHw {
+        fn fans(&mut self) -> Result<Vec<FanState>, AppError> {
+            Ok(self.fans.clone())
+        }
+        fn set_mode(&mut self, id: u32, mode: FanMode) -> Result<(), AppError> {
+            self.fans[id as usize].mode = mode;
+            Ok(())
+        }
+        fn set_speed(&mut self, id: u32, rpm: u32) -> Result<(), AppError> {
+            if id == 0 && self.fail_fan0_speed {
+                return Err(AppError::new("E_FAN_WRITE_FAILED", "fan0_broken"));
+            }
+            self.fans[id as usize].target_rpm = Some(rpm);
+            Ok(())
+        }
+        fn reset(&mut self) -> Result<(), AppError> {
+            if self.fail_reset {
+                return Err(AppError::new("E_FAN_WRITE_FAILED", "reset_broken"));
+            }
+            for f in &mut self.fans {
+                f.mode = FanMode::Auto;
+            }
+            Ok(())
+        }
+        fn temperature(&mut self) -> Option<f64> {
+            self.temperature
+        }
+        fn serious_pressure(&self) -> bool {
+            false
+        }
+    }
+    let mut c = Controller::new(
+        OneFanBrokenHw {
+            fans: vec![fan(0), fan(1)],
+            fail_reset: false,
+            fail_fan0_speed: false,
+            temperature: Some(50.0),
+        },
+        FanControlSupport::Unverified,
+        0,
+        123,
+    );
+    c.request(speed(2000), 0, true).unwrap();
+    c.hardware.fail_reset = true;
+    c.hardware.fail_fan0_speed = true;
+    c.recover(FanReason::Sleep);
+    c.hardware.temperature = Some(98.0);
+    for sec in 1..=30u64 {
+        c.watchdog(sec * 1000);
+    }
+    assert_eq!(c.hardware.fans[0].target_rpm, Some(2000));
+    assert_eq!(c.hardware.fans[1].target_rpm, Some(6000));
+    // Partial boost (fan 0 still at 2000 RPM) must NOT emit Overheat ("all fans full speed").
+    let reply = c
+        .request(
+            Request::Status {
+                after: 0,
+                epoch: None,
+            },
+            31000,
+            true,
+        )
+        .unwrap();
+    assert!(
+        !reply
+            .changes
+            .iter()
+            .any(|e| e.reason == FanReason::Overheat)
+    );
+    assert!(
+        reply
+            .changes
+            .iter()
+            .any(|e| e.reason == FanReason::WriteFailed)
+    );
+    // Once fan 0 also succeeds and reaches full speed, Overheat is recorded.
+    c.hardware.fail_fan0_speed = false;
+    c.watchdog(32000);
+    assert_eq!(c.hardware.fans[0].target_rpm, Some(6000));
+    let reply = c
+        .request(
+            Request::Status {
+                after: reply.sequence,
+                epoch: None,
+            },
+            33000,
+            true,
+        )
+        .unwrap();
+    assert!(
+        reply
+            .changes
+            .iter()
+            .any(|e| e.reason == FanReason::Overheat)
+    );
+}
+#[test]
+fn lagging_manual_mode_plus_ignored_auto_write_never_leaves_zero_rpm_manual_fan() {
+    struct LagAndIgnoreSmc {
+        inner: FakeSmc,
+        lag_manual_reads: Option<usize>,
+        fail_speed_write: bool,
+        silent_auto_writes: usize,
+        saw_zero_target_while_manual: bool,
+    }
+    impl Smc for LagAndIgnoreSmc {
+        fn read(&mut self, key: &str) -> Option<Value> {
+            if key == "F0Md"
+                && let Some(left) = self.lag_manual_reads
+            {
+                if left == 0 {
+                    self.lag_manual_reads = None;
+                    self.inner.values.get_mut("F0Md").unwrap().bytes = 1u16.to_be_bytes().to_vec();
+                } else {
+                    self.lag_manual_reads = Some(left - 1);
+                }
+            }
+            let val = self.inner.read(key);
+            if self.inner.values["F0Md"].number() == Some(1.0)
+                && self.inner.values["F0Tg"].number() == Some(0.0)
+            {
+                self.saw_zero_target_while_manual = true;
+            }
+            val
+        }
+        fn write(&mut self, key: &str, bytes: &[u8]) -> Result<(), AppError> {
+            self.inner.writes.push((key.into(), bytes.to_vec()));
+            let unlocked = !self.inner.needs_ftst
+                || self.inner.read("Ftst").and_then(|v| v.number()) == Some(1.0);
+            if key == "F0Md" && !unlocked {
+                return Err(AppError::new("E_FAN_WRITE_FAILED", "fake_locked"));
+            }
+            if key == "F0Tg" && self.fail_speed_write {
+                return Err(AppError::new("E_FAN_WRITE_FAILED", "speed_failed"));
+            }
+            if key == "F0Md" && bytes == 1u16.to_be_bytes() {
+                // Succeeds, but next 8 reads of F0Md still show 0 (auto).
+                self.lag_manual_reads = Some(8);
+                return Ok(());
+            }
+            if key == "F0Md" && bytes == 0u16.to_be_bytes() {
+                if self.silent_auto_writes > 0 {
+                    self.silent_auto_writes -= 1;
+                    return Ok(());
+                }
+                self.lag_manual_reads = None;
+            }
+            self.inner.values.get_mut(key).unwrap().bytes = bytes.to_vec();
+            Ok(())
+        }
+    }
+    struct FixedTemp<H>(H);
+    impl<H: Hardware> Hardware for FixedTemp<H> {
+        fn fans(&mut self) -> Result<Vec<FanState>, AppError> {
+            self.0.fans()
+        }
+        fn set_mode(&mut self, id: u32, mode: FanMode) -> Result<(), AppError> {
+            self.0.set_mode(id, mode)
+        }
+        fn set_speed(&mut self, id: u32, rpm: u32) -> Result<(), AppError> {
+            self.0.set_speed(id, rpm)
+        }
+        fn reset(&mut self) -> Result<(), AppError> {
+            self.0.reset()
+        }
+        fn release_idle(&mut self) -> Result<(), AppError> {
+            self.0.release_idle()
+        }
+        fn temperature(&mut self) -> Option<f64> {
+            Some(50.0)
+        }
+        fn serious_pressure(&self) -> bool {
+            false
+        }
+    }
+    struct SimTransport {
+        control: Controller<FixedTemp<SmcHardware<LagAndIgnoreSmc, FakeDelay>>>,
+        now: u64,
+    }
+    impl Transport for SimTransport {
+        fn state(&self) -> FanHelperState {
+            FanHelperState::Enabled
+        }
+        fn install(&mut self) -> Result<(), AppError> {
+            Ok(())
+        }
+        fn uninstall(&mut self) -> Result<(), AppError> {
+            Ok(())
+        }
+        fn exchange(&mut self, request: Request) -> Result<Reply, AppError> {
+            self.control.request(request, self.now, true)
+        }
+    }
+
+    for needs_ftst in [false, true] {
+        let mut inner = fake_smc();
+        inner.values.remove("FS! ");
+        inner.needs_ftst = needs_ftst;
+        if !needs_ftst {
+            inner.values.remove("Ftst");
+        }
+        let hw = SmcHardware::new(
+            LagAndIgnoreSmc {
+                inner,
+                lag_manual_reads: None,
+                fail_speed_write: true,
+                silent_auto_writes: 1,
+                saw_zero_target_while_manual: false,
+            },
+            Family::Apple,
+            FakeDelay::default(),
+        );
+        let mut client = Client::new(
+            SimTransport {
+                control: Controller::new(FixedTemp(hw), FanControlSupport::Unverified, 0, 123),
+                now: 0,
+            },
+            FanControlSupport::Unverified,
+            Arc::new(|_| {}),
+        );
+        client.status().unwrap();
+        assert_eq!(
+            client.speed(None, 3000).unwrap_err().code,
+            "E_FAN_WRITE_FAILED"
+        );
+        // Never zero F0Tg on a stale auto readback after rolling back an unconfirmed manual write.
+        assert_ne!(
+            client.transport.control.hardware.0.smc.inner.values["F0Tg"].number(),
+            Some(0.0)
+        );
+
+        // Simulate 30 seconds of 1s watchdogs + 5s heartbeats.
+        for sec in 1..=30u64 {
+            client.transport.now = sec * 1000;
+            client.transport.control.watchdog(client.transport.now);
+            if sec.is_multiple_of(5) {
+                client.heartbeat();
+            }
+        }
+        let smc = &client.transport.control.hardware.0.smc;
+        assert!(
+            !smc.saw_zero_target_while_manual,
+            "must never hold target_rpm=0 while manual (needs_ftst={needs_ftst})"
+        );
+        assert_eq!(
+            smc.inner.values["F0Md"].number(),
+            Some(0.0),
+            "fan must return to auto (needs_ftst={needs_ftst})"
+        );
+        if needs_ftst {
+            assert_eq!(smc.inner.values["Ftst"].number(), Some(0.0));
+        }
+    }
+}
+#[test]
+fn persistently_unreadable_mode_key_does_not_repeatedly_unlock_ftst() {
+    struct UnreadableModeSmc {
+        inner: FakeSmc,
+        hide_mode_read: bool,
+        fail_mode_write: bool,
+    }
+    impl Smc for UnreadableModeSmc {
+        fn read(&mut self, key: &str) -> Option<Value> {
+            if key == "F0Md" && self.hide_mode_read {
+                return None;
+            }
+            self.inner.read(key)
+        }
+        fn write(&mut self, key: &str, bytes: &[u8]) -> Result<(), AppError> {
+            self.inner.writes.push((key.into(), bytes.to_vec()));
+            if key == "F0Md" && self.fail_mode_write {
+                return Err(AppError::new("E_FAN_WRITE_FAILED", "unreadable"));
+            }
+            self.inner.values.get_mut(key).unwrap().bytes = bytes.to_vec();
+            Ok(())
+        }
+    }
+
+    for fail_mode_write in [false, true] {
+        let mut inner = fake_smc();
+        inner.values.remove("FS! ");
+        let mut h = SmcHardware::new(
+            UnreadableModeSmc {
+                inner,
+                hide_mode_read: false,
+                fail_mode_write,
+            },
+            Family::Apple,
+            FakeDelay::default(),
+        );
+        // Prime mode_keys/templates while readable (fan is already auto, Ftst=0).
+        h.reset().unwrap();
+        h.smc.hide_mode_read = true;
+        h.smc.inner.writes.clear();
+        h.delay.waits.clear();
+
+        // 6 recovery attempts with persistently unreadable F0Md must trigger 0 Ftst unlocks
+        // and 0 three-second settle waits.
+        for _ in 0..6 {
+            assert!(h.reset().is_err());
+        }
+        let ftst_unlocks = h
+            .smc
+            .inner
+            .writes
+            .iter()
+            .filter(|(k, b)| k == "Ftst" && b == &1u16.to_be_bytes())
+            .count();
+        assert_eq!(ftst_unlocks, 0, "fail_mode_write={fail_mode_write}");
+        assert!(
+            !h.delay.waits.contains(&3000),
+            "fail_mode_write={fail_mode_write}"
+        );
+        assert_eq!(h.smc.inner.values["Ftst"].number(), Some(0.0));
+    }
+}
+#[test]
+fn operating_other_fan_does_not_cancel_pending_rollback_guard() {
+    struct DualFanLagSmc {
+        inner: FakeSmc,
+        lag_fan0_manual_reads: Option<usize>,
+        enable_fan0_fault: bool,
+        silent_fan0_auto_writes: usize,
+    }
+    impl Smc for DualFanLagSmc {
+        fn read(&mut self, key: &str) -> Option<Value> {
+            if key == "F0Md"
+                && let Some(left) = self.lag_fan0_manual_reads
+            {
+                if left == 0 {
+                    self.lag_fan0_manual_reads = None;
+                    self.inner.values.get_mut("F0Md").unwrap().bytes = 1u16.to_be_bytes().to_vec();
+                } else {
+                    self.lag_fan0_manual_reads = Some(left - 1);
+                }
+            }
+            self.inner.read(key)
+        }
+        fn write(&mut self, key: &str, bytes: &[u8]) -> Result<(), AppError> {
+            self.inner.writes.push((key.into(), bytes.to_vec()));
+            if self.enable_fan0_fault {
+                if key == "F0Tg" && bytes != 0u16.to_be_bytes() {
+                    return Err(AppError::new("E_FAN_WRITE_FAILED", "fan0_speed_failed"));
+                }
+                if key == "F0Md" && bytes == 1u16.to_be_bytes() {
+                    self.lag_fan0_manual_reads = Some(8);
+                    return Ok(());
+                }
+                if key == "F0Md" && bytes == 0u16.to_be_bytes() {
+                    if self.silent_fan0_auto_writes > 0 {
+                        self.silent_fan0_auto_writes -= 1;
+                        return Ok(());
+                    }
+                    self.lag_fan0_manual_reads = None;
+                }
+            }
+            self.inner.values.get_mut(key).unwrap().bytes = bytes.to_vec();
+            Ok(())
+        }
+    }
+    struct FixedTemp<H>(H);
+    impl<H: Hardware> Hardware for FixedTemp<H> {
+        fn fans(&mut self) -> Result<Vec<FanState>, AppError> {
+            self.0.fans()
+        }
+        fn set_mode(&mut self, id: u32, mode: FanMode) -> Result<(), AppError> {
+            self.0.set_mode(id, mode)
+        }
+        fn set_speed(&mut self, id: u32, rpm: u32) -> Result<(), AppError> {
+            self.0.set_speed(id, rpm)
+        }
+        fn reset(&mut self) -> Result<(), AppError> {
+            self.0.reset()
+        }
+        fn release_idle(&mut self) -> Result<(), AppError> {
+            self.0.release_idle()
+        }
+        fn temperature(&mut self) -> Option<f64> {
+            Some(50.0)
+        }
+        fn serious_pressure(&self) -> bool {
+            false
+        }
+    }
+    struct SimTransport {
+        control: Controller<FixedTemp<SmcHardware<DualFanLagSmc, FakeDelay>>>,
+        now: u64,
+    }
+    impl Transport for SimTransport {
+        fn state(&self) -> FanHelperState {
+            FanHelperState::Enabled
+        }
+        fn install(&mut self) -> Result<(), AppError> {
+            Ok(())
+        }
+        fn uninstall(&mut self) -> Result<(), AppError> {
+            Ok(())
+        }
+        fn exchange(&mut self, request: Request) -> Result<Reply, AppError> {
+            self.control.request(request, self.now, true)
+        }
+    }
+
+    for use_set_mode_for_fan1 in [false, true] {
+        let mut inner = fake_smc();
+        inner.values.remove("FS! ");
+        for (key, n) in [
+            ("FNum", 2),
+            ("F1Ac", 2000),
+            ("F1Mn", 1200),
+            ("F1Mx", 6000),
+            ("F1Tg", 2000),
+            ("F1Md", 0),
+        ] {
+            inner.values.insert(
+                key.into(),
+                Value {
+                    kind: *b"ui16",
+                    bytes: (n as u16).to_be_bytes().to_vec(),
+                },
+            );
+        }
+        let hw = SmcHardware::new(
+            DualFanLagSmc {
+                inner,
+                lag_fan0_manual_reads: None,
+                enable_fan0_fault: false,
+                silent_fan0_auto_writes: 1,
+            },
+            Family::Apple,
+            FakeDelay::default(),
+        );
+        let mut client = Client::new(
+            SimTransport {
+                control: Controller::new(FixedTemp(hw), FanControlSupport::Unverified, 0, 123),
+                now: 0,
+            },
+            FanControlSupport::Unverified,
+            Arc::new(|_| {}),
+        );
+
+        // 1. Fan 0 enters manual then returns to auto (so F0Tg is cleared to 0).
+        client.mode(Some(0), FanMode::Manual).unwrap();
+        client.mode(Some(0), FanMode::Auto).unwrap();
+        assert_eq!(
+            client.transport.control.hardware.0.smc.inner.values["F0Tg"].number(),
+            Some(0.0)
+        );
+
+        // 2. Fan 0 speed write fails with lagging F0Md=1 and ignored first F0Md=0.
+        client.transport.control.hardware.0.smc.enable_fan0_fault = true;
+        assert_eq!(
+            client.speed(Some(0), 3000).unwrap_err().code,
+            "E_FAN_WRITE_FAILED"
+        );
+
+        // 3. Before fan 0's delayed manual readback appears, user successfully adjusts fan 1.
+        if use_set_mode_for_fan1 {
+            client.mode(Some(1), FanMode::Manual).unwrap();
+        } else {
+            client.speed(Some(1), 4000).unwrap();
+        }
+
+        // 4. Run 30s of 1s watchdog + 5s heartbeats.
+        for sec in 1..=30u64 {
+            client.transport.now = sec * 1000;
+            client.transport.control.watchdog(client.transport.now);
+            if sec.is_multiple_of(5) {
+                client.heartbeat();
+            }
+        }
+        let fans = client.transport.control.hardware.fans().unwrap();
+        assert_eq!(
+            fans[0].mode,
+            FanMode::Auto,
+            "fan 0 must recover to Auto (use_set_mode_for_fan1={use_set_mode_for_fan1})"
+        );
+        assert_eq!(
+            fans[1].mode,
+            FanMode::Manual,
+            "fan 1 must remain Manual (use_set_mode_for_fan1={use_set_mode_for_fan1})"
+        );
+        if !use_set_mode_for_fan1 {
+            assert_eq!(fans[1].target_rpm, Some(4000));
+        }
+    }
+}
+#[test]
+fn rollback_guard_window_has_fixed_deadline_and_does_not_renew_indefinitely() {
+    let mut client = client(FanHelperState::Enabled);
+    client.mode(None, FanMode::Manual).unwrap();
+    client.mode(None, FanMode::Auto).unwrap();
+
+    // Simulate a third-party fan tool re-applying Manual every 20 seconds for 180 seconds
+    // while OpenNavo runs normal 1s watchdogs and 5s heartbeats.
+    for sec in 1..=180u64 {
+        let now = sec * 1000;
+        client.transport.now = now;
+        if sec.is_multiple_of(20) {
+            for f in &mut client.transport.control.hardware.fans {
+                f.mode = FanMode::Manual;
+                f.target_rpm = Some(3500);
+            }
+        }
+        client.transport.control.watchdog(now);
+        if sec.is_multiple_of(5) {
+            client.heartbeat();
+        }
+        // Inside the original 60s guard window, unexpected Manual is still caught and reset.
+        if sec == 25 || sec == 45 {
+            assert!(
+                client
+                    .transport
+                    .control
+                    .hardware
+                    .fans
+                    .iter()
+                    .all(|f| f.mode == FanMode::Auto),
+                "expected Auto inside guard window at sec={sec}"
+            );
+        }
+    }
+    // Past the fixed 60s deadline, the guard must have expired instead of renewing forever.
+    assert!(
+        client
+            .transport
+            .control
+            .hardware
+            .fans
+            .iter()
+            .all(|f| f.mode == FanMode::Manual && f.target_rpm == Some(3500))
+    );
+}
+#[test]
+fn guarded_fan_reclaimed_by_system_clears_failed_and_expires_on_deadline() {
+    let mut c = control();
+    c.request(
+        Request::SetMode {
+            fan_id: Some(0),
+            mode: FanMode::Manual,
+        },
+        0,
+        true,
+    )
+    .unwrap();
+    c.request(
+        Request::SetMode {
+            fan_id: Some(0),
+            mode: FanMode::Auto,
+        },
+        1000,
+        true,
+    )
+    .unwrap();
+    c.request(
+        Request::SetSpeed {
+            fan_id: Some(1),
+            rpm: 4000,
+        },
+        2000,
+        true,
+    )
+    .unwrap();
+
+    // Fan 0 appears Manual while Fan 1 is legitimately Manual; per-fan set_mode(0, Auto) fails once,
+    // marking fan 0's guard as failed.
+    c.hardware.fans[0].mode = FanMode::Manual;
+    c.hardware.fail_write = true;
+    c.watchdog(5000);
+    assert_eq!(c.hardware.fans[0].mode, FanMode::Manual);
+    assert_eq!(c.hardware.fans[1].mode, FanMode::Manual);
+
+    // System reclaims fan 0 back to Auto on its own before the next retry.
+    c.hardware.fail_write = false;
+    c.hardware.fans[0].mode = FanMode::Auto;
+    c.watchdog(6000);
+
+    // Past fan 0's original 61s deadline, the guard must have cleared `failed` and expired so
+    // a later third-party Manual mode on fan 0 is not forcibly overridden.
+    c.request(
+        Request::Status {
+            after: 0,
+            epoch: None,
+        },
+        62000,
+        true,
+    )
+    .unwrap();
+    c.hardware.fans[0].mode = FanMode::Manual;
+    c.watchdog(63000);
+    assert_eq!(c.hardware.fans[0].mode, FanMode::Manual);
+}
+#[test]
+fn intel_transient_mask_read_failure_does_not_silently_skip_mask_update() {
+    struct FlakyMaskSmc {
+        inner: FakeSmc,
+        hide_mask: bool,
+    }
+    impl Smc for FlakyMaskSmc {
+        fn read(&mut self, key: &str) -> Option<Value> {
+            if key == "FS! " && self.hide_mask {
+                return None;
+            }
+            self.inner.read(key)
+        }
+        fn write(&mut self, key: &str, bytes: &[u8]) -> Result<(), AppError> {
+            self.inner.write(key, bytes)
+        }
+    }
+
+    let mut inner = fake_smc();
+    inner.values.remove("Ftst");
+    let mut h = SmcHardware::new(
+        FlakyMaskSmc {
+            inner,
+            hide_mask: false,
+        },
+        Family::Intel,
+        FakeDelay::default(),
+    );
+    h.set_mode(0, FanMode::Manual).unwrap();
+    assert_eq!(h.smc.inner.values["FS! "].number(), Some(1.0));
+
+    // Once FS! has been observed, a transient FS! read failure during set_mode(Auto) must fail
+    // rather than silently returning Ok while leaving FS!=1.
+    h.smc.hide_mask = true;
+    assert_eq!(
+        h.set_mode(0, FanMode::Auto).unwrap_err().code,
+        "E_FAN_WRITE_FAILED"
+    );
+    assert_eq!(h.smc.inner.values["FS! "].number(), Some(1.0));
+}
+#[test]
+fn sleep_still_sends_reset_when_pre_sleep_status_poll_fails() {
+    struct FailNextStatusTransport {
+        control: Controller<FakeHardware>,
+        fail_next_status: bool,
+    }
+    impl Transport for FailNextStatusTransport {
+        fn state(&self) -> FanHelperState {
+            FanHelperState::Enabled
+        }
+        fn install(&mut self) -> Result<(), AppError> {
+            Ok(())
+        }
+        fn uninstall(&mut self) -> Result<(), AppError> {
+            Ok(())
+        }
+        fn exchange(&mut self, request: Request) -> Result<Reply, AppError> {
+            if self.fail_next_status && matches!(request, Request::Status { .. }) {
+                self.fail_next_status = false;
+                return Err(AppError::new("E_FAN_WRITE_FAILED", "smc"));
+            }
+            self.control.request(request, 0, true)
+        }
+    }
+
+    let mut client = Client::new(
+        FailNextStatusTransport {
+            control: control(),
+            fail_next_status: false,
+        },
+        FanControlSupport::Unverified,
+        Arc::new(|_| {}),
+    );
+    client.mode(None, FanMode::Manual).unwrap();
+    client.transport.fail_next_status = true;
+    client.sleep();
+    assert!(
+        client
+            .transport
+            .control
+            .hardware
+            .fans
+            .iter()
+            .all(|f| f.mode == FanMode::Auto)
+    );
+}
+#[test]
+fn restore_pending_recovery_after_overheat_emits_handback_event() {
+    let mut c = control();
+    c.request(speed(2000), 0, true).unwrap();
+    c.hardware.fail_reset = true;
+    c.recover(FanReason::Sleep);
+    c.hardware.temperature = Some(98.0);
+    for sec in 1..=15u64 {
+        c.watchdog(sec * 1000);
+    }
+    let hot_reply = status(&mut c, 16000);
+    assert_eq!(
+        hot_reply.changes.last().unwrap().reason,
+        FanReason::Overheat
+    );
+
+    // Once reset recovers, Controller must emit a handback event so HealthTracker clears
+    // its overheat protection state.
+    c.hardware.fail_reset = false;
+    c.watchdog(17000);
+    let recovered = c
+        .request(
+            Request::Status {
+                after: hot_reply.sequence,
+                epoch: None,
+            },
+            18000,
+            true,
+        )
+        .unwrap();
+    assert!(recovered.fans.iter().all(|f| f.mode == FanMode::Auto));
+    assert_eq!(
+        recovered.changes.last().unwrap().reason,
+        FanReason::WriteFailed
+    );
+}
+#[test]
+fn unconfirmed_sleep_reset_records_write_failed_reason() {
+    struct SilentResetOnly {
+        fans: Vec<FanState>,
+    }
+    impl Hardware for SilentResetOnly {
+        fn fans(&mut self) -> Result<Vec<FanState>, AppError> {
+            Ok(self.fans.clone())
+        }
+        fn set_mode(&mut self, id: u32, mode: FanMode) -> Result<(), AppError> {
+            self.fans[id as usize].mode = mode;
+            Ok(())
+        }
+        fn set_speed(&mut self, id: u32, rpm: u32) -> Result<(), AppError> {
+            self.fans[id as usize].target_rpm = Some(rpm);
+            Ok(())
+        }
+        fn reset(&mut self) -> Result<(), AppError> {
+            // Silently ignore reset while returning Ok(()).
+            Ok(())
+        }
+        fn temperature(&mut self) -> Option<f64> {
+            Some(50.0)
+        }
+        fn serious_pressure(&self) -> bool {
+            false
+        }
+    }
+
+    let mut c = Controller::new(
+        SilentResetOnly { fans: vec![fan(0)] },
+        FanControlSupport::Unverified,
+        0,
+        123,
+    );
+    c.request(
+        Request::SetMode {
+            fan_id: None,
+            mode: FanMode::Manual,
+        },
+        10,
+        true,
+    )
+    .unwrap();
+    c.recover(FanReason::Sleep);
+    let reply = c
+        .request(
+            Request::Status {
+                after: 0,
+                epoch: None,
+            },
+            20,
+            true,
+        )
+        .unwrap();
+    assert_eq!(reply.fans[0].mode, FanMode::Manual);
+    assert!(
+        reply
+            .changes
+            .iter()
+            .any(|e| e.reason == FanReason::WriteFailed)
+    );
+}
+#[test]
+fn settle_accepts_the_final_confirming_read() {
+    // 19 stale polls followed by the 20th poll returning Auto must be confirmed, not timed out.
+    let mut transport = LaggingTransport::new();
+    transport.mode = FanMode::Manual;
+    transport.lag_after_reset = 19;
+    let mut client = Client::new(transport, FanControlSupport::Unverified, Arc::new(|_| {}));
+    let fans = client.mode(None, FanMode::Manual).unwrap();
+    assert!(fans.iter().all(|f| f.mode == FanMode::Manual));
+    assert_eq!(client.transport.resets, 1);
+
+    // Same for hand_back(): 19 stale polls after Reset, 20th poll confirms Auto -> no heartbeat retry.
+    client.transport.lag_after_reset = 19;
+    client.transport.fail_next = true;
+    assert_eq!(
+        client.speed(None, 3000).unwrap_err().code,
+        "E_FAN_HELPER_UNAVAILABLE"
+    );
+    assert_eq!(client.transport.resets, 2);
+    client.heartbeat();
+    assert_eq!(client.transport.resets, 2);
+    assert_eq!(client.transport.mode, FanMode::Auto);
+}
+#[test]
+fn intel_independent_mode_key_and_mask_lag_both_reset_cleanly() {
+    struct IntelLagSmc {
+        inner: FakeSmc,
+        lag_key: &'static str,
+        pending: Option<(String, Vec<u8>, usize)>,
+    }
+    impl Smc for IntelLagSmc {
+        fn read(&mut self, key: &str) -> Option<Value> {
+            if let Some((ref pending_key, ref bytes, reads_left)) = self.pending
+                && pending_key == key
+            {
+                if reads_left == 0 {
+                    let bytes = bytes.clone();
+                    self.inner.values.get_mut(key).unwrap().bytes = bytes;
+                    self.pending = None;
+                } else {
+                    self.pending = Some((pending_key.clone(), bytes.clone(), reads_left - 1));
+                }
+            }
+            self.inner.read(key)
+        }
+        fn write(&mut self, key: &str, bytes: &[u8]) -> Result<(), AppError> {
+            self.inner.writes.push((key.into(), bytes.to_vec()));
+            if key == self.lag_key {
+                self.pending = Some((key.into(), bytes.to_vec(), 4));
+                return Ok(());
+            }
+            self.inner.values.get_mut(key).unwrap().bytes = bytes.to_vec();
+            Ok(())
+        }
+    }
+
+    // Case A: FS! updates immediately while F0Md lags. fans() sees Manual from FS!,
+    // yet reset() must still write both F0Md=0 and FS!=0 so delayed F0Md=1 never re-enters Manual.
+    let mut inner = fake_smc();
+    inner.values.remove("Ftst");
+    let mut h = SmcHardware::new(
+        IntelLagSmc {
+            inner,
+            lag_key: "F0Md",
+            pending: None,
+        },
+        Family::Intel,
+        FakeDelay::default(),
+    );
+    h.set_mode(0, FanMode::Manual).unwrap();
+    assert_eq!(h.fans().unwrap()[0].mode, FanMode::Manual);
+    h.reset().unwrap();
+    assert!(
+        h.smc
+            .inner
+            .writes
+            .iter()
+            .any(|(k, b)| k == "F0Md" && b == &0u16.to_be_bytes())
+    );
+    assert!(
+        h.smc
+            .inner
+            .writes
+            .iter()
+            .any(|(k, b)| k == "FS! " && b == &0u16.to_be_bytes())
+    );
+    for _ in 0..6 {
+        assert_eq!(h.fans().unwrap()[0].mode, FanMode::Auto);
+    }
+
+    // Case B: F0Md updates immediately while FS! lags. fans() sees Manual from F0Md,
+    // yet reset() must still write both F0Md=0 and FS!=0 so delayed FS!=1 never re-enters Manual.
+    let mut inner = fake_smc();
+    inner.values.remove("Ftst");
+    let mut h = SmcHardware::new(
+        IntelLagSmc {
+            inner,
+            lag_key: "FS! ",
+            pending: None,
+        },
+        Family::Intel,
+        FakeDelay::default(),
+    );
+    h.set_mode(0, FanMode::Manual).unwrap();
+    assert_eq!(h.fans().unwrap()[0].mode, FanMode::Manual);
+    h.reset().unwrap();
+    assert!(
+        h.smc
+            .inner
+            .writes
+            .iter()
+            .any(|(k, b)| k == "F0Md" && b == &0u16.to_be_bytes())
+    );
+    assert!(
+        h.smc
+            .inner
+            .writes
+            .iter()
+            .any(|(k, b)| k == "FS! " && b == &0u16.to_be_bytes())
+    );
+    for _ in 0..6 {
+        assert_eq!(h.fans().unwrap()[0].mode, FanMode::Auto);
+    }
+}
+#[test]
+fn repeated_recover_while_restore_pending_records_write_failed_only_once() {
+    let mut c = control();
+    c.hardware.fail_reset = true;
+    assert_eq!(
+        c.request(
+            Request::Reset {
+                reason: FanReason::User
+            },
+            10,
+            true
+        )
+        .unwrap_err()
+        .code,
+        "E_FAN_WRITE_FAILED"
+    );
+    let seq_after_first = status(&mut c, 15).sequence;
+    assert_eq!(
+        c.request(
+            Request::Reset {
+                reason: FanReason::User
+            },
+            20,
+            true
+        )
+        .unwrap_err()
+        .code,
+        "E_FAN_WRITE_FAILED"
+    );
+    c.recover(FanReason::Sleep);
+    let reply = status(&mut c, 30);
+    assert_eq!(reply.sequence, seq_after_first);
+    assert_eq!(
+        reply
+            .changes
+            .iter()
+            .filter(|e| e.reason == FanReason::WriteFailed)
+            .count(),
+        1
+    );
+}
+#[test]
 fn known_chips_are_allowed_and_unknown_never_unlocks() {
     for chip in ["Intel Core i7", "Apple M1 Max", "Apple M4", "Apple M5 Pro"] {
         let support = Family::from_chip(chip).support(1);

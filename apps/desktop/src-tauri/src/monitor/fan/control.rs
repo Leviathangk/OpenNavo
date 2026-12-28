@@ -3,7 +3,7 @@ use super::{super::types::*, hardware::Hardware};
 use crate::AppError;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, BTreeSet, VecDeque},
     time::{Duration, Instant},
 };
 
@@ -13,6 +13,26 @@ const XPC_BUDGET: Duration = Duration::from_millis(7000);
 /// How long a readback may take to show the requested state. A slow write shortens it to the remaining XPC budget.
 const CONFIRM_BUDGET: Duration = Duration::from_millis(1000);
 const CONFIRM_INTERVAL: Duration = Duration::from_millis(50);
+/// How long after a hand-back or failed manual write the watchdog watches for a delayed manual
+/// readback to materialize, without permanently interfering with third-party fan tools later.
+const ROLLBACK_GUARD_MS: u64 = 60_000;
+
+/// Per-fan rollback guard state with a fixed expiry deadline.
+/// `deadline == None` is anchored to `now + ROLLBACK_GUARD_MS` on the first timestamped call,
+/// and internal retries never extend an existing deadline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RollbackGuard {
+    deadline: Option<u64>,
+    failed: bool,
+}
+impl RollbackGuard {
+    fn new(now: Option<u64>) -> Self {
+        Self {
+            deadline: now.map(|t| t.saturating_add(ROLLBACK_GUARD_MS)),
+            failed: false,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(
@@ -53,6 +73,8 @@ pub struct Controller<H: Hardware> {
     temperature: Option<f64>,
     restore_pending: bool,
     manual_active: bool,
+    known_fan_ids: BTreeSet<u32>,
+    rollback_guards: BTreeMap<u32, RollbackGuard>,
 }
 impl<H: Hardware> Controller<H> {
     pub fn new(hardware: H, support: FanControlSupport, now: u64, epoch: u64) -> Self {
@@ -68,9 +90,31 @@ impl<H: Hardware> Controller<H> {
             temperature: None,
             restore_pending: false,
             manual_active: false,
+            known_fan_ids: BTreeSet::new(),
+            rollback_guards: BTreeMap::new(),
         };
-        control.recover(FanReason::HelperStarted);
+        let _ = control.recover_inner(FanReason::HelperStarted, None, Some(now), false);
         control
+    }
+    fn remember_fans(&mut self, fans: &[FanState]) {
+        for fan in fans {
+            self.known_fan_ids.insert(fan.id);
+        }
+    }
+    fn prune_guards(&mut self, now: u64) {
+        for guard in self.rollback_guards.values_mut() {
+            if guard.deadline.is_none() {
+                guard.deadline = Some(now.saturating_add(ROLLBACK_GUARD_MS));
+            }
+        }
+        self.rollback_guards
+            .retain(|_, guard| guard.failed || guard.deadline.is_some_and(|until| now < until));
+    }
+    fn arm_guards(&mut self, fan_ids: impl IntoIterator<Item = u32>, now: Option<u64>) {
+        let guard = RollbackGuard::new(now);
+        for id in fan_ids {
+            self.rollback_guards.insert(id, guard);
+        }
     }
     fn record(&mut self, reason: FanReason) {
         self.sequence = self.sequence.wrapping_add(1);
@@ -98,24 +142,71 @@ impl<H: Hardware> Controller<H> {
         });
     }
     pub fn recover(&mut self, reason: FanReason) {
+        let arm = self.manual_active || reason == FanReason::WriteFailed;
+        let _ = self.recover_inner(reason, None, None, arm);
+    }
+    fn recover_inner(
+        &mut self,
+        reason: FanReason,
+        confirm_deadline: Option<Instant>,
+        now: Option<u64>,
+        arm_new_guard: bool,
+    ) -> Result<Option<Vec<FanState>>, AppError> {
+        let was_restore_pending = self.restore_pending;
+        let pre_fans = self.hardware.fans().ok();
+        if let Some(fans) = &pre_fans {
+            self.remember_fans(fans);
+        }
         let redundant_sleep = reason == FanReason::Sleep
             && !self.manual_active
-            && self
-                .hardware
-                .fans()
-                .is_ok_and(|fans| fans.iter().all(|f| f.mode == FanMode::Auto));
-        self.restore_pending = self.hardware.reset().is_err();
+            && pre_fans
+                .as_ref()
+                .is_some_and(|fans| fans.iter().all(|f| f.mode == FanMode::Auto));
+        let reset_err = self.hardware.reset().err();
+        let confirmed = if let Some(error) = reset_err.clone() {
+            Err(error)
+        } else if let Some(deadline) = confirm_deadline {
+            self.confirm("automatic fan mode", deadline, |fans| {
+                !fans.is_empty() && fans.iter().all(|f| f.mode == FanMode::Auto)
+            })
+            .map(Some)
+        } else {
+            self.hardware.fans().and_then(|fans| {
+                if !fans.is_empty() && fans.iter().all(|f| f.mode == FanMode::Auto) {
+                    Ok(Some(fans))
+                } else {
+                    Err(super::super::smc::error())
+                }
+            })
+        };
+        if let Ok(Some(fans)) = &confirmed {
+            self.remember_fans(fans);
+        }
+        self.restore_pending = confirmed.is_err();
         self.manual_active = false;
-        self.hot_since = None;
-        if !redundant_sleep || self.restore_pending {
+        if arm_new_guard {
+            let ids: Vec<u32> = self.known_fan_ids.iter().copied().collect();
+            self.arm_guards(ids, now);
+        }
+        if !self.restore_pending {
+            self.hot_since = None;
+            for guard in self.rollback_guards.values_mut() {
+                guard.failed = false;
+            }
+        }
+        let still_pending = was_restore_pending && self.restore_pending;
+        let new_failure = self.restore_pending && !was_restore_pending;
+        if new_failure || !(redundant_sleep || still_pending) {
             self.record(reason);
         }
-        if self.restore_pending && reason != FanReason::WriteFailed {
+        if new_failure && reason != FanReason::WriteFailed {
             self.record(FanReason::WriteFailed);
         }
+        confirmed
     }
     fn targets(&mut self, id: Option<u32>) -> Result<Vec<FanState>, AppError> {
         let fans = self.hardware.fans()?;
+        self.remember_fans(&fans);
         if let Some(id) = id {
             let fan = fans
                 .into_iter()
@@ -193,6 +284,7 @@ impl<H: Hardware> Controller<H> {
         }
         let xpc_deadline = Instant::now() + XPC_BUDGET;
         self.last_heartbeat = now;
+        self.prune_guards(now);
         let mut after = 0;
         match request {
             Request::Status {
@@ -224,18 +316,35 @@ impl<H: Hardware> Controller<H> {
                             Ok(())
                         }
                     }) {
-                        self.recover(FanReason::WriteFailed);
+                        let _ = self.recover_inner(FanReason::WriteFailed, None, Some(now), true);
                         return Err(e);
                     }
                 }
                 let fans = match self.confirm_mode(&targets, mode, xpc_deadline) {
                     Ok(fans) => fans,
                     Err(error) => {
-                        self.recover(FanReason::WriteFailed);
+                        let _ = self.recover_inner(FanReason::WriteFailed, None, Some(now), true);
                         return Err(error);
                     }
                 };
+                self.remember_fans(&fans);
+                for fan in &targets {
+                    if mode == FanMode::Manual {
+                        // Only release the rollback guard for fan(s) the user explicitly moved to Manual.
+                        self.rollback_guards.remove(&fan.id);
+                    } else {
+                        self.rollback_guards
+                            .insert(fan.id, RollbackGuard::new(Some(now)));
+                    }
+                }
                 self.manual_active = fans.iter().any(|fan| fan.mode == FanMode::Manual);
+                if mode == FanMode::Auto
+                    && !self.manual_active
+                    && let Err(error) = self.hardware.release_idle()
+                {
+                    let _ = self.recover_inner(FanReason::WriteFailed, None, Some(now), true);
+                    return Err(error);
+                }
                 self.record(FanReason::User);
                 return Ok(self.reply(after, fans));
             }
@@ -265,7 +374,7 @@ impl<H: Hardware> Controller<H> {
                         .set_mode(fan.id, FanMode::Manual)
                         .and_then(|_| self.hardware.set_speed(fan.id, target))
                     {
-                        self.recover(FanReason::WriteFailed);
+                        let _ = self.recover_inner(FanReason::WriteFailed, None, Some(now), true);
                         return Err(e);
                     }
                     wanted.push((fan.id, target));
@@ -273,10 +382,15 @@ impl<H: Hardware> Controller<H> {
                 let fans = match self.confirm_speed(&wanted, xpc_deadline) {
                     Ok(fans) => fans,
                     Err(error) => {
-                        self.recover(FanReason::WriteFailed);
+                        let _ = self.recover_inner(FanReason::WriteFailed, None, Some(now), true);
                         return Err(error);
                     }
                 };
+                self.remember_fans(&fans);
+                for fan in &targets {
+                    // Only release the rollback guard for fan(s) the user explicitly targeted.
+                    self.rollback_guards.remove(&fan.id);
+                }
                 self.manual_active = true;
                 self.record(FanReason::User);
                 return Ok(self.reply(after, fans));
@@ -288,21 +402,31 @@ impl<H: Hardware> Controller<H> {
                 ) {
                     return Err(AppError::new("E_INVALID_ARG", "fan_reset_reason"));
                 }
-                self.recover(reason);
-                if self.restore_pending {
-                    return Err(super::super::smc::error());
-                }
+                let arm = self.manual_active;
+                let fans = self
+                    .recover_inner(reason, Some(xpc_deadline), Some(now), arm)?
+                    .ok_or_else(super::super::smc::error)?;
+                return Ok(self.reply(after, fans));
             }
             Request::Uninstall => {
-                self.recover(FanReason::HelperUninstalled);
-                if self.restore_pending {
-                    return Err(super::super::smc::error());
-                }
+                let arm = self.manual_active;
+                let fans = self
+                    .recover_inner(
+                        FanReason::HelperUninstalled,
+                        Some(xpc_deadline),
+                        Some(now),
+                        arm,
+                    )?
+                    .ok_or_else(super::super::smc::error)?;
+                return Ok(self.reply(after, fans));
             }
         }
         let fans = self.hardware.fans();
+        if let Ok(fans) = &fans {
+            self.remember_fans(fans);
+        }
         if fans.is_err() && self.manual_active {
-            self.recover(FanReason::WriteFailed);
+            let _ = self.recover_inner(FanReason::WriteFailed, None, Some(now), true);
         }
         fans.map(|fans| self.reply(after, fans))
     }
@@ -332,27 +456,180 @@ impl<H: Hardware> Controller<H> {
         }
     }
     pub fn watchdog(&mut self, now: u64) {
+        self.prune_guards(now);
         if self.restore_pending {
-            self.restore_pending = self.hardware.reset().is_err();
-            return;
+            let confirmed = self.hardware.reset().is_ok()
+                && self.hardware.fans().is_ok_and(|fans| {
+                    !fans.is_empty() && fans.iter().all(|f| f.mode == FanMode::Auto)
+                });
+            self.restore_pending = !confirmed;
+            if confirmed {
+                self.hot_since = None;
+                self.temperature_at = None;
+                self.temperature = None;
+                for guard in self.rollback_guards.values_mut() {
+                    guard.failed = false;
+                }
+                self.prune_guards(now);
+                // If overheat protection engaged while restore_pending kept fans manual, emit a
+                // handback event now so HealthTracker clears its critical protection alert.
+                if self
+                    .journal
+                    .back()
+                    .is_some_and(|event| event.reason == FanReason::Overheat)
+                {
+                    self.record(FanReason::WriteFailed);
+                }
+                return;
+            }
+            // Reset has not recovered yet: fall through to thermal protection whenever any fan
+            // can still be confirmed manual so a stuck low-RPM fan is still boosted on overheat.
         }
-        let manual = match self.hardware.fans() {
-            Ok(fans) => fans.iter().any(|f| f.mode == FanMode::Manual),
+        let fans = match self.hardware.fans() {
+            Ok(fans) => {
+                self.remember_fans(&fans);
+                fans
+            }
             Err(_) => {
                 if self.manual_active {
-                    self.recover(FanReason::WriteFailed);
+                    let _ = self.recover_inner(FanReason::WriteFailed, None, Some(now), true);
                 }
                 return;
             }
         };
+        // Any guarded fan that is now observed Auto is no longer in a failed recovery state;
+        // clear `failed` and prune so its guard expires on its original deadline.
+        let mut cleared_failed = false;
+        for fan in &fans {
+            if fan.mode == FanMode::Auto
+                && let Some(guard) = self.rollback_guards.get_mut(&fan.id)
+                && guard.failed
+            {
+                guard.failed = false;
+                cleared_failed = true;
+            }
+        }
+        if cleared_failed {
+            self.prune_guards(now);
+        }
+        if !self.restore_pending && !self.rollback_guards.is_empty() {
+            let guarded_manual: Vec<u32> = fans
+                .iter()
+                .filter(|f| f.mode == FanMode::Manual && self.rollback_guards.contains_key(&f.id))
+                .map(|f| f.id)
+                .collect();
+            if !guarded_manual.is_empty() {
+                // Recover ONLY the guarded fan(s) without disturbing other fans the user
+                // legitimately put into manual mode, and without extending guard deadlines.
+                let mut any_failed = false;
+                let mut new_failure = false;
+                let mut had_previous_failure = false;
+                for &id in &guarded_manual {
+                    let was_failed = self
+                        .rollback_guards
+                        .get(&id)
+                        .is_some_and(|guard| guard.failed);
+                    had_previous_failure |= was_failed;
+                    if self.hardware.set_mode(id, FanMode::Auto).is_err() {
+                        any_failed = true;
+                        if let Some(guard) = self.rollback_guards.get_mut(&id) {
+                            guard.failed = true;
+                        }
+                        if !was_failed {
+                            new_failure = true;
+                        }
+                    }
+                }
+                let other_manual = fans.iter().any(|f| {
+                    f.mode == FanMode::Manual && !self.rollback_guards.contains_key(&f.id)
+                });
+                if !any_failed {
+                    match self.hardware.fans() {
+                        Ok(after) => {
+                            let still_manual: Vec<u32> = after
+                                .iter()
+                                .filter(|f| {
+                                    f.mode == FanMode::Manual
+                                        && self.rollback_guards.contains_key(&f.id)
+                                })
+                                .map(|f| f.id)
+                                .collect();
+                            if still_manual.is_empty() {
+                                for id in guarded_manual {
+                                    if let Some(guard) = self.rollback_guards.get_mut(&id) {
+                                        guard.failed = false;
+                                    }
+                                }
+                                self.manual_active =
+                                    after.iter().any(|f| f.mode == FanMode::Manual);
+                                if !self.manual_active {
+                                    if self.hardware.release_idle().is_err() {
+                                        let _ = self.recover_inner(
+                                            FanReason::WriteFailed,
+                                            None,
+                                            Some(now),
+                                            false,
+                                        );
+                                        return;
+                                    }
+                                    self.hot_since = None;
+                                    self.temperature_at = None;
+                                    self.temperature = None;
+                                }
+                                self.record(FanReason::WriteFailed);
+                                return;
+                            }
+                            for id in still_manual {
+                                if let Some(guard) = self.rollback_guards.get_mut(&id) {
+                                    if !guard.failed {
+                                        new_failure = true;
+                                    }
+                                    guard.failed = true;
+                                }
+                            }
+                        }
+                        Err(_) => {
+                            // Post-recovery readback failed; keep guarded fans marked failed so
+                            // they are retried instead of expiring unconfirmed.
+                            for id in guarded_manual {
+                                if let Some(guard) = self.rollback_guards.get_mut(&id) {
+                                    if !guard.failed {
+                                        new_failure = true;
+                                    }
+                                    guard.failed = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                if !other_manual {
+                    // Preserve original guard deadlines (arm_new_guard = false).
+                    let _ = self.recover_inner(FanReason::WriteFailed, None, Some(now), false);
+                    return;
+                }
+                if new_failure && !had_previous_failure {
+                    self.record(FanReason::WriteFailed);
+                }
+            }
+        }
+        let manual = fans.iter().any(|f| f.mode == FanMode::Manual);
         if !manual {
+            if self.manual_active && self.hardware.release_idle().is_ok() {
+                self.manual_active = false;
+            } else if !self.manual_active
+                && !self.restore_pending
+                && !self.rollback_guards.is_empty()
+            {
+                // Release any lagging Apple Ftst=1 that surfaced after rollback while all fans are Auto.
+                let _ = self.hardware.release_idle();
+            }
             self.hot_since = None;
             self.temperature_at = None;
             self.temperature = None;
             return;
         }
-        if now.saturating_sub(self.last_heartbeat) >= 15000 {
-            self.recover(FanReason::HeartbeatLost);
+        if !self.restore_pending && now.saturating_sub(self.last_heartbeat) >= 15000 {
+            let _ = self.recover_inner(FanReason::HeartbeatLost, None, Some(now), true);
             return;
         }
         if self
@@ -362,43 +639,63 @@ impl<H: Hardware> Controller<H> {
             self.temperature = self.hardware.temperature().filter(|t| t.is_finite());
             self.temperature_at = Some(now);
             if self.temperature.is_none() {
-                self.recover(FanReason::WriteFailed);
+                if !self.restore_pending {
+                    let _ = self.recover_inner(
+                        FanReason::WriteFailed,
+                        None,
+                        Some(now),
+                        self.manual_active,
+                    );
+                }
                 return;
             }
         }
         if self.temperature.is_some_and(|t| t >= 95.0) {
             let start = *self.hot_since.get_or_insert(now);
             if now.saturating_sub(start) >= 10000 {
-                self.overheat();
+                self.overheat(now);
                 return;
             }
         } else {
             self.hot_since = None;
         }
         if self.hardware.serious_pressure() {
-            self.overheat();
+            self.overheat(now);
         }
     }
     /// Too hot for a manual speed: manual fans below their maximum go to full speed and stay manual, so cooling only
     /// goes up and a boost the user chose is kept. A failed write hands the fans back to the system instead.
-    fn overheat(&mut self) {
+    fn overheat(&mut self, now: u64) {
         let Ok(fans) = self.hardware.fans() else {
-            self.recover(FanReason::WriteFailed);
+            if !self.restore_pending {
+                let _ =
+                    self.recover_inner(FanReason::WriteFailed, None, Some(now), self.manual_active);
+            }
             return;
         };
         let mut raised = false;
+        let mut failed = false;
         // A target read back within 100 rpm of the maximum counts as full speed (no rewrite every second).
         for fan in fans.iter().filter(|f| {
             f.mode == FanMode::Manual
                 && f.target_rpm.unwrap_or(f.rpm) < f.max_rpm.saturating_sub(100)
         }) {
             if self.hardware.set_speed(fan.id, fan.max_rpm).is_err() {
-                self.recover(FanReason::WriteFailed);
-                return;
+                failed = true;
+            } else {
+                raised = true;
             }
-            raised = true;
         }
-        if raised {
+        if failed {
+            if !self.restore_pending {
+                let _ =
+                    self.recover_inner(FanReason::WriteFailed, None, Some(now), self.manual_active);
+            } else if raised {
+                // Only some manual fans could be boosted while another failed; do not record
+                // Overheat (which announces all fans reached full speed).
+                self.record(FanReason::WriteFailed);
+            }
+        } else if raised {
             self.record(FanReason::Overheat);
         }
     }

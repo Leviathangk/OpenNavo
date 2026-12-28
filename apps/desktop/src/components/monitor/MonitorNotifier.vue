@@ -123,10 +123,24 @@ watch(
   () => store.fanChange,
   change => {
     if (!mainVisible || !change || change.reason === 'user' || change.reason === 'wake_reapplied') return;
+    const stillManual = change.fans.some(fan => fan.mode === 'manual');
+    if (change.reason !== 'overheat' && change.reason !== 'write_failed' && stillManual) return;
+    const incompleteFull =
+      change.reason === 'overheat' &&
+      change.fans.some(fan => fan.mode === 'manual' && (fan.targetRpm ?? fan.rpm) < Math.max(0, fan.maxRpm - 100));
     toasts.push({
+      id: `monitor-fan-change-${change.reason}`,
       tone: change.reason === 'overheat' || change.reason === 'write_failed' ? 'warning' : 'info',
-      title: change.reason === 'overheat' ? t('monitor.fans.toasts.full') : t('monitor.fans.toasts.reverted'),
-      description: t(`monitor.fans.reasons.${change.reason}`)
+      title:
+        change.reason === 'overheat'
+          ? incompleteFull
+            ? t('monitor.fans.reasons.write_failed')
+            : t('monitor.fans.toasts.full')
+          : stillManual
+            ? t('monitor.fans.reasons.write_failed')
+            : t('monitor.fans.toasts.reverted'),
+      description:
+        change.reason === 'write_failed' && stillManual ? undefined : t(`monitor.fans.reasons.${change.reason}`)
     });
   }
 );
