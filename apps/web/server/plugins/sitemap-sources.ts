@@ -15,7 +15,13 @@ import {
 import { MAX_CACHE_ENTRY_BYTES, PAGE_CACHE_TTL_SECONDS } from '../utils/boundedCache';
 import { BACKGROUND_PAGE_SIZE, indexPageNoindex } from '../../app/utils/backgroundItems';
 import { BROWSE_PAGE_SIZE, MIN_INDEXABLE_BROWSE_ITEMS } from '../../app/utils/browse';
-import { localizedEntries, openLocaleEntries, pageLocaleEntries, staticSitemapLocale } from '../utils/sitemapEntries';
+import {
+  formatSitemapLastmod,
+  localizedEntries,
+  openLocaleEntries,
+  pageLocaleEntries,
+  staticSitemapLocale
+} from '../utils/sitemapEntries';
 import { createStaleCache, type StaleCache } from '../utils/staleCache';
 
 type SitemapEntry = PublicComponents['schemas']['SitemapEntry'];
@@ -116,6 +122,14 @@ export default defineNitroPlugin(nitroApp => {
     // and leaves the group out until it is known.
     const backgroundItems = backgroundItemEntries.peek();
     const pilotBuckets = pilotBucketSet(settings);
+    const articleLastmod = articles.reduce<string | undefined>(
+      (latest, item) => item.locales.reduce((acc, entry) => latestLastmod(acc, entry.lastmod), latest),
+      undefined
+    );
+    const authorLastmod = authors.reduce<string | undefined>(
+      (latest, author) => latestLastmod(latest, author.lastmod),
+      undefined
+    );
     ctx.sitemaps = ctx.sitemaps
       .filter(({ _sitemapName: sitemapName }) => {
         if (sitemapName && Object.hasOwn(packageSitemaps, sitemapName)) {
@@ -135,11 +149,22 @@ export default defineNitroPlugin(nitroApp => {
         return true;
       })
       .map(entry => {
-        // Index and children have independent response/snapshot caches. There is no shared generation
-        // identifier, so even a content-derived date here could describe a different child response.
-        const undated = { ...entry };
-        delete undated.lastmod;
-        return undated;
+        const { _sitemapName: name } = entry;
+        const lastmod =
+          name && Object.hasOwn(packageSitemaps, name)
+            ? populated.get(name)
+            : name === 'articles'
+              ? articleLastmod
+              : name === 'authors'
+                ? authorLastmod
+                : undefined;
+        // Replace inherited module dates with content-derived dates from the same snapshot, without
+        // mutating the module cache. Undated groups (static, categories, collections, browse, background-items)
+        // stay undated.
+        const copy = { ...entry };
+        if (lastmod) copy.lastmod = lastmod;
+        else delete copy.lastmod;
+        return copy;
       });
   });
   // L1: the module builds the static group from the app's pages in every site language and splits it into one
@@ -240,12 +265,18 @@ interface PackageSnapshot {
   expires: number;
 }
 
-/** Populated buckets are cached to avoid reading the entire catalog on every index request. */
-let populatedPackageSitemapsPolicy: string | undefined;
-let populatedPackageSitemapsCache: StaleCache<Set<string>> | undefined;
-const populatedPackageSitemapsCaches = new Set<StaleCache<Set<string>>>();
+function latestLastmod(current: string | undefined, candidate: string | null | undefined): string | undefined {
+  const formatted = formatSitemapLastmod(candidate);
+  if (!formatted) return current;
+  return !current || formatted > current ? formatted : current;
+}
 
-async function populatedPackageSitemaps(): Promise<Set<string>> {
+/** Populated buckets and their newest listed content date are cached to avoid reading the catalog per index request. */
+let populatedPackageSitemapsPolicy: string | undefined;
+let populatedPackageSitemapsCache: StaleCache<Map<string, string | undefined>> | undefined;
+const populatedPackageSitemapsCaches = new Set<StaleCache<Map<string, string | undefined>>>();
+
+async function populatedPackageSitemaps(): Promise<Map<string, string | undefined>> {
   const settings = await getSiteSettings();
   const policy = policyKey(settings);
   if (!populatedPackageSitemapsCache || populatedPackageSitemapsPolicy !== policy) {
@@ -257,14 +288,24 @@ async function populatedPackageSitemaps(): Promise<Set<string>> {
           cachedPackages('apps', policy),
           settings.pages.fontsSitemap ? cachedPackages('fonts', policy) : Promise.resolve([] as SitemapRecord[])
         ]);
-        const buckets = new Set<string>();
+        const buckets = new Map<string, string | undefined>();
         const add = (group: PackageSitemapGroup, record: SitemapRecord, page: SitemapPage) => {
           const entries = listedLocales(record, page);
           if (entries?.length === 0) return;
           const name = packageSitemapName(group, record.token);
-          buckets.add(name);
+          let maxDate = buckets.get(name);
+          for (const entry of entries ?? []) {
+            const value = entry.pageLastmod?.[page] ?? (page === 'versions' ? undefined : entry.lastmod);
+            maxDate = latestLastmod(maxDate, value);
+          }
+          buckets.set(name, maxDate);
         };
-        for (const record of apps) add('apps', record, 'overview');
+        for (const record of apps) {
+          add('apps', record, 'overview');
+          add('apps', record, 'alternatives');
+          add('apps', record, 'uninstall');
+          add('apps', record, 'troubleshooting');
+        }
         for (const record of fonts) add('fonts', record, 'overview');
         if (settings.pages.versionsSitemap)
           for (const record of [...apps, ...fonts]) add('versions', record, 'versions');
@@ -273,9 +314,12 @@ async function populatedPackageSitemaps(): Promise<Set<string>> {
         else {
           const pilot = pilotTokenSet(settings);
           const decisions = pilotDecisions(settings);
-          for (const record of apps)
-            if (pilot.has(record.token) && pilotPages(record, decisions).length)
-              buckets.add(packageSitemapName('versions', record.token));
+          for (const record of apps) {
+            if (!pilot.has(record.token) || !pilotPages(record, decisions).length) continue;
+            const name = packageSitemapName('versions', record.token);
+            const source = record.locales?.find(entry => entry.locale === 'en-US');
+            buckets.set(name, latestLastmod(buckets.get(name), source?.pageLastmod?.versions));
+          }
         }
         return buckets;
       },

@@ -16,6 +16,13 @@ function sitemapHref(path: string): string {
     .join('');
 }
 
+/** Formats a sitemap date as UTC ISO without fractional seconds; invalid or missing dates are omitted. */
+export function formatSitemapLastmod(value: string | null | undefined): string | undefined {
+  if (!value) return undefined;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date.toISOString().replace(/\.\d{3}Z$/, 'Z') : undefined;
+}
+
 /**
  * One entry per language with alternates limited to the same languages; x-default only with English. The
  * alternates carry the same hreflang values as the page head (shared/utils/hreflang.ts). Pages that are not
@@ -35,9 +42,7 @@ export function localizedEntries(
     ...(locales.includes('en-US') ? [{ hreflang: 'x-default', href: sitemapHref(path) }] : [])
   ];
   return locales.map(code => {
-    const value = lastmod(code);
-    const date = value ? new Date(value) : undefined;
-    const modified = date && Number.isFinite(date.getTime()) ? date.toISOString().replace(/\.\d{3}Z$/, 'Z') : undefined;
+    const modified = formatSitemapLastmod(lastmod(code));
     return {
       loc: sitemapHref(`${LOCALE_METADATA[code].prefix}${path}`),
       ...(modified ? { lastmod: modified } : {}),
