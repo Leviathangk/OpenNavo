@@ -2653,7 +2653,15 @@ test('SSR preserves literal @ in package routes and page-authored metadata', { t
     const fontHtml = await fontPage.text();
     assert.match(fontHtml, /name="robots" content="noindex, follow/);
     assert.match(fontHtml, /rel="canonical" href="https:\/\/example.test\/apps\/font-sample"/);
-    assert.ok(!index.includes('<lastmod>'), 'index cannot claim dates across independent snapshots');
+    const sitemapBlock = name =>
+      new RegExp(`<sitemap>\\s*<loc>[^<]*/__sitemap__/${name}\\.xml</loc>([\\s\\S]*?)</sitemap>`).exec(index)?.[1];
+    assert.ok(!sitemapBlock('en-static')?.includes('<lastmod>'), 'undated static sitemaps omit index lastmod');
+    assert.ok(!sitemapBlock('categories')?.includes('<lastmod>'), 'undated category sitemaps omit index lastmod');
+    assert.match(sitemapBlock('articles') ?? '', /<lastmod>2026-10-15T10:00:00Z<\/lastmod>/);
+    assert.match(sitemapBlock('authors') ?? '', /<lastmod>2026-10-14T10:00:00Z<\/lastmod>/);
+    const indexDates = [...index.matchAll(/<lastmod>([^<]+)<\/lastmod>/g)].map(match => match[1]);
+    assert.ok(indexDates.length > 0, 'dynamic sitemaps carry content-derived index lastmod');
+    for (const date of indexDates) assert.match(date, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
     // static is split per language by the i18n integration; the large groups shard.
     for (const name of ['en-static', 'zh-Hans-static', 'categories', 'collections'])
       assert.ok(index.includes(`/__sitemap__/${name}.xml`), name);

@@ -368,7 +368,7 @@ describe('sitemap source snapshot cache', () => {
     };
     const { index, bucket } = await setup([app]);
     const name = packageSitemapName('versions', app.token);
-    expect(await index()).toContainEqual({ _sitemapName: name });
+    expect(await index()).toContainEqual({ _sitemapName: name, lastmod: '2026-11-05T00:00:00Z' });
     const urls = await bucket(name);
     expect(urls.map(url => url.loc)).toEqual([
       '/zh/apps/thin-first-page/versions',
@@ -430,20 +430,33 @@ describe('sitemap source snapshot cache', () => {
     expect(packageCalls()).toBe(3);
   });
 
-  it('removes inherited index dates without mutating the module cache across snapshot refreshes', async () => {
+  it('derives index dates from snapshot content without mutating the module cache across refreshes', async () => {
     vi.useFakeTimers();
     const records = [{ kind: 'cask', token: 'example', locales: [{ locale: 'en-US', lastmod: '2026-01-01' }] }];
     const { index, bucket, stale, idle } = await setup(records);
     const name = packageSitemapName('apps', 'example');
-    const moduleEntries = [{ _sitemapName: name, lastmod: '2026-01-01T00:00:00.123456Z' }];
-    expect(await index(moduleEntries)).toEqual([{ _sitemapName: name }]);
+    const moduleEntries = [
+      { _sitemapName: name, lastmod: '2025-12-31T00:00:00.123456Z' },
+      { _sitemapName: 'en-static', lastmod: '2025-12-31T00:00:00.123456Z' }
+    ];
+    expect(await index(moduleEntries)).toEqual([
+      { _sitemapName: name, lastmod: '2026-01-01T00:00:00Z' },
+      { _sitemapName: 'en-static' }
+    ]);
     stale();
     records[0]!.locales[0]!.lastmod = '2026-10-26';
     await bucket(name);
     await idle();
     expect((await bucket(name))[0]).toHaveProperty('lastmod', '2026-10-26T00:00:00Z');
-    expect(await index(moduleEntries)).toEqual([{ _sitemapName: name }]);
-    expect(moduleEntries[0]).toHaveProperty('lastmod', '2026-01-01T00:00:00.123456Z');
+    // Trigger stale index refresh, settle it, and read the refreshed bucket date.
+    await index(moduleEntries);
+    await idle();
+    expect(await index(moduleEntries)).toEqual([
+      { _sitemapName: name, lastmod: '2026-10-26T00:00:00Z' },
+      { _sitemapName: 'en-static' }
+    ]);
+    expect(moduleEntries[0]).toHaveProperty('lastmod', '2025-12-31T00:00:00.123456Z');
+    expect(moduleEntries[1]).toHaveProperty('lastmod', '2025-12-31T00:00:00.123456Z');
     await idle();
   });
 
@@ -798,7 +811,7 @@ describe('sitemap source snapshot cache', () => {
     expect(locs).not.toContain('/apps/wget');
   });
 
-  it('lists a bucket only when a decision puts one of its pages in a sitemap, without an index date', async () => {
+  it('lists a bucket only when a decision puts one of its pages in a sitemap, using only listed dates', async () => {
     const decision = (inSitemap: boolean) => ({ overview: { inSitemap }, versions: { inSitemap } });
     const { index, bucket } = await setup([
       {
@@ -821,12 +834,91 @@ describe('sitemap source snapshot cache', () => {
       .flat()
       .map(entry => entry.loc);
     expect(urls).toEqual(['/apps/dated-app']);
-    expect(listed).toEqual([{ _sitemapName: packageSitemapName('apps', 'dated-app') }]);
-    // A versions bucket follows its own decisions instead of the release-note count.
+    // Only the listed en-US overview date counts; non-sitemap ja-JP and hidden-app dates stay out.
+    expect(listed).toEqual([
+      { _sitemapName: packageSitemapName('apps', 'dated-app'), lastmod: '2026-03-02T00:00:00Z' }
+    ]);
+    // A versions bucket follows its own decisions instead of the release-note count and never inherits overview dates.
     const versions = entries.filter(({ _sitemapName: name }) => name.startsWith('versions-'));
+    expect(versions).toEqual([{ _sitemapName: packageSitemapName('versions', 'dated-app') }]);
     const versionUrls = (await Promise.all(versions.map(({ _sitemapName: name }) => bucket(name)))).flat();
     expect(versionUrls.map(entry => entry.loc)).toEqual(['/apps/dated-app/versions']);
     expect(versionUrls[0]).not.toHaveProperty('lastmod');
+  });
+
+  it('derives UTC index dates for articles, authors, and versions pilot buckets while keeping static groups undated', async () => {
+    const { index, fetch, settings } = await setup([
+      {
+        kind: 'cask',
+        token: VERSIONS_SITEMAP_PILOT_TOKEN,
+        notesCount: 6,
+        locales: [
+          {
+            locale: 'en-US',
+            lastmod: '2026-12-01T00:00:00Z',
+            pageLastmod: { overview: '2026-12-01T00:00:00Z', versions: '2026-11-15T12:30:00+02:00' },
+            pages: { overview: { inSitemap: true }, versions: { inSitemap: true } }
+          },
+          {
+            locale: 'zh-CN',
+            lastmod: '2026-12-02T00:00:00Z',
+            pageLastmod: { overview: '2026-12-02T00:00:00Z', versions: '2026-12-02T00:00:00Z' },
+            pages: { overview: { inSitemap: true }, versions: { inSitemap: true } }
+          }
+        ]
+      }
+    ]);
+    settings.pages.versionsSitemap = false;
+    const base = fetch.getMockImplementation()!;
+    fetch.mockImplementation(async (url, options) => {
+      if (url.endsWith('/sitemap/articles')) {
+        return {
+          data: {
+            articles: [
+              {
+                slug: 'guide-a',
+                locales: [
+                  { locale: 'en-US', lastmod: '2026-10-15T09:00:00Z' },
+                  { locale: 'zh-CN', lastmod: '2026-10-15T16:30:00+08:00' }
+                ]
+              },
+              {
+                slug: 'guide-b',
+                locales: [{ locale: 'en-US', lastmod: '2026-10-15T10:30:00+01:00' }]
+              }
+            ],
+            authors: [
+              { slug: 'author-a', lastmod: '2026-10-10T00:00:00Z' },
+              { slug: 'author-b', lastmod: '2026-10-14T18:00:00+08:00' }
+            ]
+          }
+        };
+      }
+      return base(url, options);
+    });
+    const resolved = await index([
+      { _sitemapName: packageSitemapName('apps', VERSIONS_SITEMAP_PILOT_TOKEN), lastmod: '2025-01-01T00:00:00Z' },
+      { _sitemapName: VERSIONS_SITEMAP_PILOT_BUCKET, lastmod: '2025-01-01T00:00:00Z' },
+      { _sitemapName: 'articles', lastmod: '2025-01-01T00:00:00Z' },
+      { _sitemapName: 'authors', lastmod: '2025-01-01T00:00:00Z' },
+      { _sitemapName: 'categories', lastmod: '2025-01-01T00:00:00Z' },
+      { _sitemapName: 'collections', lastmod: '2025-01-01T00:00:00Z' },
+      { _sitemapName: 'browse', lastmod: '2025-01-01T00:00:00Z' }
+    ]);
+    expect(resolved).toEqual([
+      {
+        _sitemapName: packageSitemapName('apps', VERSIONS_SITEMAP_PILOT_TOKEN),
+        lastmod: '2026-12-02T00:00:00Z'
+      },
+      // Pilot lists only en-US versions, so zh-CN's newer versions date and en-US's overview date stay out.
+      { _sitemapName: VERSIONS_SITEMAP_PILOT_BUCKET, lastmod: '2026-11-15T10:30:00Z' },
+      // 2026-10-15T10:30:00+01:00 = 09:30Z beats 09:00Z and 16:30+08:00 (08:30Z).
+      { _sitemapName: 'articles', lastmod: '2026-10-15T09:30:00Z' },
+      { _sitemapName: 'authors', lastmod: '2026-10-14T10:00:00Z' },
+      { _sitemapName: 'categories' },
+      { _sitemapName: 'collections' },
+      { _sitemapName: 'browse' }
+    ]);
   });
 
   it('lists indexable background item labels without the date their description was last checked', async () => {
