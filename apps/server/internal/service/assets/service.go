@@ -65,14 +65,26 @@ func (s S3Objects) Delete(ctx context.Context, key string) error {
 }
 
 func (s S3Objects) List(ctx context.Context, prefix string) ([]string, error) {
-	keys := []string{}
+	items, err := s.ListObjects(ctx, prefix)
+	if err != nil {
+		return nil, err
+	}
+	keys := make([]string, 0, len(items))
+	for _, item := range items {
+		keys = append(keys, item.Key)
+	}
+	return keys, nil
+}
+
+func (s S3Objects) ListObjects(ctx context.Context, prefix string) ([]storage.ObjectInfo, error) {
+	items := []storage.ObjectInfo{}
 	for object := range s.Client.S3.ListObjects(ctx, s.Client.PublicBucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true}) {
 		if object.Err != nil {
 			return nil, object.Err
 		}
-		keys = append(keys, object.Key)
+		items = append(items, storage.ObjectInfo{Key: object.Key, Modified: object.LastModified.UTC()})
 	}
-	return keys, nil
+	return items, nil
 }
 
 type Service struct {

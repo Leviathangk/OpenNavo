@@ -32,6 +32,8 @@ type MetricState struct {
 	OldestPurgeDebtSeconds float64
 	// SnapshotUnavailableSeconds is how long Latest() has returned 503, 0 when it is healthy.
 	SnapshotUnavailableSeconds float64
+	// CatalogSnapshotsRetained is the number of rows currently stored in catalog_snapshots.
+	CatalogSnapshotsRetained int64
 }
 
 func (s *Store) MetricState(ctx context.Context, now time.Time) (MetricState, error) {
@@ -46,6 +48,9 @@ func (s *Store) MetricState(ctx context.Context, now time.Time) (MetricState, er
 		return out, err
 	}
 	if err := s.DB.WithContext(ctx).Raw("SELECT revocation_generation-snapshot_revocation FROM catalog_visibility WHERE id=true").Scan(&out.SnapshotRevocationGap).Error; err != nil {
+		return out, err
+	}
+	if err := s.DB.WithContext(ctx).Raw("SELECT count(*) FROM catalog_snapshots").Scan(&out.CatalogSnapshotsRetained).Error; err != nil {
 		return out, err
 	}
 	if err := s.DB.WithContext(ctx).Raw(`SELECT COALESCE(EXTRACT(EPOCH FROM (?-pending_snapshot_purges_since)),0)

@@ -68,7 +68,12 @@ docker compose -f ops/docker-compose.prod.yml --profile ops run --rm storage-ini
    R2 Custom Domain before switching the application.
 3. Keep the MinIO volume and the old `S3_*` values for rollback until the next release is stable.
 4. R2 free egress covers desktop downloads; watch the 10 GB storage and Class A/B operation
-   limits. Add a lifecycle rule to the private bucket if backups use more than the free quota.
+   limits. Daily `cleanup` prunes old `snapshots/` bundles after a 6-hour grace window while
+   keeping `snapshots/latest.json` and the latest 3 valid v2 snapshots. As an R2 safety net,
+   add 30-day expiration lifecycle rules only on the specific archive prefixes
+   (`snapshots/base-v2-`, `snapshots/modern-base-v2-`, `snapshots/text-v2-`)—never on
+   `snapshots/` directly so `snapshots/latest.json` is never expired. Add a lifecycle rule to
+   the private bucket if backups use more than the free quota.
 
 The SSH receiver's pre-migration dump is separate from this bucket: it stays in the release
 snapshot on the host. `S3_PRIVATE_BUCKET` is for the optional backup service that reads

@@ -50,3 +50,8 @@ groups:
         for: 1m
         labels: {severity: critical}
         annotations: {summary: 'Redis metrics probes cannot reach the instance'}
+      - alert: CatalogSnapshotsBacklog
+        expr: max(catalog_snapshots_retained) > 60
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: 'Retained catalog snapshots exceed sixty; snapshot pruning may have stalled'}

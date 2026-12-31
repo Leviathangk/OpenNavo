@@ -23,9 +23,10 @@ func (s S3Objects) Delete(ctx context.Context, key string) error {
 }
 
 type Service struct {
-	Store   *store.Store
-	Objects Objects
-	Now     func() time.Time
+	Store          *store.Store
+	Objects        Objects
+	Now            func() time.Time
+	PruneSnapshots func(context.Context) (objects, records int64, err error)
 }
 
 func VariantKeys(a store.Asset) []string {
@@ -116,7 +117,18 @@ func (s *Service) Run(ctx context.Context) (map[string]any, error) {
 		}
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	var snapshotObjects, snapshotRecords int64
+	if s.PruneSnapshots != nil {
+		snapshotObjects, snapshotRecords, err = s.PruneSnapshots(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return map[string]any{"catalogChanges": changes, "urlNotifications": notifications, "searchQueries": logs["search_queries"], "syncRuns": logs["sync_runs"], "agentWriteControls": logs["agent_write_controls"],
 		"intentPageOrphans": orphans["package_intent_pages"], "seoOverrideOrphans": orphans["package_seo_overrides"], "assets": assets,
-		"developerSubmissions": submissions, "developerSubmissionEvents": submissionEvents}, err
+		"snapshotObjects": snapshotObjects, "snapshotRecords": snapshotRecords,
+		"developerSubmissions": submissions, "developerSubmissionEvents": submissionEvents}, nil
 }

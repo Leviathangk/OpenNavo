@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -189,19 +190,39 @@ func NewPGTools(databaseURL string) (PGTools, error) {
 	}
 	return PGTools{Environment: environment, Database: database}, nil
 }
-func (p PGTools) command(ctx context.Context, name string, args ...string) error {
+func (p PGTools) command(ctx context.Context, name string, args ...string) (string, error) {
 	command := exec.CommandContext(ctx, name, args...) // #nosec G204 -- Callers fix the command to pg_dump/pg_restore; arguments contain only fixed flags and this process's temporary files.
 	command.Env = p.Environment
+	var stderr bytes.Buffer
+	command.Stderr = &stderr
 	if err := command.Run(); err != nil {
-		return fmt.Errorf("PostgreSQL backup tool failed: %w", err)
+		return stderr.String(), fmt.Errorf("PostgreSQL backup tool failed: %w", err)
 	}
-	return nil
+	return "", nil
 }
+
+func zstdUnsupported(stderr string) bool {
+	lower := strings.ToLower(stderr)
+	return strings.Contains(lower, "zstd") && (strings.Contains(lower, "not supported") || strings.Contains(lower, "unrecognized compression"))
+}
+
 func (p PGTools) Dump(ctx context.Context, file string) error {
-	return p.command(ctx, "pg_dump", "--format=custom", "--compress=gzip:6", "--no-owner", "--no-privileges", "--file", file)
+	// Prefer PostgreSQL 18 native zstd compression for smaller, faster dumps,
+	// falling back to gzip when pg_dump was built without libzstd.
+	stderr, err := p.command(ctx, "pg_dump", "--format=custom", "--compress=zstd:6", "--no-owner", "--no-privileges", "--file", file)
+	if err == nil {
+		return nil
+	}
+	if zstdUnsupported(stderr) {
+		_ = os.Remove(file)
+		_, err = p.command(ctx, "pg_dump", "--format=custom", "--compress=gzip:6", "--no-owner", "--no-privileges", "--file", file)
+		return err
+	}
+	return err
 }
 func (p PGTools) Restore(ctx context.Context, file string) error {
-	return p.command(ctx, "pg_restore", "--dbname", p.Database, "--clean", "--if-exists", "--no-owner", "--no-privileges", "--single-transaction", "--exit-on-error", file)
+	_, err := p.command(ctx, "pg_restore", "--dbname", p.Database, "--clean", "--if-exists", "--no-owner", "--no-privileges", "--single-transaction", "--exit-on-error", file)
+	return err
 }
 
 type S3Objects struct{ Client *storage.Client }

@@ -123,3 +123,21 @@ tests:
           - exp_labels: {severity: warning}
             exp_annotations: {summary: 'Asynq queue metrics could not be collected'}
       - {eval_time: 5m, alertname: QueueBacklog, exp_alerts: []}
+  - name: catalog snapshot backlog alert fires only past threshold
+    interval: 1m
+    input_series:
+      - series: catalog_snapshots_retained
+        values: '61+0x70'
+    alert_rule_test:
+      - eval_time: 65m
+        alertname: CatalogSnapshotsBacklog
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: 'Retained catalog snapshots exceed sixty; snapshot pruning may have stalled'}
+  - name: normal retained snapshot count does not fire
+    interval: 1m
+    input_series:
+      - series: catalog_snapshots_retained
+        values: '30+0x70'
+    alert_rule_test:
+      - {eval_time: 65m, alertname: CatalogSnapshotsBacklog, exp_alerts: []}

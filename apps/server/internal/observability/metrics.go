@@ -31,7 +31,7 @@ func NewBusinessMetrics(st *store.Store) *BusinessMetrics {
 		"content_translation_requests_total": {"entity", "status"}, "content_translation_tokens_total": {"entity", "status"},
 		"sync_runs_total": {"job", "status"}, "catalog_packages": {"kind"}, "changelog_fetch_total": {"source", "status"}, "changelog_due_sources": {}, "github_ratelimit_remaining": {},
 		"catalog_last_success_timestamp_seconds": {}, "opennavo_metrics_collection_success": {},
-		"snapshot_revocation_generation_gap": {}, "snapshot_purge_debt_age_seconds": {}, "snapshot_latest_unavailable_seconds": {},
+		"snapshot_revocation_generation_gap": {}, "snapshot_purge_debt_age_seconds": {}, "snapshot_latest_unavailable_seconds": {}, "catalog_snapshots_retained": {},
 	} {
 		m.desc[name] = prometheus.NewDesc(name, "OpenNavo "+name, labels, nil)
 	}
@@ -146,6 +146,7 @@ func (m *BusinessMetrics) Collect(ch chan<- prometheus.Metric) {
 	emit("snapshot_revocation_generation_gap", prometheus.GaugeValue, float64(state.SnapshotRevocationGap))
 	emit("snapshot_purge_debt_age_seconds", prometheus.GaugeValue, state.OldestPurgeDebtSeconds)
 	emit("snapshot_latest_unavailable_seconds", prometheus.GaugeValue, state.SnapshotUnavailableSeconds)
+	emit("catalog_snapshots_retained", prometheus.GaugeValue, float64(state.CatalogSnapshotsRetained))
 
 }
 func metricLabels(key string) (string, string) {
