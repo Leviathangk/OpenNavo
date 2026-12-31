@@ -122,14 +122,14 @@ func TestPGToolsDumpPrefersZstdAndFallsBackToGzip(t *testing.T) {
 			binDir := t.TempDir()
 			logFile := binDir + "/calls.log"
 			dumpFile := binDir + "/database.dump"
-			require.NoError(t, os.WriteFile(binDir+"/pg_dump", []byte(tc.script), 0700))
+			require.NoError(t, os.WriteFile(binDir+"/pg_dump", []byte(tc.script), 0700)) // #nosec G306 -- Test-only executable stub inside t.TempDir().
 			t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
 			tools := PGTools{
 				Database:    "opennavo",
 				Environment: []string{"PATH=" + binDir + ":/usr/bin:/bin", "LOG_FILE=" + logFile},
 			}
 			require.NoError(t, tools.Dump(context.Background(), dumpFile))
-			raw, err := os.ReadFile(logFile)
+			raw, err := os.ReadFile(logFile) // #nosec G304 -- Test-only log file inside t.TempDir().
 			require.NoError(t, err)
 			lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
 			require.Len(t, lines, len(tc.wantArgs))

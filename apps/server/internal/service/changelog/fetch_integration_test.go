@@ -40,7 +40,8 @@ func TestCommitFetchIdempotenceHistoryAndBackoff(t *testing.T) {
 	require.NoError(t, st.DB.WithContext(ctx).Exec("DELETE FROM job_outbox").Error)
 	require.NoError(t, st.DB.WithContext(ctx).Raw("INSERT INTO changelog_sources(package_id,type,config,priority,resolved_by) VALUES(?,'homebrew_commits','{\"repo\":\"Homebrew/homebrew-cask\",\"path\":\"Casks/s/sample.rb\"}',90,'auto') RETURNING id", pid).Scan(&sid).Error)
 	require.NoError(t, st.DB.WithContext(ctx).Exec("UPDATE packages SET rank_30d=100 WHERE id=?", pid).Error)
-	body := `[{"sha":"first","commit":{"message":"sample 1.0.0","committer":{"date":"2026-09-30T00:00:00Z"}}}]`
+	now := time.Now().UTC()
+	body := `[{"sha":"first","commit":{"message":"sample 1.0.0","committer":{"date":"` + now.AddDate(0, 0, -7).Format(time.RFC3339) + `"}}}]`
 	status := 200
 	requests := 0
 	fetcher := pipeline.NewFetcher("test")
@@ -48,7 +49,6 @@ func TestCommitFetchIdempotenceHistoryAndBackoff(t *testing.T) {
 		requests++
 		return &http.Response{StatusCode: status, Header: http.Header{"Etag": {`"v1"`}}, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}
-	now := time.Now().UTC()
 	svc := &changelog.Service{Store: st, Fetcher: fetcher, Now: func() time.Time { return now }}
 	stats, err := svc.Fetch(ctx, sid)
 	require.NoError(t, err)
@@ -79,7 +79,7 @@ func TestCommitFetchIdempotenceHistoryAndBackoff(t *testing.T) {
 	require.Equal(t, "not_found", state.LastStatus)
 	require.WithinDuration(t, now.Add(2*time.Hour), state.NextFetchAt, time.Second)
 	status = 200
-	body = `[{"sha":"abc","commit":{"message":"sample 0.9.0","committer":{"date":"2026-09-01T00:00:00Z"}}}]`
+	body = `[{"sha":"abc","commit":{"message":"sample 0.9.0","committer":{"date":"` + now.AddDate(0, 0, -30).Format(time.RFC3339) + `"}}}]`
 	require.NoError(t, st.DB.WithContext(ctx).Exec("UPDATE changelog_sources SET type='homebrew_commits',config='{\"repo\":\"Homebrew/homebrew-cask\",\"path\":\"Casks/s/sample.rb\"}' WHERE id=?", sid).Error)
 	_, err = svc.Fetch(ctx, sid)
 	require.NoError(t, err)
