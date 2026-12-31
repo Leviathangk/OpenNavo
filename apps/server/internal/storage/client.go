@@ -5,11 +5,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 	"github.com/opennavo/opennavo/server/internal/config"
 )
+
+type ObjectInfo struct {
+	Key      string
+	Modified time.Time
+}
 
 var PublicPrefixes = []string{"icons/", "screenshots/", "snapshots/", "desktop/"}
 

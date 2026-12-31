@@ -95,3 +95,47 @@ func TestNextRunUsesUTCAndDoesNotSkipToday(t *testing.T) {
 		require.Equal(t, row.next, NextRun(now).Format(time.RFC3339))
 	}
 }
+
+func TestPGToolsDumpPrefersZstdAndFallsBackToGzip(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		script   string
+		wantArgs []string
+	}{
+		{
+			name: "zstd_supported",
+			script: "#!/bin/sh\n" +
+				"echo \"$*\" >> \"$LOG_FILE\"\n" +
+				"exit 0\n",
+			wantArgs: []string{"--compress=zstd:6"},
+		},
+		{
+			name: "zstd_fallback_to_gzip",
+			script: "#!/bin/sh\n" +
+				"echo \"$*\" >> \"$LOG_FILE\"\n" +
+				"case \"$*\" in *--compress=zstd*) echo 'pg_dump: error: compression method zstd is not supported' >&2; exit 1;; esac\n" +
+				"exit 0\n",
+			wantArgs: []string{"--compress=zstd:6", "--compress=gzip:6"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			binDir := t.TempDir()
+			logFile := binDir + "/calls.log"
+			dumpFile := binDir + "/database.dump"
+			require.NoError(t, os.WriteFile(binDir+"/pg_dump", []byte(tc.script), 0700))
+			t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+			tools := PGTools{
+				Database:    "opennavo",
+				Environment: []string{"PATH=" + binDir + ":/usr/bin:/bin", "LOG_FILE=" + logFile},
+			}
+			require.NoError(t, tools.Dump(context.Background(), dumpFile))
+			raw, err := os.ReadFile(logFile)
+			require.NoError(t, err)
+			lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+			require.Len(t, lines, len(tc.wantArgs))
+			for i, want := range tc.wantArgs {
+				require.Contains(t, lines[i], want)
+			}
+		})
+	}
+}

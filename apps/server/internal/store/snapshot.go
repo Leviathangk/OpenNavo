@@ -4,6 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/opennavo/opennavo/server/gen/publicapi"
@@ -154,4 +157,138 @@ func (s *Store) SnapshotTexts(ctx context.Context, ids []int64) ([]SnapshotText,
 	}
 	err := s.DB.WithContext(ctx).Raw("SELECT package_id,locale,NULLIF(display_name,'') AS display_name,NULLIF(summary,'') AS summary FROM package_i18n WHERE package_id IN ? AND (NULLIF(display_name,'') IS NOT NULL OR NULLIF(summary,'') IS NOT NULL) ORDER BY package_id,locale", ids).Scan(&rows).Error
 	return rows, err
+}
+
+// SnapshotRetention describes the snapshot rows and storage keys that must remain
+// intact while pruning expired snapshots.
+type SnapshotRetention struct {
+	HasActiveV2 bool
+	KeepIDs     []int64
+	KeepSHA256s []string
+	KeepKeys    map[string]bool
+}
+
+// SnapshotKeyFromURL extracts the bucket-relative snapshots/ key from either a
+// custom-domain URL or a path-style S3 URL.
+func SnapshotKeyFromURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	idx := strings.Index(u.Path, "snapshots/")
+	if idx < 0 {
+		return ""
+	}
+	return u.Path[idx:]
+}
+
+func (s *Store) SnapshotRetentionPlan(ctx context.Context, cutoff time.Time, keepRecent int) (SnapshotRetention, error) {
+	if keepRecent < 1 {
+		keepRecent = 1
+	}
+	plan := SnapshotRetention{KeepKeys: map[string]bool{"snapshots/latest.json": true}}
+	type row struct {
+		ID            int64
+		FormatVersion int
+		StorageKey    string
+		SHA256        string
+		CreatedAt     time.Time
+	}
+	var rows []row
+	if err := s.DB.WithContext(ctx).Raw("SELECT id,format_version,storage_key,sha256,created_at FROM catalog_snapshots ORDER BY created_at DESC,id DESC").Scan(&rows).Error; err != nil {
+		return plan, err
+	}
+	seenSHA := map[string]bool{}
+	configKeys := []string{}
+	v2Kept := 0
+	for _, r := range rows {
+		isValidV2 := r.FormatVersion == 2 && strings.HasPrefix(r.StorageKey, "snapshots/base-v2-")
+		if isValidV2 {
+			plan.HasActiveV2 = true
+		}
+		keep := (isValidV2 && v2Kept < keepRecent) || !r.CreatedAt.Before(cutoff)
+		if isValidV2 {
+			v2Kept++
+		}
+		if !keep {
+			continue
+		}
+		plan.KeepIDs = append(plan.KeepIDs, r.ID)
+		if r.StorageKey != "" {
+			plan.KeepKeys[r.StorageKey] = true
+		}
+		if r.SHA256 != "" && !seenSHA[r.SHA256] {
+			seenSHA[r.SHA256] = true
+			plan.KeepSHA256s = append(plan.KeepSHA256s, r.SHA256)
+			configKeys = append(configKeys, "catalog.snapshotManifest:"+r.SHA256, "catalog.snapshotModernBase:"+r.SHA256)
+		}
+	}
+	if !plan.HasActiveV2 || len(configKeys) == 0 {
+		return plan, nil
+	}
+	var configs []struct {
+		Key   string
+		Value json.RawMessage
+	}
+	if err := s.DB.WithContext(ctx).Raw("SELECT key,value FROM app_config WHERE key IN ?", configKeys).Scan(&configs).Error; err != nil {
+		return plan, err
+	}
+	for _, cfg := range configs {
+		switch {
+		case strings.HasPrefix(cfg.Key, "catalog.snapshotManifest:"):
+			var packs map[string]struct {
+				URL string `json:"url"`
+			}
+			if err := json.Unmarshal(cfg.Value, &packs); err != nil {
+				return plan, err
+			}
+			for _, pack := range packs {
+				if key := SnapshotKeyFromURL(pack.URL); key != "" {
+					plan.KeepKeys[key] = true
+				}
+			}
+		case strings.HasPrefix(cfg.Key, "catalog.snapshotModernBase:"):
+			var modern struct {
+				URL       string `json:"url"`
+				TextPacks map[string]struct {
+					URL string `json:"url"`
+				} `json:"textPacks"`
+			}
+			if err := json.Unmarshal(cfg.Value, &modern); err != nil {
+				return plan, err
+			}
+			if key := SnapshotKeyFromURL(modern.URL); key != "" {
+				plan.KeepKeys[key] = true
+			}
+			for _, pack := range modern.TextPacks {
+				if key := SnapshotKeyFromURL(pack.URL); key != "" {
+					plan.KeepKeys[key] = true
+				}
+			}
+		}
+	}
+	return plan, nil
+}
+
+// PruneSnapshots deletes snapshot metadata rows and their app_config manifests
+// outside the protected keep sets. Callers must hold the snapshot:build lock and
+// remove expired storage objects before calling this method.
+func (s *Store) PruneSnapshots(ctx context.Context, keepIDs []int64, keepSHA256s []string) (int64, error) {
+	if len(keepIDs) == 0 || len(keepSHA256s) == 0 {
+		return 0, errors.New("refusing to prune all catalog snapshots")
+	}
+	keepConfigKeys := make([]string, 0, len(keepSHA256s)*2)
+	for _, sha := range keepSHA256s {
+		keepConfigKeys = append(keepConfigKeys, "catalog.snapshotManifest:"+sha, "catalog.snapshotModernBase:"+sha)
+	}
+	var deleted int64
+	err := s.WithTx(ctx, func(tx *gorm.DB) error {
+		r := tx.WithContext(ctx).Exec("DELETE FROM catalog_snapshots WHERE id NOT IN ?", keepIDs)
+		if r.Error != nil {
+			return r.Error
+		}
+		deleted = r.RowsAffected
+		return tx.WithContext(ctx).Exec(`DELETE FROM app_config WHERE (key LIKE 'catalog.snapshotManifest:%' OR key LIKE 'catalog.snapshotModernBase:%') AND key NOT IN ?`, keepConfigKeys).Error
+	})
+	return deleted, err
 }
